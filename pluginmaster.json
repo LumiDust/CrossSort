@@ -1,0 +1,25 @@
+[
+  {
+    "Author": "LumiDust",
+    "Name": "跨仓整理",
+    "InternalName": "CrossSort",
+    "Punchline": "跨仓查库存、按配方取材料，按细分类整理背包、雇员和鸟包。",
+    "Description": "在背包、雇员和陆行鸟鞍囊之间整理物品。预览格位变化，按细分类集中存放，设置常用数量、品质、固定位置和首选仓库。支持按配方查库存、从雇员和鸟包补货，可选联动 Artisan、Vulcan 和 GatherBuddyReborn。输入 /crosssort 打开，/crosssort stop 停止。库存缓存按角色保存在本机。跨仓整理需要确认，确认后会实际移动物品。",
+    "AssemblyVersion": "1.0.0.0",
+    "ApplicableVersion": "any",
+    "DalamudApiLevel": 15,
+    "Tags": [
+      "背包",
+      "雇员",
+      "整理"
+    ],
+    "RepoUrl": "https://github.com/LumiDust/CrossSort",
+    "Changelog": "1.0.0 首个正式版。支持同类集中、长期首选仓库、满仓转存和制作备料。",
+    "IsHide": false,
+    "IsTestingExclusive": false,
+    "DownloadCount": 0,
+    "DownloadLinkInstall": "https://github.com/LumiDust/CrossSort/releases/download/v1.0.0/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/LumiDust/CrossSort/releases/download/v1.0.0/latest.zip",
+    "LastUpdate": 1798096871
+  }
+]
