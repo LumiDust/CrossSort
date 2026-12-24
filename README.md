@@ -1,3 +1,5 @@
+<img src="CrossSort/images/icon.png" width="96" height="96" alt="跨仓整理" align="right">
+
 # 跨仓整理 · CrossSort
 
 [![构建与测试](https://github.com/LumiDust/CrossSort/actions/workflows/release.yml/badge.svg)](https://github.com/LumiDust/CrossSort/actions/workflows/release.yml)

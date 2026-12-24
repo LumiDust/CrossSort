@@ -14,6 +14,7 @@
       "整理"
     ],
     "RepoUrl": "https://github.com/LumiDust/CrossSort",
+    "IconUrl": "https://raw.githubusercontent.com/LumiDust/CrossSort/main/CrossSort/images/icon.png",
     "Changelog": "1.0.0 首个正式版。支持同类集中、长期首选仓库、满仓转存和制作备料。",
     "IsHide": false,
     "IsTestingExclusive": false,
