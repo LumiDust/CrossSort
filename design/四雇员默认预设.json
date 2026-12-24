@@ -1,0 +1,487 @@
+{
+  "schema": 2,
+  "version": "2026.11.25.0000.0000",
+  "groups": [
+    {
+      "name": "矿石与金属",
+      "dest": "B",
+      "types": [
+        49
+      ],
+      "subs": [
+        "ore",
+        "slag"
+      ],
+      "blocks": [],
+      "join": "any",
+      "allItems": false,
+      "include": [],
+      "exclude": []
+    },
+    {
+      "name": "战斗装备",
+      "dest": "A",
+      "types": [
+        2,
+        3,
+        87,
+        106,
+        5,
+        108,
+        1,
+        96,
+        84,
+        110,
+        4,
+        88,
+        107,
+        6,
+        7,
+        10,
+        97,
+        111,
+        8,
+        9,
+        98,
+        89,
+        109,
+        105,
+        113,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+        99,
+        11,
+        34,
+        35,
+        37,
+        36,
+        38,
+        40,
+        41,
+        42,
+        43
+      ],
+      "subs": [],
+      "blocks": [
+        {
+          "mode": "all",
+          "lines": [
+            {
+              "field": "role",
+              "value": "battle",
+              "op": "eq"
+            },
+            {
+              "field": "slot",
+              "value": "yes",
+              "op": "eq"
+            }
+          ]
+        }
+      ],
+      "join": "any",
+      "allItems": false,
+      "include": [],
+      "exclude": []
+    },
+    {
+      "name": "生产采集装备",
+      "dest": "A",
+      "types": [
+        2,
+        3,
+        87,
+        106,
+        5,
+        108,
+        1,
+        96,
+        84,
+        110,
+        4,
+        88,
+        107,
+        6,
+        7,
+        10,
+        97,
+        111,
+        8,
+        9,
+        98,
+        89,
+        109,
+        105,
+        113,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+        99,
+        11,
+        34,
+        35,
+        37,
+        36,
+        38,
+        40,
+        41,
+        42,
+        43
+      ],
+      "subs": [],
+      "blocks": [
+        {
+          "mode": "all",
+          "lines": [
+            {
+              "field": "role",
+              "value": "craft",
+              "op": "eq"
+            }
+          ]
+        },
+        {
+          "mode": "all",
+          "lines": [
+            {
+              "field": "role",
+              "value": "gather",
+              "op": "eq"
+            }
+          ]
+        }
+      ],
+      "join": "any",
+      "allItems": false,
+      "include": [],
+      "exclude": []
+    },
+    {
+      "name": "通用与外观装备",
+      "dest": "A",
+      "types": [
+        2,
+        3,
+        87,
+        106,
+        5,
+        108,
+        1,
+        96,
+        84,
+        110,
+        4,
+        88,
+        107,
+        6,
+        7,
+        10,
+        97,
+        111,
+        8,
+        9,
+        98,
+        89,
+        109,
+        105,
+        113,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+        99,
+        11,
+        34,
+        35,
+        37,
+        36,
+        38,
+        40,
+        41,
+        42,
+        43
+      ],
+      "subs": [],
+      "blocks": [
+        {
+          "mode": "all",
+          "lines": [
+            {
+              "field": "role",
+              "value": "mixed",
+              "op": "eq"
+            }
+          ]
+        }
+      ],
+      "join": "any",
+      "allItems": false,
+      "include": [],
+      "exclude": []
+    },
+    {
+      "name": "木材与纺织",
+      "dest": "C",
+      "types": [
+        50,
+        51,
+        52,
+        53
+      ],
+      "subs": [],
+      "blocks": [],
+      "join": "any",
+      "allItems": false,
+      "include": [],
+      "exclude": []
+    },
+    {
+      "name": "炼金与烹饪",
+      "dest": "C",
+      "types": [
+        44,
+        45,
+        46,
+        47,
+        54
+      ],
+      "subs": [],
+      "blocks": [],
+      "join": "any",
+      "allItems": false,
+      "include": [],
+      "exclude": []
+    },
+    {
+      "name": "幻化用品",
+      "dest": "D",
+      "types": [
+        55,
+        60
+      ],
+      "subs": [
+        "fashion",
+        "style"
+      ],
+      "blocks": [
+        {
+          "mode": "all",
+          "lines": [
+            {
+              "field": "category",
+              "value": "60",
+              "op": "ne"
+            }
+          ]
+        },
+        {
+          "mode": "all",
+          "lines": [
+            {
+              "field": "name",
+              "value": "幻",
+              "op": "contains"
+            }
+          ]
+        }
+      ],
+      "join": "any",
+      "allItems": false,
+      "include": [],
+      "exclude": []
+    },
+    {
+      "name": "家具与建材",
+      "dest": "D",
+      "types": [
+        57,
+        64,
+        65,
+        66,
+        67,
+        68,
+        69,
+        70,
+        71,
+        72,
+        73,
+        74,
+        75,
+        76,
+        77,
+        78,
+        79,
+        80,
+        82,
+        95
+      ],
+      "subs": [
+        "estate"
+      ],
+      "blocks": [],
+      "join": "any",
+      "allItems": false,
+      "include": [],
+      "exclude": []
+    },
+    {
+      "name": "收藏与活动物品",
+      "dest": "D",
+      "types": [
+        81,
+        85,
+        86,
+        94
+      ],
+      "subs": [
+        "mount",
+        "portrait",
+        "card",
+        "event",
+        "book",
+        "barding",
+        "handin",
+        "specialOre",
+        "map",
+        "recipe",
+        "lore"
+      ],
+      "blocks": [],
+      "join": "any",
+      "allItems": false,
+      "include": [],
+      "exclude": []
+    },
+    {
+      "name": "宝石与晶体",
+      "dest": "B",
+      "types": [],
+      "subs": [
+        "raw",
+        "gem",
+        "crystal"
+      ],
+      "blocks": [],
+      "join": "any",
+      "allItems": false,
+      "include": [],
+      "exclude": []
+    },
+    {
+      "name": "岩石与砂土",
+      "dest": "B",
+      "types": [],
+      "subs": [
+        "rock"
+      ],
+      "blocks": [],
+      "join": "any",
+      "allItems": false,
+      "include": [],
+      "exclude": []
+    },
+    {
+      "name": "装备箱与兑换物",
+      "dest": "D",
+      "types": [],
+      "subs": [
+        "gearBox",
+        "token",
+        "upgrade"
+      ],
+      "blocks": [],
+      "join": "any",
+      "allItems": false,
+      "include": [],
+      "exclude": []
+    },
+    {
+      "name": "重建与委托材料",
+      "dest": "C",
+      "types": [],
+      "subs": [
+        "rebuild",
+        "project",
+        "delivery",
+        "supply",
+        "miscMat"
+      ],
+      "blocks": [],
+      "join": "any",
+      "allItems": false,
+      "include": [],
+      "exclude": []
+    },
+    {
+      "name": "旅行与经验指南",
+      "dest": "bag",
+      "types": [],
+      "subs": [
+        "travel",
+        "manual"
+      ],
+      "blocks": [],
+      "join": "any",
+      "allItems": false,
+      "include": [],
+      "exclude": []
+    }
+  ],
+  "exceptions": {
+    "7569": "front"
+  }
+}

@@ -1,0 +1,462 @@
+using System.Numerics;
+using Dalamud.Bindings.ImGui;
+using Dalamud.Interface.Textures;
+using Dalamud.Interface.Utility;
+using Dalamud.Interface.Textures.TextureWraps;
+
+namespace CrossSort;
+
+public sealed partial class Plugin
+{
+    private int section, page, focusSlot=-1;
+    private uint focus, dragging;
+    private string view="bag", saved="";
+    private readonly HashSet<uint> selected=new();
+    private static readonly string[] Grades=["不限品质","只留 HQ","HQ 优先","只留 NQ","NQ 优先"];
+    private float Scale=>ImGuiHelpers.GlobalScale;
+    private List<Store> Scope()=>OrderedStores().Where(s=>Included(s.Key)).ToList();
+    private string Label(string key)=>key switch {"bag"=>"背包","bird"=>"陆行鸟鞍囊","auto"=>"同类集中",_=>LookupRoster.GetValueOrDefault(key)??retainerCache?.Rows.GetValueOrDefault(key)?.Name??"未读取的雇员"};
+    private void Select(uint id,int slot,bool multi=false)
+    {
+        bagSelection.Clear();
+        if(!multi) selected.Clear();
+        if(!selected.Add(id) && multi) selected.Remove(id);
+        focus=selected.Contains(id)?id:selected.FirstOrDefault();
+        focusSlot=focus==id && view=="bag"?slot:-1;
+    }
+    private void Change()
+    {
+        noteNeeds=null;
+        dirty=true; saved="";
+        foreach(var store in stores.Values.ToArray())
+        {
+            var slots=store.Slots;
+            Stack?[]? refreshed=null;
+            for(int i=0;i<slots.Length;i++)
+            {
+                if(slots[i] is not {} item)continue;
+                int group=settings.Classify(Info(item.Id),item.Hq);
+                if(item.Group==group)continue;
+                refreshed??=slots.ToArray();
+                refreshed[i]=item with{Group=group};
+            }
+            if(refreshed!=null)stores[store.Key]=store with{Slots=refreshed};
+        }
+        if(demo || character==0) return;
+        config.Characters[character.ToString()]=settings;
+        pi.SavePluginConfig(config);
+        saved="规则已保存";
+    }
+    private void UpdateRules(Func<Rule,Rule> update)
+    {
+        var added=selected.Where(id=>!settings.Rules.ContainsKey(id)).ToHashSet();
+        ClearConflictingPicks(added,false);
+        foreach(var id in selected)
+        {
+            var value=update(settings.Rules.GetValueOrDefault(id)??new());
+            settings.KeepInBag(id,value);
+        }
+        Change();
+    }
+    private void AddFavorites(IEnumerable<uint> ids)
+    {
+        var added=ids.Where(id=>!settings.Rules.ContainsKey(id)).ToHashSet();
+        if(added.Count==0)return;
+        foreach(var id in added)settings.KeepInBag(id);
+        ClearConflictingPicks(added,false);
+        Change();
+    }
+    private void MarkNoBag(IEnumerable<uint> ids,bool enabled,string? target=null)
+    {
+        var items=ids.ToHashSet();
+        foreach(var id in items)settings.SetNoBag(id,enabled,target??settings.NoBagTargets.GetValueOrDefault(id));
+        if(enabled)ClearConflictingPicks(items,true);
+        Change();
+    }
+    private string NoBagLabel(string? key)=>key==null?"自动分配":Label(key)+(Included(key)?"":"（未参与）");
+    private void NoBagChoices(IEnumerable<uint> ids,bool allowCancel)
+    {
+        var list=ids.ToArray();
+        bool Active(string? key)=>list.All(id=>settings.NoBag.Contains(id) && settings.NoBagTargets.GetValueOrDefault(id)==key);
+        if(ImGui.MenuItem("自动分配","",Active(null)))MarkNoBag(list,true,"auto");
+        foreach(var key in DepositKeys())
+            if(ImGui.MenuItem(NoBagLabel(key)+"###preferred"+key,"",Active(key)))MarkNoBag(list,true,key);
+        if(allowCancel && list.Any(settings.NoBag.Contains))
+        {
+            ImGui.Separator();
+            if(ImGui.MenuItem("取消限制，恢复自动"))MarkNoBag(list,false);
+        }
+    }
+    private void NoBagCombo(IEnumerable<uint> ids,string label)
+    {
+        var keys=ids.Select(id=>settings.NoBagTargets.GetValueOrDefault(id)).Distinct().ToArray();
+        ImGui.SetNextItemWidth(180*Scale);
+        if(ImGui.BeginCombo(label,keys.Length==1?NoBagLabel(keys[0]):"多个首选仓库"))
+        {
+            NoBagChoices(ids,false);
+            ImGui.EndCombo();
+        }
+        if(ImGui.IsItemHovered())ImGui.SetTooltip("每次优先存入指定仓库。放不下的部分自动分到其他参与仓库，首选保持不变。");
+    }
+    private void ClearConflictingPicks(HashSet<uint> ids,bool partialOnly)
+    {
+        foreach(var p in deposits.Values.Where(p=>ids.Contains(p.Item.Id) && (!partialOnly || p.Partial)).ToArray())
+            deposits.Remove(p.Slot);
+    }
+    private static void Text(string value)=>ImGui.TextUnformatted(value);
+    private void Hint(string text)=>ImGui.TextColored(Aqua,text);
+    private static void Same()=>ImGui.SameLine();
+    private static bool Button(string text,bool on=false)
+    {
+        if(on) ImGui.PushStyleColor(ImGuiCol.Button,ImGui.GetStyle().Colors[(int)ImGuiCol.ButtonActive]);
+        bool pressed=ImGui.Button(text);
+        if(on) ImGui.PopStyleColor();
+        return pressed;
+    }
+    private void Draw()
+    {
+        try
+        {
+            ulong who=client.IsLoggedIn?player.ContentId:0;
+            if(who!=character) {character=who;Reset(false);}
+            if(native!=null && !Running)
+            {
+                if(native.Gathering!=null && !gui.GameUiHidden){Style();DrawProduction();}
+                return;
+            }
+            bool notebook=!demo && character!=0 && settings.ShowRecipeNote && !gui.GameUiHidden &&
+                !Running && !sortDialog && error=="" && (noteResult || Visible("RecipeNote"));
+            if(order!=null && (Running || sortDialog || (orderRecipe!=0?!notebook:!opened)))ClearPartnerOrder();
+            if(!notebook){CloseInline();noteExpanded=false;nextLayout=0;}
+            if(!Running && (production!=null || productionResult!="") && !gui.GameUiHidden)
+            {
+                Style();DrawProduction();
+                if(production!=null)return;
+                Unstyle();
+            }
+            if(!notebook && !opened && (demo || character==0 || !Visible("RetainerList")))
+            {
+                dragging=0;sortDialog=false;return;
+            }
+            Style();
+            if(!opened && !notebook) {dragging=0;DrawListButtons();return;}
+            if(run is {} active && error==""){DrawExecution(active);return;}
+            if((tour is {Running:true} || gate!=null) && error==""){DrawTour(tour);return;}
+            if(!demo && error=="" && Environment.TickCount64>=nextRead)
+            {
+                nextRead=Environment.TickCount64+500;
+                Refresh();
+            }
+            if(notebook && SelectedFormula() is {} recipe)
+            {
+                DrawRecipePanel(recipe);
+                if(Running)return;
+            }
+            OrderDialog();
+            if(Running || production!=null)return;
+            if(!opened){dragging=0;DrawListButtons();return;}
+            var available=ImGui.GetIO().DisplaySize-new Vector2(20);
+            ImGui.SetNextWindowSizeConstraints(Vector2.Min(available,new Vector2(886,580)*Scale),available);
+            ImGui.SetNextWindowSize(Vector2.Min(available,new Vector2(1140,716)*Scale),ImGuiCond.FirstUseEver);
+            if(!ImGui.Begin("跨仓整理###CrossSort04",ref opened)) {ImGui.End();return;}
+            try { Contents(); } finally { ImGui.End(); }
+        }
+        catch(Exception e)
+        {
+            if(error=="") log.Error(e,"CrossSort 读取或显示失败");
+            error="读取暂停，详情见 /xllog。点击重新读取再试。";
+        }
+        finally { Unstyle(); }
+    }
+    private void BellBar()
+    {
+        if(demo || character==0) {ImGui.TextColored(Gold,status);return;}
+        if(bellSession.Phase!=BellPhase.Engaged)
+        {
+            if(bellSession.Searching)
+            {
+                if(Button("停止找铃")) {bellSession.Stop();nextBellPoll=0;}
+            }
+            else if(bellSession.Phase!=BellPhase.Opening)
+            {
+                if(Button("自动开铃")) StartBell();
+            }
+            if(bellSession.Phase!=BellPhase.Opening) Same();
+            ImGui.TextColored(bellSession.Phase==BellPhase.Stopped?Amber:Gold,
+                bellSession.Message.Length>0?bellSession.Message:"正在检查附近的雇员铃…");
+        }
+        if(status.Length>0) ImGui.TextColored(Gold,status);
+        if(detail!="" && bellSession.Phase==BellPhase.Engaged) ImGui.TextDisabled(detail);
+    }
+    private void Grid(Stack?[] slots, Stack?[] other,bool after,float size)
+    {
+        ImGui.PushID(after?1:0);
+        ImGui.BeginGroup();
+        var list=ImGui.GetWindowDrawList();
+        for(int slot=page*35;slot<Math.Min(slots.Length,page*35+35);slot++)
+        {
+            if(slot%5!=0) ImGui.SameLine(0,3*Scale);
+            ImGui.PushID(slot);
+            var pos=ImGui.GetCursorScreenPos();
+            var end=pos+new Vector2(size);
+            var x=slots[slot];
+            bool source=view=="bag" && !after && !BagOnlyPreview;
+            bool marked=source && deposits.TryGetValue(slot,out var pick) && ValidPick(pick);
+            ImGui.InvisibleButton("slot",new Vector2(size));
+            bool hover=ImGui.IsItemHovered();
+            list.AddRectFilled(pos,end,ImGui.GetColorU32(Rgb(colors.Edge)),6);
+            list.AddRectFilled(pos+Vector2.One,end-Vector2.One,ImGui.GetColorU32(Rgb(colors.Field)),5);
+            if(x!=null)
+            {
+                uint icon=Info(x.Id).Icon;
+                if(icon!=0)
+                {
+                    var wrap=textures.GetFromGameIcon(new GameIconLookup(icon,x.Hq,true)).GetWrapOrEmpty();
+                    list.AddImage(wrap.Handle,pos+Vector2.One,end-Vector2.One);
+                }
+                if(x.Count>1)
+                {
+                    string count=x.Count.ToString();
+                    Vector2 at=end-ImGui.CalcTextSize(count)-new Vector2(2);
+                    list.AddText(at+Vector2.One,0xff000000,count);
+                    list.AddText(at,0xffffffff,count);
+                }
+                if(x.Hq) {list.AddText(pos+new Vector2(2),0xff000000,"H");list.AddText(pos+Vector2.One,0xff95ebff,"H");}
+                if(hover && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
+                {
+                    if(view=="bag" && ImGui.GetIO().KeyShift)
+                    {
+                        dragging=0;
+                        dropItems=[];collapseSlot=-1;
+                        AddFavorites([x.Id]);
+                        Select(x.Id,after?-1:slot);
+                    }
+                    else if(source && !x.Locked && Ordered(view))
+                    {
+                        bool ctrl=ImGui.GetIO().KeyCtrl;
+                        if(!ctrl && bagSelection.Count>1 && bagSelection.ContainsKey(slot))collapseSlot=slot;
+                        else SelectSource(slot,x,ctrl);
+                        if(bagSelection.ContainsKey(slot))
+                        {
+                            dropItems=Sources(slot,x);
+                            dragging=!ctrl && dropItems.Length==1?x.Id:0;
+                        }
+                    }
+                    else
+                    {
+                        bool multi=ImGui.GetIO().KeyCtrl;
+                        Select(x.Id,after?-1:slot,multi);
+                        if(!multi && !x.Locked && view=="bag" && Ordered(view))dragging=x.Id;
+                    }
+                }
+                if(hover && ImGui.IsMouseClicked(ImGuiMouseButton.Right))
+                {
+                    if(source && !x.Locked && Ordered(view) && !bagSelection.ContainsKey(slot))SelectSource(slot,x,false);
+                    else if(!selected.Contains(x.Id))Select(x.Id,after?-1:slot);
+                    else {focus=x.Id;focusSlot=view=="bag" && !after?slot:-1;}
+                    ImGui.OpenPopup("keep");
+                }
+                if(hover && (dropItems.Length==0 || !ImGui.IsMouseDragging(ImGuiMouseButton.Left,4)))
+                {
+                    ImGui.BeginTooltip();
+                    ImGui.TextColored(Gold,$"{Name(x.Id)}   {x.Grade} × {x.Count}   ·   #{x.Id}");
+                    Text($"{settings.GroupName(x.Group)}  ›  {Info(x.Id).FamilyName}    {Label(view)} {DepositPick.Position(slot)}");
+                    var reason=SourceLabel(Info(x.Id));
+                    if(reason!="")ImGui.TextColored(Aqua,reason);
+                    if(settings.NoBag.Contains(x.Id))Hint("不放入背包 · 长期 · "+NoBagLabel(settings.NoBagTargets.GetValueOrDefault(x.Id)));
+                    else if(settings.Rules.ContainsKey(x.Id))Hint("留在背包 · 常用");
+                    else if(view=="bag")Hint("Shift + 左键加入常用");
+                    if(x.Locked)ImGui.TextDisabled("此物品受保护，原位保留。");
+                    else
+                    {
+                        if(marked)ImGui.TextColored(Amber,"仅本次存入  "+DepositTarget(slot));
+                        Movement(x.Id);
+                    }
+                    ImGui.EndTooltip();
+                }
+            }
+            if(ImGui.IsMouseHoveringRect(pos,end) && view=="bag" && dragging!=0 && Ordered(view) && ImGui.IsMouseReleased(ImGuiMouseButton.Left)
+                && slot!=focusSlot && ImGui.GetMouseDragDelta(ImGuiMouseButton.Left).Length()>4)
+            {
+                Select(dragging,slot);
+                UpdateRules(r=>r with {Pin=slot,Front=false});
+                dragging=0;
+            }
+            bool chosen=x!=null && (source && bagSelection.Count>0?
+                bagSelection.TryGetValue(slot,out var exact) && ValidPick(exact):
+                selected.Contains(x.Id) && (!source || selected.Count>1 || focusSlot<0 || slot==focusSlot));
+            bool changed=slots[slot]!=other[slot];
+            bool match=section!=2 && search!="" && x!=null && (Name(x.Id).Contains(search,StringComparison.OrdinalIgnoreCase) || x.Id.ToString().Contains(search));
+            if(section!=2 && !chosen && !hover && ((changesOnly && !changed) || search!="" && !match))
+                list.AddRectFilled(pos,end,0xaa221a14,5);
+            if(hover || chosen || match)
+                list.AddRect(pos,end,0xff7deaff,5,ImDrawFlags.None,2);
+            else if(section==2 && x!=null && settings.Rules.ContainsKey(x.Id))
+                list.AddRect(pos,end,ImGui.GetColorU32(Aqua),5,ImDrawFlags.None,2*Scale);
+            bool showChange=section!=2 && changed && x!=null && !hover && !chosen && !match;
+            if(x!=null && settings.NoBag.Contains(x.Id))
+            {
+                var at=new Vector2(pos.X+2*Scale,end.Y-ImGui.GetTextLineHeight()-2*Scale);
+                list.AddRectFilled(at,at+ImGui.CalcTextSize("仓"),0xff594428,3);
+                list.AddText(at,0xffffffff,"仓");
+            }
+            if(marked)
+            {
+                var corner=new Vector2(end.X-8*Scale,pos.Y+8*Scale);
+                list.AddCircleFilled(corner,7*Scale,0xff214b35);
+                list.AddLine(corner+new Vector2(-4,0)*Scale,corner+new Vector2(-1,3)*Scale,0xffffffff,2*Scale);
+                list.AddLine(corner+new Vector2(-1,3)*Scale,corner+new Vector2(4,-3)*Scale,0xffffffff,2*Scale);
+            }
+            else if(showChange)
+            {
+                var mark=after?0xffcce86eu:0xff5ea8ffu;
+                var corner=new Vector2(end.X,pos.Y);
+                list.AddTriangleFilled(corner,corner-new Vector2(12,0)*Scale,corner+new Vector2(0,12)*Scale,mark);
+            }
+            if(ImGui.BeginPopup("keep"))
+            {
+                ImGui.TextColored(Gold,selected.Count>1?$"已选 {selected.Count} 种":Name(focus));
+                bool kept=selected.All(settings.Rules.ContainsKey);
+                bool excluded=selected.All(settings.NoBag.Contains);
+                if(ImGui.MenuItem("留在背包（常用）",view=="bag" && selected.Count==1?"Shift+左键":"",kept,!kept))
+                    AddFavorites(selected);
+                if(ImGui.IsItemHovered())ImGui.SetTooltip("保留背包现有数量和品质。可在右侧调整数量、品质和位置。");
+                if(ImGui.BeginMenu(excluded?"不放入背包（已启用）":"不放入背包"))
+                {
+                    ImGui.TextDisabled("长期首选 · 满仓自动转存");
+                    NoBagChoices(selected,true);
+                    ImGui.EndMenu();
+                }
+                ImGui.Separator();
+                if(source && x is {Locked:false} && Ordered("bag"))DepositMenu(slot,x);
+                if(selected.Count==1 && ImGui.MenuItem("查找库存与配方"))LookUp(focus);
+                if(ImGui.BeginMenu("分类组"))
+                {
+                    if(selected.Count==1 && x is {Group:>0})
+                    {
+                        if(ImGui.MenuItem("编辑「"+settings.GroupName(x.Group)+"」"))OpenClass(x.Group);
+                        ImGui.Separator();
+                    }
+                    ImGui.TextDisabled("指定到");
+                    foreach(int id in settings.Priority)
+                    {
+                        if(!settings.Classes[id].Enabled)continue;
+                        ImGui.PushID(id);
+                        if(ImGui.MenuItem(settings.GroupName(id),"",settings.ItemGroups.GetValueOrDefault(focus)==id))
+                        {foreach(var item in selected)settings.AssignItem(item,id);Change();}
+                        ImGui.PopID();
+                    }
+                    ImGui.Separator();
+                    if(ImGui.MenuItem("恢复自动分类"))
+                    {
+                        foreach(var item in selected)
+                        {
+                            settings.AssignItem(item,0);
+                            foreach(var rule in settings.Classes.Values)rule.Excluded.Remove(item);
+                        }
+                        Change();
+                    }
+                    ImGui.EndMenu();
+                }
+                ImGui.EndPopup();
+            }
+            ImGui.PopID();
+        }
+        ImGui.EndGroup();
+        ImGui.PopID();
+    }
+    private void Inspector()
+    {
+        ImGui.TextColored(Gold,selected.Count>1?$"批量设置 {selected.Count} 种物品":Name(focus));
+        if(RetainerOnlyPreview)
+        {
+            var info=Info(focus);
+            if(info.GearBox)Hint(info.BoxLevel==int.MaxValue?"装备与武器箱":$"装备与武器箱    品级 {info.BoxLevel}");
+            ImGui.TextWrapped("只在该雇员仓内换位。右键可调整分类组。");
+            return;
+        }
+        if(!BagOnlyPreview && view=="bag" && focusSlot>=0 && stores["bag"].Slots[focusSlot] is {Locked:false} current &&
+           current.Id==focus && Ordered("bag"))
+        {
+            bool marked=deposits.TryGetValue(focusSlot,out var pick) && ValidPick(pick);
+            var rows=Sources(focusSlot,current);
+            if(Button(rows.Length>1?$"仅本次存入 {rows.Length} 格…":"仅本次存入…"))EditDeposits(rows);
+            if(rows.Length==1)
+            {
+                Same();Text($"{current.Grade}   {DepositPick.Position(focusSlot)}");
+                if(marked)Hint("本次入库 "+DepositTarget(focusSlot));
+            }
+            ImGui.Separator();
+        }
+        ImGui.TextDisabled("长期规则 · 同一物品的 HQ 和 NQ");
+        bool excluded=selected.All(settings.NoBag.Contains);
+        bool enabled=selected.All(settings.Rules.ContainsKey);
+        bool automatic=selected.All(id=>!settings.NoBag.Contains(id) && !settings.Rules.ContainsKey(id));
+        if(Button("自动",automatic))
+        {
+            foreach(var id in selected){settings.SetNoBag(id,false);settings.Rules.Remove(id);}
+            Change();return;
+        }
+        Same();if(Button("留在背包（常用）",enabled)){AddFavorites(selected);return;}
+        Same();if(Button("不放入背包",excluded)){MarkNoBag(selected,true);return;}
+        if(ImGui.IsItemHovered())ImGui.SetTooltip("替换常用和固定位置设置，取消同种物品的部分存入计划。");
+        if(!enabled)
+        {
+            if(excluded)NoBagCombo(selected,"首选仓库");
+            ImGui.TextWrapped(excluded?"首选仓满了或不可用时，自动转存到其他参与仓库。选上方「自动」取消规则。":
+                automatic?"按分类和仓库空间分配。选择「留在背包」可设置数量、品质和位置。":"已选物品的规则不同，点击上方按钮统一设置。");
+            return;
+        }
+        var rule=settings.Rules.GetValueOrDefault(focus)??new();
+        if(Button("排在前列",rule.Front)) UpdateRules(r=>r with {Front=!rule.Front,Pin=-1});
+        if(selected.Count==1 && Ordered("bag") && (focusSlot>=0 || rule.Pin>=0))
+        {
+            Same();
+            if(Button(rule.Pin>=0?$"取消固定 {rule.Pin+1}":$"固定 {focusSlot+1}",rule.Pin>=0))
+                UpdateRules(r=>r with {Pin=rule.Pin>=0?-1:focusSlot,Front=false});
+        }
+        if(BagOnlyPreview)
+        {
+            ImGui.TextWrapped("按分类向前排满，固定格和保护格除外。数量、品质补充和转存请在跨仓整理时设置。");
+            return;
+        }
+        int amount=rule.Amount;
+        ImGui.SetNextItemWidth(125*Scale);
+        if(ImGui.InputInt("保留数量",ref amount))UpdateRules(r=>r with {Amount=Math.Clamp(amount,0,999999)});
+        Same();
+        if(Button("99")) UpdateRules(r=>r with {Amount=99});
+        Same(); if(Button("全部"))UpdateRules(r=>r with {Amount=0});
+        if(rule.Amount==0)ImGui.TextDisabled("0 表示保留背包现有数量与品质。");
+        int grade=(int)rule.Quality;
+        ImGui.SetNextItemWidth(140*Scale);
+        if(ImGui.Combo("品质",ref grade,Grades,Grades.Length))
+            UpdateRules(r=>r with {Quality=(Quality)grade});
+        bool refill=rule.Refill;
+        if(ImGui.Checkbox("不足时从参与仓库补充",ref refill)) UpdateRules(r=>r with {Refill=refill});
+        if(rule.Quality is Quality.HqFirst or Quality.NqFirst)
+            ImGui.TextDisabled("优先品质不足时才用另一种，分格存放。");
+        if(plan.Result.TryGetValue("bag",out var bag))
+        {
+            int Total(bool hq)=>bag.Where(x=>x?.Id==focus && x.Hq==hq).Sum(x=>x!.Count);
+            Hint($"背包预计  HQ {Total(true)}  +  NQ {Total(false)}  =  {Total(true)+Total(false)}");
+        }
+    }
+    private void Movement(uint id)
+    {
+        foreach(var store in previewStores.Values)
+        {
+            if(!plan.Result.TryGetValue(store.Key,out var after)) continue;
+            foreach(var hq in new[]{true,false})
+            {
+                int Amount(Stack?[] slots)=>slots.Where(x=>x?.Id==id && x.Hq==hq).Sum(x=>x!.Count);
+                int before=Amount(store.Slots),end=Amount(after);
+                if(before==0 && end==0) continue;
+                var positions=after.Select((x,i)=>(x,i)).Where(p=>p.x?.Id==id && p.x.Hq==hq).Select(p=>p.i+1).ToArray();
+                var line=$"{store.Name}   {(hq?"HQ":"NQ")}   {before} → {end}";
+                if(before!=end) line+=$"   ({end-before:+#;-#})";
+                if(positions.Length>0)line+="   第 "+string.Join("、",positions.Take(6))+" 格"+(positions.Length>6?" 等":"");
+                ImGui.TextColored(end>before?Aqua:end<before?Amber:ImGui.GetStyle().Colors[(int)ImGuiCol.Text],line);
+            }
+        }
+    }
+}

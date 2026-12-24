@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Lib Condition="'$(DALAMUD_HOME)' != ''">$(DALAMUD_HOME)</Lib>
+    <Lib Condition="'$(Lib)' == ''">$(APPDATA)\XIVLauncherCN\addon\Hooks\dev</Lib>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Lumina" HintPath="$(Lib)\Lumina.dll"/>
+    <Reference Include="Newtonsoft.Json" HintPath="$(Lib)\Newtonsoft.Json.dll"/>
+    <Reference Include="Lumina.Excel" HintPath="$(Lib)\Lumina.Excel.dll"/>
+    <Reference Include="CommunityToolkit.HighPerformance" HintPath="$(Lib)\CommunityToolkit.HighPerformance.dll"/>
+    <Compile Include="../../CrossSort/Deposits.cs" Link="Deposits.cs"/>
+    <Compile Include="../../CrossSort/Planner.cs" Link="Planner.cs"/>
+    <Compile Include="../../CrossSort/Supplies.cs" Link="Supplies.cs"/>
+    <Compile Include="../../CrossSort/Restock.cs" Link="Restock.cs"/>
+    <Compile Include="../../CrossSort/VulcanStock.cs" Link="VulcanStock.cs"/>
+    <Compile Include="../../CrossSort/ArtisanStock.cs" Link="ArtisanStock.cs"/>
+    <Compile Include="../../CrossSort/RetainerCache.cs" Link="RetainerCache.cs"/>
+    <Compile Include="../../CrossSort/Classification.cs" Link="Classification.cs"/>
+    <Compile Include="../../CrossSort/BellScan.cs" Link="BellScan.cs"/>
+    <Compile Include="../../CrossSort/ManualWatch.cs" Link="ManualWatch.cs"/>
+    <Compile Include="../../CrossSort/NotebookLayout.cs" Link="NotebookLayout.cs"/>
+    <Compile Include="../../CrossSort/CraftLinks.cs" Link="CraftLinks.cs"/>
+    <Compile Include="../../CrossSort/ProductionPlan.cs" Link="ProductionPlan.cs"/>
+    <Compile Include="../../CrossSort/InventoryGate.cs" Link="InventoryGate.cs"/>
+    <Compile Include="../../CrossSort/BellSession.cs" Link="BellSession.cs"/>
+    <Compile Include="../../CrossSort/RetainerTour.cs" Link="RetainerTour.cs"/>
+    <Compile Include="../../CrossSort/DisplayOrder.cs" Link="DisplayOrder.cs"/>
+    <Compile Include="../../CrossSort/Transfers.cs" Link="Transfers.cs"/>
+    <Compile Include="../../CrossSort/VisitPlanner.cs" Link="VisitPlanner.cs"/>
+    <Compile Include="../../CrossSort/TransferRun.cs" Link="TransferRun.cs"/>
+    <Compile Include="../../CrossSort/Recovery.cs" Link="Recovery.cs"/>
+    <Compile Include="../../CrossSort/BatchMoves.cs" Link="BatchMoves.cs"/>
+    <Compile Include="../../CrossSort/Groups.g.cs" Link="Groups.g.cs"/>
+  </ItemGroup>
+</Project>

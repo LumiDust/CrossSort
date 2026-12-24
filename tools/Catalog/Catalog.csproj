@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+<PropertyGroup>
+<TargetFramework>net10.0</TargetFramework>
+<OutputType>Exe</OutputType>
+<ImplicitUsings>enable</ImplicitUsings>
+<Lib Condition="'$(DALAMUD_HOME)' != ''">$(DALAMUD_HOME)</Lib>
+<Lib Condition="'$(Lib)' == ''">$(APPDATA)\XIVLauncherCN\addon\Hooks\dev</Lib>
+</PropertyGroup>
+<ItemGroup>
+<Reference Include="Lumina" HintPath="$(Lib)\Lumina.dll"/>
+<Reference Include="Lumina.Excel" HintPath="$(Lib)\Lumina.Excel.dll"/>
+<Reference Include="CommunityToolkit.HighPerformance" HintPath="$(Lib)\CommunityToolkit.HighPerformance.dll"/>
+</ItemGroup>
+</Project>

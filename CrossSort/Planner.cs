@@ -1,0 +1,441 @@
+namespace CrossSort;
+
+internal record Stack(uint Id, bool Hq, int Count, int Limit, int Group, bool Locked = false, bool Unique = false)
+{
+    public string Grade => Hq ? "HQ" : "NQ";
+}
+internal record Store(string Key, string Name, Stack?[] Slots, DateTime Time)
+{
+    public bool Cached {get;init;}
+    public bool Prepared {get;private init;}
+    public Store ForPreview(Func<Stack,Stack> rebuild)=>!Cached?this:this with
+    {
+        Slots=Slots.Select(x=>x==null?null:rebuild(x)).ToArray(),Prepared=true
+    };
+}
+public enum Quality { Any, HqOnly, HqFirst, NqOnly, NqFirst }
+public sealed record Rule(int Amount = 0, Quality Quality = Quality.Any, bool Refill = true,
+                          bool Front = false, int Pin = -1);
+public sealed partial class Options
+{
+    public Dictionary<uint, Rule> Rules { get; set; } = new();
+    public HashSet<uint> NoBag { get; set; } = [];
+    public Dictionary<uint,string> NoBagTargets { get; set; } = new();
+    internal void SetNoBag(uint id,bool enabled,string? target=null)
+    {
+        NoBagTargets.Remove(id);
+        if(!enabled){NoBag.Remove(id);return;}
+        if(!string.IsNullOrWhiteSpace(target) && target is not ("auto" or "bag"))NoBagTargets[id]=target;
+        Rules.Remove(id);
+        Handy.Remove(id);
+        NoBag.Add(id);
+    }
+    internal void KeepInBag(uint id,Rule? rule=null)
+    {
+        SetNoBag(id,false);
+        if(rule==null)Rules.TryAdd(id,new());
+        else Rules[id]=rule;
+    }
+    public static Options Defaults() => new() {Rules=Groups.Front.ToDictionary(i=>i,_=>new Rule(Front:true))};
+    public Dictionary<int,string> Routes { get; set; } = new();
+    public HashSet<string> Strict { get; set; } = new();
+    // Json.NET otherwise appends the saved order after the initialized defaults.
+    [Newtonsoft.Json.JsonProperty(ObjectCreationHandling=Newtonsoft.Json.ObjectCreationHandling.Replace)]
+    public List<int> Priority { get; set; } = Enumerable.Range(1,Groups.Names.Length-1).ToList();
+    public HashSet<string> Exclude { get; set; } = new();
+    public bool NoRetainers { get; set; }
+    public bool UseBird { get; set; }
+    internal void SetHandy(uint id,bool enabled)
+    {
+        if(!enabled){Handy.Remove(id);return;}
+        if(!NoBag.Contains(id)){Handy.Add(id);KeepSpace=true;}
+    }
+    internal bool CanRefill(uint id)=>Rules.GetValueOrDefault(id)?.Refill!=false;
+}
+internal sealed record Plan(Dictionary<string,Stack?[]> Result, List<string> Warnings)
+{
+    public DepositStage? Deposits {get;init;}
+}
+internal static class Planner
+{
+    private static int Rank(int n)=>n<0?int.MaxValue:n;
+
+    // Use the same order when reserving capacity and when arranging final
+    // slots. Never let the order in which retainers were read break up a family.
+    private static (int Group,int Theme,int Box,int Category,int Sub,int Native,int Job,int Level,uint Id)
+        Order(Stack item,Options settings,Func<uint,ItemFacts>? facts)
+    {
+        int priority=Rank(settings.Priority.IndexOf(item.Group));
+        var info=facts?.Invoke(item.Id);
+        if(info==null)return (priority,0,0,0,0,0,0,0,item.Id);
+        int theme=settings.Classes.GetValueOrDefault(item.Group)?.Dyes==true
+            ?info.Weapon?0:info.Dye?1:2:0;
+        int level=info.GearBox?info.BoxLevel:info.Equippable || info.Category==58?info.ItemLevel:0;
+        return (priority,theme,info.GearBox?0:1,info.Category,info.Sub,
+            info.Sub==0?info.SortCategory:0,info.Equippable?info.JobCategory:0,level,item.Id);
+    }
+    private static bool Preferred(Stack item,Options settings)=>
+        item.Hq==(settings.Rules.GetValueOrDefault(item.Id)?.Quality is not (Quality.NqFirst or Quality.NqOnly));
+
+    public static Plan Build(List<Store> scope, Options settings, Func<uint,string> name,Func<uint,ItemFacts>? facts=null,
+        Stack?[]? originalBag=null,Dictionary<uint,List<Formula>>? recipes=null,IReadOnlySet<int>? depositKept=null)
+    {
+        const string bag = "bag";
+        var before = scope.ToDictionary(s=>s.Key,s=>s.Slots);
+        var output = scope.ToDictionary(s=>s.Key,s=>new Stack?[s.Slots.Length]);
+        var notes = new List<string>();
+        Plan Abort(string error) => new(before, ["预览未应用，保留原布局。"+error]);
+        if (!output.ContainsKey(bag)) return Abort("请先读取背包。");
+        // Partial deposits lock their remainder through cross-store allocation.
+        // Credit these quantities toward existing keeps without moving them twice.
+        var keptInBag=depositKept?.Select(i=>before[bag][i]!).ToArray()??[];
+        int Credit(uint id,Quality quality)=>keptInBag.Where(x=>x.Id==id && StockIndex.Allowed(x,quality)).Sum(x=>x.Count);
+        // A retainer can have its own copy. Never gather duplicate UNIQUE items
+        // in one inventory, even temporarily in the player's bag.
+        var duplicates=scope.SelectMany(s=>s.Slots).OfType<Stack>().Where(x=>x.Unique)
+            .GroupBy(x=>x.Id).Where(g=>g.Skip(1).Any()).Select(g=>g.Key).ToHashSet();
+        foreach(var id in duplicates) notes.Add($"{name(id)} 有多件同款唯一物品，各自留在原仓库。");
+        var items = new List<(string Key, Stack Item)>();
+        var localCopies=new List<Stack>();
+        foreach (var s in scope)
+        for (int i=0; i<s.Slots.Length; i++)
+        {
+            if(s.Slots[i] is not {} x) continue;
+            if(s.Key==bag && settings.NoBag.Contains(x.Id) && (x.Locked || duplicates.Contains(x.Id)))
+                return Abort($"「{name(x.Id)}」设为不放入背包，但{(x.Locked?"该格受保护或指定了部分存入":"存在多件同款唯一物品")}，无法移出。");
+            if(x.Locked) output[s.Key][i]=x;
+            else if(duplicates.Contains(x.Id))
+            {
+                if(s.Key==bag)localCopies.Add(x);
+                else output[s.Key][i]=x;
+            }
+            else items.Add((s.Key,x));
+        }
+        var remaining = items.GroupBy(x=>(x.Item.Id,x.Item.Hq)).ToDictionary(g=>g.Key,g=>g.Sum(x=>x.Item.Count));
+        int Add(string key, Stack item, int amount, int at=-1)
+        {
+            var slots = output[key];
+            int Put(int i)
+            {
+                var slot = slots[i];
+                if(slot!=null && (slot.Locked || slot.Id!=item.Id || slot.Hq!=item.Hq)) return 0;
+                int current = slot?.Count??0;
+                int n = Math.Min(item.Limit-current,amount);
+                if(n>0) slots[i]=item with {Count=current+n};
+                return n;
+            }
+            if(at>=0) return at<slots.Length ? Put(at) : 0;
+            int start=amount;
+            for(int i=0;i<slots.Length && amount>0;i++) if(slots[i]!=null) amount-=Put(i);
+            for(int i=0;i<slots.Length && amount>0;i++) if(slots[i]==null) amount-=Put(i);
+            return start-amount;
+        }
+
+        // Plan protected totals across all selected inventories, one grade at a time.
+        var protectedStacks = new List<(Stack Item,int Count,int Pin,bool Front)>();
+        foreach(var x in localCopies)
+        {
+            var r=settings.Rules.GetValueOrDefault(x.Id);
+            protectedStacks.Add((x,x.Count,r?.Pin??-1,r?.Front??false));
+        }
+        foreach(var (id,rule) in settings.Rules)
+        {
+            if(duplicates.Contains(id) || settings.NoBag.Contains(id)) continue;
+            var sources=items.Where(x=>x.Item.Id==id).ToList();
+            // "Keep existing" is measured before transit. Temporary cargo
+            // must not become a new reservation when a later store changes.
+            if(rule.Amount==0 && originalBag!=null)
+            {
+                bool pinUsed=depositKept?.Contains(rule.Pin)==true;
+                foreach(var quality in originalBag.OfType<Stack>().Where(x=>x.Id==id && !x.Locked).GroupBy(x=>x.Hq))
+                {
+                    var current=sources.Where(x=>x.Key==bag && x.Item.Hq==quality.Key).ToArray();
+                    int retain=Math.Min(quality.Sum(x=>x.Count)-keptInBag.Where(x=>x.Id==id && x.Hq==quality.Key).Sum(x=>x.Count),current.Sum(x=>x.Item.Count));
+                    if(retain<=0)continue;
+                    protectedStacks.Add((current[0].Item,retain,pinUsed?-1:rule.Pin,rule.Front));
+                    pinUsed=true;remaining[(id,quality.Key)]-=retain;
+                }
+                continue;
+            }
+            int target=rule.Amount==0?sources.Where(x=>x.Key==bag).Sum(x=>x.Item.Count):rule.Amount-Credit(id,rule.Quality);
+            if (target<=0) continue;
+            bool firstHq = rule.Quality is Quality.HqOnly or Quality.HqFirst ||
+                rule.Quality==Quality.Any && sources.FirstOrDefault(x=>x.Key==bag).Item?.Hq==true;
+            bool pinned=depositKept?.Contains(rule.Pin)==true;
+            foreach(bool hq in new[]{firstHq,!firstHq})
+            {
+                if (rule.Amount>0 && ((hq && rule.Quality==Quality.NqOnly)||(!hq && rule.Quality==Quality.HqOnly))) continue;
+                var available=sources.Where(x=>x.Item.Hq==hq && (x.Key==bag || rule.Amount>0 && rule.Refill)).ToArray();
+                int take=Math.Min(target,available.Sum(x=>x.Item.Count));
+                if(take<=0) continue;
+                protectedStacks.Add((available[0].Item,take,pinned?-1:rule.Pin,rule.Front));
+                pinned=true;
+                remaining[(id,hq)]-=take;
+                target-=take;
+            }
+            if(target>0) notes.Add($"{name(id)} 还缺 {target} 个（按所选品质和补充范围）");
+        }
+        // A recipe is a minimum, shared with all permanent keeps. Never
+        // rewrite a pin, count a transit stack twice, or mix grades.
+        var supplies=settings.Targets.Count==0?new SupplyTree():
+            SupplyTree.Calculate(new StockIndex(scope,_=>true),settings,recipes??new());
+        if(supplies.Error!="")return Abort(supplies.Error);
+        var needs=supplies.Needs;
+        foreach(var (id,amount) in needs)
+        {
+            if(settings.NoBag.Contains(id))continue;
+            var rule=settings.Rules.GetValueOrDefault(id)??new();
+            var kept=protectedStacks.Where(p=>p.Item.Id==id).ToList();
+            int left=amount-Credit(id,rule.Quality)-kept.Where(p=>StockIndex.Allowed(p.Item,rule.Quality)).Sum(p=>p.Count);
+            bool pinned=kept.Count>0 || depositKept?.Contains(rule.Pin)==true;
+            foreach(var row in items.Where(r=>r.Item.Id==id && StockIndex.Allowed(r.Item,rule.Quality) &&
+                (r.Key==bag || rule.Refill))
+                .OrderByDescending(r=>rule.Quality==Quality.Any || Preferred(r.Item,settings))
+                .ThenByDescending(r=>r.Key==bag).ThenBy(r=>r.Item.Hq).DistinctBy(r=>r.Item.Hq))
+            {
+                if(left<=0)break;
+                var key=(id,row.Item.Hq);
+                int available=remaining[key];
+                if(!rule.Refill)
+                    available=Math.Min(available,items.Where(x=>x.Key==bag && x.Item.Id==id && x.Item.Hq==key.Hq)
+                        .Sum(x=>x.Item.Count)-kept.Where(p=>p.Item.Hq==key.Hq).Sum(p=>p.Count));
+                int count=Math.Min(left,available);
+                if(count<=0)continue;
+                protectedStacks.Add((row.Item,count,pinned?-1:rule.Pin,rule.Front));
+                pinned=true;remaining[key]-=count;left-=count;
+            }
+            if(left>0)notes.Add($"备料 · {name(id)} 还缺 {left} 个，请检查库存、品质和补充设置。");
+        }
+        foreach(var p in protectedStacks.Where(p=>p.Pin>=0))
+        {
+            if(Add(bag,p.Item,p.Count,p.Pin)==0) return Abort($"背包第 {p.Pin+1} 格固定位置冲突。");
+        }
+        foreach(var p in protectedStacks.OrderByDescending(p=>p.Front))
+        {
+            int left=p.Count-(p.Pin>=0?Math.Min(p.Count,p.Item.Limit):0);
+            if(Add(bag,p.Item,left)!=left) return Abort("背包没有足够空格保留常用物品。");
+        }
+
+        // Don't evict a stack already in a full destination just because a
+        // different stack of equal priority would appear earlier on the grid.
+        var groups=items.GroupBy(x=>(x.Item.Id,x.Item.Hq))
+            .Select(g=>{
+                var item=g.First().Item;
+                string? target=settings.Routes.GetValueOrDefault(item.Group);
+                return (Rows:g,Sort:Order(item,settings,facts),Home:g.Any(x=>x.Key==target));
+            })
+            .OrderBy(x=>x.Sort.Group).ThenBy(x=>x.Sort.Theme).ThenByDescending(x=>x.Home)
+            .ThenBy(x=>x.Sort).ThenByDescending(x=>Preferred(x.Rows.First().Item,settings))
+            .Select(x=>x.Rows).ToArray();
+        bool keepSpace=settings.KeepSpace && scope.Any(s=>s.Key is not ("bag" or "bird"));
+        bool dedicatedBird=output.ContainsKey("bird") && settings.Routes.Any(p=>p.Value=="bird" &&
+            settings.Classes.GetValueOrDefault(p.Key)?.Enabled!=false);
+        // Materia share a storage family. Their individual stats and tiers
+        // remain distinct in Order(), as do grades and IDs in Add().
+        (int Category,int Sub,uint Fallback) Family(Stack x)
+        {
+            var f=facts?.Invoke(x.Id);
+            return f is {Category:>0} ? (f.Category,f.Category==58?0:f.Sub,0u) : (0,0,x.Id);
+        }
+        bool Reserved(Stack x)=>settings.Rules.ContainsKey(x.Id) || needs.ContainsKey(x.Id);
+        var existing=scope.ToDictionary(s=>s.Key,s=>s.Slots.OfType<Stack>().Where(x=>!x.Locked).ToLookup(Family));
+        string? PlaceFamilies(List<(Stack Item,int Count,string? Full)> rows,bool away)
+        {
+            if(rows.Count==0)return null;
+            var planned=output.ToDictionary(s=>s.Key,s=>s.Value.OfType<Stack>().Where(x=>!x.Locked).ToLookup(Family));
+            // Large families need uninterrupted capacity. A destination that
+            // fits the family beats an original holder with only a few slots.
+            var batches=rows.GroupBy(r=>(Key:Family(r.Item),r.Full,
+                    Handy:!away && keepSpace && settings.Handy.Contains(r.Item.Id)))
+                .Select(g=>(Rows:g,Slots:g.Sum(r=>1+(r.Count-1)/r.Item.Limit)))
+                .OrderBy(b=>b.Rows.Key.Handy).ThenByDescending(b=>b.Slots);
+            foreach(var (batch,slots) in batches)
+            {
+                var family=batch.Key.Key;
+                var group=batch.First().Item.Group;
+                bool allowBagHome=!keepSpace && !away && !batch.Any(r=>Reserved(r.Item));
+                var candidates=scope.Where(s=>s.Key==bag?!away:!settings.Strict.Contains(s.Key) ||
+                        away && batch.All(r=>settings.Routes.GetValueOrDefault(r.Item.Group)==s.Key))
+                    .Select(s=>(s.Key,Free:output[s.Key].Count(x=>x==null),
+                        Assigned:planned[s.Key][family].Count(),Home:existing[s.Key][family].Count(),
+                        Related:s.Slots.Any(x=>x?.Group==group)))
+                    .OrderBy(s=>s.Key==batch.Key.Full?4:
+                        s.Key=="bird" && !away && (dedicatedBird || keepSpace)?3:
+                        s.Key==bag && !(allowBagHome && s.Home>0)?2:
+                        s.Key=="bird" && away && s.Home==0?1:0)
+                    .ThenByDescending(s=>Math.Min(s.Free,slots))
+                    .ThenByDescending(s=>s.Assigned).ThenByDescending(s=>s.Home)
+                    .ThenByDescending(s=>s.Related).Select(s=>s.Key).ToArray();
+                foreach(var (item,amount,_) in batch)
+                {
+                    int left=amount;
+                    foreach(var k in candidates)
+                    {
+                        int placed=Add(k,item,left);
+                        if(placed>0 && k==bag && Reserved(item))
+                            notes.Add($"{name(item.Id)} {item.Grade} 多出 {placed} 个，其他仓库无可用空间，留在背包。");
+                        if(placed>0 && k=="bird" && dedicatedBird)
+                            notes.Add($"{name(item.Id)} 其余仓库已满，借用鸟包放置 {placed} 个。");
+                        left-=placed;
+                        if(left==0)break;
+                    }
+                    if(left>0)return away?$"「{name(item.Id)}」设为不放入背包，仍有 {left} 个没有可用仓位。请勾选更多仓库或检查「只收指定组」。":
+                        $"{name(item.Id)} 无处放置，请放宽“只收指定组”或扩大范围。";
+                }
+            }
+            return null;
+        }
+
+        // Reserve preferred destinations before any fallback can consume them.
+        // Credit same-grade stacks already there, even if the store is full.
+        var vacancies=scope.ToDictionary(s=>s.Key,s=>s.Slots.Count(x=>x==null));
+        var awayRows=new List<(Stack Item,int Count,string? Full)>();
+        var awayGroups=groups.Where(g=>settings.NoBag.Contains(g.Key.Id)).ToArray();
+        foreach(var g in awayGroups)
+        {
+            var item=g.First().Item;
+            if(!settings.NoBagTargets.TryGetValue(item.Id,out var target))continue;
+            if(!output.ContainsKey(target) || target==bag ||
+               settings.Strict.Contains(target) && settings.Routes.GetValueOrDefault(item.Group)!=target)
+            {
+                notes.Add($"{name(item.Id)} 首选仓库未参与或只收其他分类，本次自动分配。");
+                continue;
+            }
+            int home=g.Count(x=>x.Key==target);
+            int amount=Math.Min(remaining[g.Key],(home+vacancies[target])*item.Limit);
+            int placed=Add(target,item,amount);
+            vacancies[target]+=home-(placed==0?0:1+(placed-1)/item.Limit);
+            remaining[g.Key]-=placed;
+        }
+        foreach(var g in awayGroups)
+        {
+            var item=g.First().Item;
+            int left=remaining[g.Key];
+            if(left==0)continue;
+            string? preferred=settings.NoBagTargets.GetValueOrDefault(item.Id);
+            var target=settings.Routes.GetValueOrDefault(item.Group);
+            if(target!=null && target!=bag && target!=preferred && output.ContainsKey(target))
+                left-=Add(target,item,left);
+            if(left>0)awayRows.Add((item,left,preferred));
+            remaining[g.Key]=0;
+        }
+        if(PlaceFamilies(awayRows,true) is {} awayError)return Abort(awayError);
+        foreach(var g in awayGroups)
+        {
+            var item=g.First().Item;
+            if(!settings.NoBagTargets.TryGetValue(item.Id,out var key) || key==bag ||
+                !output.ContainsKey(key) || settings.Strict.Contains(key) && settings.Routes.GetValueOrDefault(item.Group)!=key)continue;
+            foreach(var s in scope.Where(s=>s.Key!=key))
+            {
+                int n=output[s.Key].OfType<Stack>().Where(x=>!x.Locked && x.Id==item.Id && x.Hq==item.Hq).Sum(x=>x.Count);
+                if(n>0)notes.Add($"{name(item.Id)} {item.Grade} · {scope.First(t=>t.Key==key).Name} 目标已满，转存 {s.Name} ×{n}。");
+            }
+        }
+
+        // Honor every explicit category destination before placing overflow.
+        var spill=new List<(Stack Item,int Count,string? Full)>();
+        foreach(var g in groups)
+        {
+            int left=remaining[g.Key];
+            if(left==0)continue;
+            var item=g.First().Item;
+            var target=settings.Routes.GetValueOrDefault(item.Group);
+            if(target!=null && output.ContainsKey(target) && !(Reserved(item) && target==bag))
+            {
+                left-=Add(target,item,left);
+                if(left==0)continue;
+                notes.Add($"{name(item.Id)} 目标已满，另放 {left} 个。");
+            }
+            spill.Add((item,left,null));
+        }
+        if(PlaceFamilies(spill,false) is {} error)return Abort(error);
+        if(keepSpace && settings.Handy.Count>0)
+        {
+            // A category may already have filled its retainer. Exchange only
+            // whole, unprotected stacks in flexible stores, before packing.
+            bool Free(Stack x)=>!x.Locked && !x.Unique && !settings.NoBag.Contains(x.Id) && !settings.Rules.ContainsKey(x.Id)
+                && !needs.ContainsKey(x.Id) && !settings.ItemGroups.ContainsKey(x.Id);
+            var options=output.Where(e=>e.Key is not ("bag" or "bird") && !settings.Strict.Contains(e.Key))
+                .SelectMany(e=>Enumerable.Range(0,e.Value.Length).Where(i=>e.Value[i] is {} x &&
+                    Free(x) && settings.Handy.Contains(x.Id)).Select(i=>(Key:e.Key,Index:i))).ToList();
+            foreach(string key in new[]{"bag","bird"})
+            {
+                if(!output.TryGetValue(key,out var slots) || settings.Strict.Contains(key))continue;
+                for(int i=0;i<slots.Length && options.Count>0;i++)
+                {
+                    if(slots[i] is not {} cold || !Free(cold) || settings.Handy.Contains(cold.Id) ||
+                       settings.Routes.GetValueOrDefault(cold.Group)==key)continue;
+                    int at=options.FindIndex(o=>o.Key==settings.Routes.GetValueOrDefault(cold.Group));
+                    if(at<0)at=0;
+                    var (other,j)=options[at];options.RemoveAt(at);
+                    (slots[i],output[other][j])=(output[other][j],slots[i]);
+                }
+            }
+        }
+        var pins=protectedStacks.Where(p=>p.Pin>=0).Select(p=>p.Pin).ToHashSet();
+        foreach(var store in scope)
+            output[store.Key]=Pack(store.Key,output[store.Key],settings,facts,store.Key==bag?pins:null);
+        return new(output,notes);
+    }
+
+    // Keep the bag as a verification snapshot. Neither it nor another warehouse
+    // is available as a destination or as temporary space in this mode.
+    internal static Plan RetainerOnly(Store bag,Store retainer,Options settings,Func<uint,ItemFacts> facts)
+    {
+        if(bag.Key!="bag" || retainer.Key is "bag" or "bird" or "auto")
+            throw new ArgumentException("请选择已读取的雇员。");
+        return new(new(){{"bag",bag.Slots},{retainer.Key,Pack(retainer.Key,retainer.Slots,settings,facts,null)}},[]);
+    }
+
+    // Only permute existing stacks. Quantity and refill preferences belong to cross-store planning.
+    internal static Plan BagOnly(Stack?[] slots,Options settings,Func<uint,ItemFacts>? facts=null)
+    {
+        var work=slots.ToArray();
+        var pinned=new HashSet<int>();
+        foreach(var (id,r) in settings.Rules)
+        {
+            int target=r.Pin;
+            if(target<0)continue;
+            var source=Enumerable.Range(0,work.Length)
+                .Where(i=>work[i] is {Locked:false} x && x.Id==id &&
+                    (r.Amount==0 || (x.Hq ? r.Quality!=Quality.NqOnly : r.Quality!=Quality.HqOnly)))
+                .OrderByDescending(i=>r.Quality==Quality.Any || work[i]!.Hq==(r.Quality is Quality.HqOnly or Quality.HqFirst))
+                .ThenByDescending(i=>i==target).ThenByDescending(i=>work[i]!.Count).FirstOrDefault(-1);
+            if(source<0)continue;
+            if(target>=work.Length || work[target]?.Locked==true || !pinned.Add(target))
+                return new(new(){{"bag",slots}},[$"预览未应用，背包第 {target+1} 格固定位置冲突。"]);
+            (work[source],work[target])=(work[target],work[source]);
+        }
+        return new(new(){{"bag",Pack("bag",work,settings,facts,pinned)}},[]);
+    }
+
+    // Warehouse membership and slot position are independent. Work in display
+    // order, moving whole stacks only. An explicit pin anchors just its first stack.
+    internal static Stack?[] Pack(string key,Stack?[] slots,Options settings,Func<uint,ItemFacts>? facts,HashSet<int>? pinned)
+    {
+        var result=new Stack?[slots.Length];
+        var loose=new List<Stack>();
+        for(int i=0;i<slots.Length;i++)
+        {
+            if(slots[i] is not {} item)continue;
+            if(item.Locked || pinned?.Contains(i)==true)result[i]=item;
+            else loose.Add(item);
+        }
+        bool bag=key=="bag";
+        var front=bag?settings.Rules.Where(p=>p.Value.Front).Select(p=>p.Key).ToList():null;
+        // Repack only after allocation, including overflow and duplicate UNIQUE
+        // copies. A shared route must not interleave coffers and exchange tokens.
+        var ordered=loose.OrderBy(x=>Rank(front?.IndexOf(x.Id)??-1))
+            .ThenBy(x=>!bag && settings.Routes.GetValueOrDefault(x.Group)!=key)
+            .ThenBy(x=>Order(x,settings,facts))
+            .ThenByDescending(x=>Preferred(x,settings))
+            .ThenByDescending(x=>x.Count);
+        int next=0;
+        foreach(var item in ordered)
+        {
+            while(result[next]!=null)next++;
+            result[next++]=item;
+        }
+        return result;
+    }
+}

@@ -1,0 +1,182 @@
+namespace CrossSort;
+
+internal enum RecoveryPhase { None, Settling, Reading, Checking, Planning }
+internal enum PreviewDrift { None, Start, Visit }
+
+internal sealed partial class TransferRun
+{
+    public const int RecoveryLimit=3;
+    public bool AutoRecover=true;
+    public int Recoveries {get;private set;}
+    public int Refreshes {get;private set;}
+    public bool Refreshing=>Path.OnDemand && Drift!=PreviewDrift.None;
+    public Stack?[]? OriginalBag {get;private init;}
+    public string ObservedKey=>Drift==PreviewDrift.Start?"bag":Current.Key;
+
+    // Only a clean visit boundary can combine live observations with the
+    // expected post-transfer state of previously visited and untouched stores.
+    public Dictionary<string,Stack?[]> RefreshScope(Stack?[] bag,Stack?[]? remote)
+    {
+        if(!Refreshing || Recovery!=RecoveryPhase.Checking || Pending!=null ||
+            bag.Length!=Expected["bag"].Length ||
+            (ObservedKey=="bag"?remote!=null:remote?.Length!=Expected[ObservedKey].Length))
+            throw new InvalidOperationException("当前仓库尚未核对完整。");
+        var snapshot=Schedule.Copy(Expected);
+        snapshot["bag"]=bag.ToArray();
+        if(remote!=null)snapshot[ObservedKey]=remote.ToArray();
+        return snapshot;
+    }
+    public RecoveryPhase Recovery {get;private set;}
+    public bool Recovering=>Recovery!=RecoveryPhase.None;
+    public PreviewDrift Drift {get;private set;}
+    public PreviewDrift VisitDrift=>UsingPreview && Executing && !Done && Index==0 && Pending==null
+        ?PreviewDrift.Visit:PreviewDrift.None;
+    public int PriorConfirmed {get;private set;}
+    public int TotalConfirmed=>PriorConfirmed+Completed;
+    public string? OnlyRetainer {get;init;}
+    public HashSet<uint>? RestockIds {get;init;}
+    public RecipeBatch? Notebook {get;init;}
+    public long RecoverySince {get;private set;}
+    private Stack?[]? stableBag;
+    private long stableAt;
+
+    // Called only by the recoverable inventory/timeout paths. Cancellation,
+    // game refusals and changes of context always bypass this entry point.
+    public bool TryRecover(long now,PreviewDrift drift=PreviewDrift.None)
+    {
+        bool atStart=drift==PreviewDrift.Start;
+        bool refresh=Path.OnDemand && drift!=PreviewDrift.None;
+        // An ambiguous in-flight selected stack must never be replaced by an
+        // identical sibling during a retry. Ordinary moves still support recovery.
+        if(Path.HasDeposits && drift==PreviewDrift.None && Path.Visits.Skip(Visit)
+            .SelectMany((v,i)=>v.Moves.Skip(i==0?Index:0)).Any(m=>m.Pick!=null))return false;
+        if(Recovering || (refresh?Refreshes>=Path.Before.Count+1:!AutoRecover || Recoveries-Refreshes>=RecoveryLimit) ||
+           (atStart?(!UsingPreview || Executing || Visit!=0 || Completed!=0 || Pending!=null):!Executing) ||
+           drift==PreviewDrift.Visit && VisitDrift!=PreviewDrift.Visit ||
+           Result!=0 || ErrorToast.Length!=0)return false;
+        Drift=drift;
+        if(atStart)StartedAt=now;
+        Executing=false;
+        Recoveries++;
+        if(refresh)Refreshes++;
+        Recovery=RecoveryPhase.Settling;
+        RecoverySince=now;
+        stableBag=null;
+        Description="暂停发送，等待游戏库存队列清空";
+        return true;
+    }
+
+    public bool StableBag(Stack?[]? bag,long now)
+    {
+        if(bag==null){stableBag=null;return false;}
+        if(stableBag==null || !stableBag.SequenceEqual(bag))
+        {
+            stableBag=bag.ToArray();stableAt=now;return false;
+        }
+        return now-stableAt>=600;
+    }
+
+    public void BeginReread()
+    {
+        Recovery=RecoveryPhase.Reading;
+        Description=Drift!=PreviewDrift.None?"预览库存发生变化，重读原范围后重算剩余步骤":"正在重新读取原整理范围，暂不移动物品";
+        stableBag=null;
+    }
+
+    public void FinishReread(long now)
+    {
+        Recovery=RecoveryPhase.Checking;
+        RecoverySince=now;
+        Description="正在核对背包和已读仓库";
+    }
+
+    public void BeginReplan(long now)
+    {
+        Recovery=RecoveryPhase.Planning;
+        RecoverySince=now;
+        Description="正在根据实读库存重新规划剩余步骤";
+    }
+
+    // Compare full stacks, including quality, count and flags. Only the
+    // independent commands in flight can be missing from Expected. Positions
+    // may change; ownership of unrelated stacks must not change.
+    private bool ExplainedByPending(Dictionary<string,Stack?[]> actual)
+    {
+        static Dictionary<Stack,int> Counts(Stack?[] a)=>
+            a.OfType<Stack>().GroupBy(x=>x).ToDictionary(g=>g.Key,g=>g.Count());
+        var changed=Expected.Keys.Where(k=>k=="bag" || PendingCount>0 && k==Current.Key ||
+            !Expected[k].SequenceEqual(actual[k])).ToArray();
+        var counts=changed.ToDictionary(k=>k,k=>Counts(actual[k]));
+        var simulated=Schedule.Copy(Expected);
+        for(int mask=0;mask<(1<<PendingCount);mask++)
+        {
+            for(int i=0;i<PendingCount;i++)
+            {
+                var op=Current.Moves[Index+i];
+                bool omitted=(mask & (1<<i))!=0;
+                simulated[op.From.Key][op.From.Slot]=omitted?op.Item:Expected[op.From.Key][op.From.Slot];
+                simulated[op.To.Key][op.To.Slot]=omitted?op.Other:Expected[op.To.Key][op.To.Slot];
+            }
+            bool match=true;
+            foreach(string key in changed)
+            {
+                var candidate=Counts(simulated[key]);
+                if(candidate.Count==counts[key].Count &&
+                    candidate.All(e=>counts[key].GetValueOrDefault(e.Key)==e.Value))continue;
+                match=false;break;
+            }
+            if(match)return true;
+        }
+        return false;
+    }
+
+    private void CheckScope(Dictionary<string,Stack?[]> actual)
+    {
+        if(Recovery!=RecoveryPhase.Planning || actual.Count!=Path.Before.Count ||
+           Path.Before.Any(e=>!actual.TryGetValue(e.Key,out var a) || a.Length!=e.Value.Length))
+            throw new InvalidOperationException("重新读取的仓库范围或容量不符。");
+        foreach(var (key,prior) in Expected)
+            for(int i=0;i<prior.Length;i++)
+                if(prior[i]?.Locked==true && prior[i]!=actual[key][i] &&
+                    !(Refreshing && key==ObservedKey && key!="bag"))
+                    throw new InvalidOperationException("受保护的物品或格位已改变。");
+    }
+
+    // A fresh layout is allowed only at a clean visit boundary. Never use
+    // this to explain away an in-flight transfer or a partial batch.
+    public bool NeedsAllocation(Dictionary<string,Stack?[]> actual)
+    {
+        CheckScope(actual);
+        return Drift!=PreviewDrift.None && Pending==null && (Path.HasDeposits || !ExplainedByPending(actual) ||
+            Refreshing && Expected[ObservedKey].Where((x,i)=>x?.Locked==true && x!=actual[ObservedKey][i]).Any());
+    }
+
+    // Pure managed data only. Do not resume at the old command index: a
+    // partially committed batch may have landed out of order.
+    public Schedule Replan(Dictionary<string,Stack?[]> actual,Plan? allocation=null)
+    {
+        CheckScope(actual);
+        if(allocation!=null && (!NeedsAllocation(actual) || allocation.Warnings.Any(x=>x.StartsWith("预览未应用"))))
+            throw new InvalidOperationException("无法按当前规则安全地重新分配仓库。");
+        if(allocation==null && (Drift==PreviewDrift.None?!ExplainedByPending(actual):NeedsAllocation(actual)))
+            throw new InvalidOperationException("发现本次整理以外的物品、品质、堆叠或归属变化。");
+        if(!Refreshing && Recoveries-Refreshes>1 && Path.Before.All(e=>e.Value.SequenceEqual(actual[e.Key])))
+            throw new InvalidOperationException("连续两次重新读取后库存没有进展，停止自动恢复。");
+        var stores=Path.Before.Keys.Select(k=>new Store(k,k,actual[k],default)).ToList();
+        var next=TransferPlanner.Build(stores,allocation??new(Path.Goal,[]));
+        if(RestockIds!=null)Restock.Validate(next,RestockIds);
+        if(OnlyRetainer is {} only && next.Visits.Any(v=>v.Key!=only ||
+            v.Moves.Any(m=>m.From.Key!=only || m.To.Key!=only || m.Merging || m.Split!=0)))
+            throw new InvalidOperationException("剩余步骤超出单仓换位范围。");
+        return next with{OnDemand=Refreshing,HasDeposits=Path.HasDeposits || next.HasDeposits};
+    }
+
+    public TransferRun Resume(Schedule next)=>new(next,Owner,Zone)
+    {
+        UsingPreview=next.OnDemand,Refreshes=Refreshes,
+        OriginalBag=TotalConfirmed==0?null:OriginalBag??Path.Before["bag"],
+        AutoRecover=AutoRecover,Recoveries=Recoveries,OnlyRetainer=OnlyRetainer,RestockIds=RestockIds,Notebook=Notebook,
+        PriorConfirmed=TotalConfirmed,StartedAt=StartedAt,Batches=Batches,BatchedMoves=BatchedMoves,
+        LocatePhysical=LocatePhysical,Fast=Fast,Width=Refreshing?Width:1,RetainerOpens=RetainerOpens
+    };
+}

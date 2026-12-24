@@ -1,0 +1,190 @@
+namespace CrossSort;
+
+internal readonly record struct MaterialMix(int RequiredHQ,int RequiredNQ,int PreferHQ,int PreferNQ);
+internal static class Restock
+{
+    internal readonly record struct Demand(int Bag,int Nq,int Hq,int Short)
+    {
+        public int Take=>Nq+Hq;
+    }
+
+    internal static Demand Count(StockIndex stock,Options options,uint id,int quantity,MaterialMix? mix=null)
+    {
+        var rule=options.Rules.GetValueOrDefault(id)??new();
+        int bag=stock.Stock(id,rule,true);
+        if(mix is {} quality)
+        {
+            int Available(bool hq,bool local)=>stock.Find(id).Where(x=>x.Included && !x.Item.Locked && x.Item.Hq==hq &&
+                (x.Store.Key=="bag")==local && StockIndex.Allowed(x.Item,rule.Quality)).Sum(x=>x.Item.Count);
+            int h=Available(true,true),n=Available(false,true);
+            int needH=Math.Max(0,quality.RequiredHQ-h),needN=Math.Max(0,quality.RequiredNQ-n);
+            int flexible=Math.Max(0,quantity-bag-needH-needN);
+            int limit=!options.CanRefill(id)?0:stock.Find(id).Any(x=>x.Item.Unique)
+                ?stock.Find(id).Any(x=>x.Store.Key=="bag")?0:1:int.MaxValue;
+            int remoteH=Math.Min(limit,Available(true,false)),remoteN=Math.Min(limit,Available(false,false));
+            int takeH=Math.Min(remoteH,needH),takeN=Math.Min(Math.Min(remoteN,limit-takeH),needN);
+            int extra=Math.Min(flexible,limit-takeH-takeN);
+            int prefer=rule.Quality==Quality.HqFirst?extra:rule.Quality==Quality.NqFirst?0:
+                Math.Clamp(quality.PreferHQ-Math.Max(0,h-quality.RequiredHQ),0,extra);
+            int addH=Math.Min(remoteH-takeH,prefer);
+            int addN=Math.Min(remoteN-takeN,extra-addH);
+            takeH+=Math.Min(remoteH-takeH,extra-addN);takeN+=addN;
+            return new(bag,takeN,takeH,needH+needN+flexible-takeH-takeN);
+        }
+        int left=Math.Max(0,quantity-bag);
+        if(left==0 || !options.CanRefill(id))return new(bag,0,0,left);
+        var rows=stock.Find(id).ToArray();
+        bool unique=rows.Any(x=>x.Item.Unique);
+        int budget=unique?(rows.Any(x=>x.Store.Key=="bag")?0:1):left;
+        bool first=rule.Quality is Quality.HqFirst or Quality.HqOnly ||
+            rule.Quality==Quality.Any && rows.FirstOrDefault(x=>x.Store.Key=="bag" && !x.Item.Locked)?.Item.Hq==true;
+        int Take(bool hq)
+        {
+            int n=Math.Min(budget,rows.Where(x=>x.Included && x.Store.Key!="bag" && x.Item.Hq==hq &&
+                !x.Item.Locked && StockIndex.Allowed(x.Item,rule.Quality)).Sum(x=>x.Item.Count));
+            budget-=n;left-=n;return n;
+        }
+        int a=Take(first),b=Take(!first);
+        return new(bag,first?b:a,first?a:b,left);
+    }
+
+    // The only output from a cache lookup is a set of warehouse IDs. No
+    // cached slot, count or distribution is copied into an executable plan.
+    internal static HashSet<string> CheckSources(RecipeBatch batch,Options options,
+        Store bag,IEnumerable<Store> hints,IReadOnlyDictionary<string,Store> verified,
+        HashSet<string> available,Dictionary<uint,int>? initialShort=null)
+    {
+        var candidates=hints.Where(s=>available.Contains(s.Key) && !verified.ContainsKey(s.Key)).ToList();
+        var known=new StockIndex(verified.Values.Concat(candidates).Prepend(bag),_=>true);
+        var request=new Dictionary<(uint Id,bool Hq),int>();
+        bool shortfall=false,unexpected=false;
+        foreach(var (id,n) in batch.DirectNeeds().Needs)
+        {
+            var demand=Count(known,options,id,n,batch.Mix?.GetValueOrDefault(id));
+            if(verified.Count==0)initialShort?.TryAdd(id,demand.Short);
+            if(demand.Short>0 && options.CanRefill(id))
+            {
+                shortfall=true;
+                if(demand.Short>(initialShort?.GetValueOrDefault(id)??0))unexpected=true;
+            }
+            if(demand.Hq>0)request[(id,true)]=demand.Hq;
+            if(demand.Nq>0)request[(id,false)]=demand.Nq;
+        }
+        var check=new HashSet<string>();
+        void Cover(Store s)
+        {
+            foreach(var x in s.Slots.OfType<Stack>().Where(x=>!x.Locked))
+            {
+                var key=(x.Id,x.Hq);
+                if(!request.TryGetValue(key,out int count))continue;
+                if(count<=x.Count)request.Remove(key);else request[key]=count-x.Count;
+            }
+        }
+        foreach(var s in verified.Values)Cover(s);
+        while(request.Count>0 && candidates.Count>0)
+        {
+            var best=BestSource(candidates,request);
+            if(best==null)break;
+            check.Add(best.Key);Cover(best);candidates.Remove(best);
+        }
+        if(shortfall)
+        {
+            // Check unknown stores for a gap. When a previously indicated
+            // source comes up short, revisit the remaining hints at most once.
+            var unseen=available.Where(k=>!verified.ContainsKey(k)).ToList();
+            check.UnionWith(unseen.Where(k=>candidates.All(c=>c.Key!=k)));
+            if(check.Count==0 && (unexpected || verified.Count==0))check.UnionWith(unseen);
+        }
+        return check;
+    }
+
+    private static Store? BestSource(IEnumerable<Store> stores,Dictionary<(uint Id,bool Hq),int> requests)=>
+        stores.Select(s=>(Store:s,Matches:s.Slots.OfType<Stack>()
+            .Where(x=>!x.Locked && requests.ContainsKey((x.Id,x.Hq))).GroupBy(x=>(x.Id,x.Hq)).ToList()))
+            .Where(s=>s.Matches.Count>0).OrderByDescending(s=>s.Matches.Count)
+            .ThenByDescending(s=>s.Matches.Sum(g=>Math.Min(requests[g.Key],g.Sum(x=>x.Count))))
+            .Select(s=>s.Store).FirstOrDefault();
+
+    internal static Plan Build(List<Store> scope,Options options,SupplyTree tree,Func<uint,string> name)
+    {
+        if(scope.Any(s=>s.Cached))throw new InvalidOperationException("补货前需要实读雇员库存。");
+        var before=scope.ToDictionary(x=>x.Key,x=>x.Slots);
+        Plan Abort(string message)=>new(before,["预览未应用，"+message]);
+        if(tree.Error!="")return Abort(tree.Error);
+        var result=Schedule.Copy(before);
+        var bag=result["bag"];
+        List<string> warnings=[];
+        var stock=new StockIndex(scope,_=>true);
+        var requests=new Dictionary<(uint Id,bool Hq),int>();
+        foreach(var (id,quantity) in tree.Needs)
+        {
+            var demand=Count(stock,options,id,quantity,tree.Mix?.GetValueOrDefault(id));
+            if(demand.Hq>0)requests[(id,true)]=demand.Hq;
+            if(demand.Nq>0)requests[(id,false)]=demand.Nq;
+            if(demand.Short>0)warnings.Add($"{name(id)} 仍缺 {demand.Short} 个");
+        }
+        // Prefer one store covering many outstanding ingredients. Leave every
+        // unrelated slot as read, including empty slots and fixed positions.
+        var pins=options.Rules.Where(x=>x.Value.Pin>=0).Select(x=>x.Value.Pin).ToHashSet();
+        var stores=scope.Where(s=>s.Key!="bag").ToList();
+        while(stores.Count>0 && requests.Count>0)
+        {
+            var store=BestSource(stores,requests);
+            if(store==null)break;
+            stores.Remove(store);
+            var remote=result[store.Key];
+            foreach(var group in store.Slots.OfType<Stack>().Where(x=>!x.Locked &&
+                requests.ContainsKey((x.Id,x.Hq))).GroupBy(x=>(x.Id,x.Hq)))
+            {
+                int left=requests[group.Key];
+                foreach(int i in Enumerable.Range(0,remote.Length).Where(i=>remote[i] is {Locked:false} x &&
+                    (x.Id,x.Hq)==group.Key).OrderByDescending(i=>remote[i]!.Count==left).ThenByDescending(i=>remote[i]!.Count))
+                {
+                    var item=remote[i]!;
+                    int take=Math.Min(item.Count,left),remaining=take;
+                    int pin=options.Rules.GetValueOrDefault(item.Id)?.Pin??-1;
+                    var slots=Enumerable.Range(0,bag.Length).Where(j=>bag[j] is {Locked:false} x &&
+                        Transfer.SameKind(item,x) && x.Count<x.Limit)
+                        .Concat(Enumerable.Range(0,bag.Length).Where(j=>bag[j]==null && (!pins.Contains(j) || j==pin))
+                        .OrderByDescending(j=>j==pin));
+                    foreach(int j in slots)
+                    {
+                        int old=bag[j]?.Count??0;
+                        int add=Math.Min(remaining,item.Limit-old);
+                        bag[j]=item with{Count=old+add};
+                        remaining-=add;
+                        if(remaining==0)break;
+                    }
+                    if(remaining!=0)return Abort("背包空位不足，无法补齐材料。");
+                    remote[i]=take==item.Count?null:item with{Count=item.Count-take};
+                    left-=take;
+                    if(left==0)break;
+                }
+                if(left==0)requests.Remove(group.Key);else requests[group.Key]=left;
+            }
+        }
+        if(requests.Count>0)return Abort("库存不足以完成取料计划。");
+        return new(result,warnings);
+    }
+
+    internal static void Validate(Schedule path,HashSet<uint> allowed)
+    {
+        if(path.Visits.SelectMany(v=>v.Moves).Any(m=>!allowed.Contains(m.Item.Id) ||
+            m.Other!=null && !allowed.Contains(m.Other.Id)))
+            throw new InvalidOperationException("取料需要移动清单外的物品，请先腾出背包中转格。");
+    }
+
+    internal static Schedule ForNotebook(List<Store> scope,Options options,RecipeBatch batch,
+        Func<uint,string> name,out List<string> warnings)
+    {
+        var plan=Build(scope,options,batch.DirectNeeds(),name);
+        warnings=plan.Warnings;
+        if(warnings.FirstOrDefault() is {} issue && issue.StartsWith("预览未应用"))
+            throw new InvalidOperationException(issue);
+        // Only a source we actually need should be opened for verification.
+        var visits=scope.Where(s=>s.Key=="bag" || !s.Slots.SequenceEqual(plan.Result[s.Key])).ToList();
+        var path=TransferPlanner.Build(visits,new(visits.ToDictionary(s=>s.Key,s=>plan.Result[s.Key]),warnings));
+        Validate(path,batch.DirectNeeds().Needs.Keys.ToHashSet());
+        return path;
+    }
+}

@@ -1,0 +1,358 @@
+using Dalamud.Configuration;
+using Dalamud.Game.ClientState.Conditions;
+using Dalamud.Game.Command;
+using Dalamud.Game.Gui.ContextMenu;
+using Dalamud.Game.Inventory;
+using Dalamud.Plugin;
+using Dalamud.Plugin.Services;
+using FFXIVClientStructs.FFXIV.Client.Game;
+using Lumina.Excel.Sheets;
+using Inv = Dalamud.Game.Inventory.GameInventoryType;
+
+namespace CrossSort;
+
+public sealed class Config : IPluginConfiguration
+{
+    public int Version { get; set; } = 1;
+    public Dictionary<string, Options> Characters { get; set; } = new();
+}
+
+public sealed partial class Plugin : IDalamudPlugin
+{
+    private readonly IDalamudPluginInterface pi;
+    private readonly ICommandManager commands;
+    private readonly ITextureProvider textures;
+    private readonly IGameInventory inventory;
+    private readonly IDataManager data;
+    private readonly IClientState client;
+    private readonly IPlayerState player;
+    private readonly IGameGui gui;
+    private readonly ICondition condition;
+    private readonly IContextMenu menu;
+    private readonly IPluginLog log;
+    private readonly IToastGui toasts;
+    private readonly Config config;
+    private readonly byte[] groupMap;
+    private readonly Dictionary<uint,ItemFacts> metadata = new();
+    private readonly Dictionary<string,string> roster = new();
+    private readonly Dictionary<string,Store> stores = new();
+    private RetainerCache? retainerCache;
+    private string cacheIssue="";
+    private readonly Dictionary<string,long> cacheRetry=new();
+    private IReadOnlyDictionary<string,string> LookupRoster=>roster.Count==0 && retainerCache!=null?retainerCache.Roster:roster;
+    private void RememberRoster()
+    {
+        if(retainerCache==null || character!=player.ContentId)return;
+        try {retainerCache.SaveRoster(roster);}
+        catch(Exception e)
+        {
+            if(cacheIssue=="")log.Warning(e,"CrossSort 名单缓存写入失败");
+            cacheIssue="雇员名单未能保存到本机";
+        }
+    }
+    private IEnumerable<Store> LookupStores()=>retainerCache==null?OrderedStores():
+        RetainerCache.Lookup(stores,LookupRoster,retainerCache.Rows);
+    private bool FromDisk(string key)=>!stores.ContainsKey(key) && retainerCache?.Rows.ContainsKey(key)==true;
+    private IEnumerable<string> LookupKeys()=>LookupRoster.Count>0?LookupRoster.Keys:retainerCache?.Rows.Keys.Where(k=>k!="bird")??[];
+    private ulong character;
+    private long nextRead;
+    private string status = "等待读取角色背包", detail="", error="";
+    private bool opened=true, demo, dirty=true;
+    private int pagesRead, slotsRead;
+    private Options settings=new();
+    private Plan plan=new(new(),new());
+    private const string Command="/crosssort";
+
+    public Plugin(IDalamudPluginInterface pi, ICommandManager commands, ITextureProvider textures,
+        IGameInventory inventory, IDataManager data, IClientState client, IPlayerState player,
+        IGameGui gui, ICondition condition, IContextMenu menu, IPluginLog log,
+        IFramework framework, IObjectTable objects, IToastGui toasts)
+    {
+        this.pi=pi; this.commands=commands; this.textures=textures; this.inventory=inventory;
+        this.data=data; this.client=client; this.player=player; this.gui=gui;
+        this.condition=condition; this.menu=menu; this.log=log;
+        this.framework=framework; this.objects=objects;
+        birdList=LoadBirdList();
+        using var resource=typeof(Plugin).Assembly.GetManifestResourceStream("CrossSort.preset")!;
+        groupMap=new byte[resource.Length];
+        resource.ReadExactly(groupMap);
+        config=pi.GetPluginConfig() as Config ?? new();
+        commands.AddHandler(Command,new CommandInfo((_,args)=>{
+            if(native!=null && !args.Trim().Equals("stop",StringComparison.OrdinalIgnoreCase))return;
+            switch(args.Trim().ToLowerInvariant())
+            {
+                case "stop": if(native!=null)StopNative("用户停止。");else {CancelProduction();EndTour("用户停止。");}break;
+                case "scope": if(!Running) OpenScope();break;
+                case "preview": EndTour();Open();section=0;break;
+                case "": OpenWithBell();break;
+                default: Open();break;
+            }
+        }){HelpMessage="优先使用缓存预览，缺少库存时自动读取。参数 scope 选范围，stop 停止，preview 只看预览"});
+        this.toasts=toasts;
+        toasts.ErrorToast+=OnTransferError;
+        inventory.InventoryChangedRaw+=OnInventoryChange;
+        framework.Update+=PollManual;
+        framework.Update+=PollBells;
+        framework.Update+=PollProduction;
+        RegisterNative();
+        pi.UiBuilder.Draw+=Draw;
+        pi.UiBuilder.OpenMainUi+=Open;
+        pi.UiBuilder.OpenConfigUi+=Open;
+        menu.OnMenuOpened+=OnMenu;
+    }
+
+    public void Dispose()
+    {
+        UnregisterNative();
+        toasts.ErrorToast-=OnTransferError;
+        inventory.InventoryChangedRaw-=OnInventoryChange;
+        framework.Update-=PollManual;
+        framework.Update-=PollBells;
+        framework.Update-=PollProduction;
+        menu.OnMenuOpened-=OnMenu;
+        pi.UiBuilder.Draw-=Draw;
+        pi.UiBuilder.OpenMainUi-=Open;
+        pi.UiBuilder.OpenConfigUi-=Open;
+        commands.RemoveHandler(Command);
+    }
+    private void Open() { opened=true; nextRead=0; error=""; }
+    private void OnMenu(IMenuOpenedArgs args)
+    {
+        if(args.Target is not MenuTargetInventory {TargetItem: { } item} || item.IsEmpty ||
+           item.ContainerType is < Inv.Inventory1 or > Inv.Inventory4) return;
+        uint id=item.BaseItemId;
+        if(Running || native!=null || sortDialog || character==0 || character!=player.ContentId)return;
+        ulong owner=character;
+        int slot=((int)item.ContainerType-(int)Inv.Inventory1)*35+(int)item.InventorySlot;
+        var source=new SourceSlot(slot/35,slot%35);
+        var qty=item.Quantity;
+        bool hq=item.IsHq;
+        bool Ready()
+        {
+            if(Running || native!=null || sortDialog || owner!=character || owner!=player.ContentId)return false;
+            if(demo)Reset(false);
+            return true;
+        }
+        if(!demo && !settings.Rules.ContainsKey(id))
+            args.AddMenuItem(new MenuItem{UseDefaultPrefix=true,Name="留在背包（常用）",OnClicked=_=>{
+                if(Ready())AddFavorites([id]);
+            }});
+        args.AddMenuItem(new MenuItem{UseDefaultPrefix=true,Name="跨仓整理",IsSubmenu=true,OnClicked=click=>{
+            if(!Ready())return;
+            bool away=settings.NoBag.Contains(id);
+            List<IMenuItem> choices=[
+                new MenuItem{Name=away?"不放入背包 · "+NoBagLabel(settings.NoBagTargets.GetValueOrDefault(id)):"不放入背包（长期）",IsSubmenu=true,OnClicked=sub=>{
+                    if(!Ready())return;
+                    List<IMenuItem> targets=[new MenuItem{Name="自动分配",OnClicked=_=>{if(Ready())MarkNoBag([id],true,"auto");}}];
+                    foreach(string key in DepositKeys())
+                        targets.Add(new MenuItem{Name=NoBagLabel(key),OnClicked=_=>{if(Ready())MarkNoBag([id],true,key);}});
+                    if(away)targets.Add(new MenuItem{Name="取消限制，恢复自动",OnClicked=_=>{if(Ready())MarkNoBag([id],false);}});
+                    sub.OpenSubmenu("长期首选 · 满仓自动转存",targets);
+                }},
+                new MenuItem{Name="仅本次存入 · 数量与仓库…",OnClicked=_=>{
+                    if(!Ready())return;
+                    Open();
+                    var live=Read(Bag,140);
+                    if(live!=null)Remember("bag","背包",live);
+                    int pos=live!=null && Ordered("bag")?displayOrders["bag"].DisplayAt(source):-1;
+                    if(pos>=0 && stores.TryGetValue("bag",out var bag) && bag.Slots[pos] is {Locked:false} x &&
+                       x.Id==id && x.Hq==hq && x.Count==qty)
+                    {
+                        view="bag";section=0;page=pos/35;Select(id,pos);
+                        EditDeposits([WithMark(Snapshot(pos,x))]);
+                    }
+                    else {OpenDepositList(id);tourNotice="背包物品已变化或受保护，请重新选择。";}
+                }},
+                new MenuItem{Name="查找库存与配方",OnClicked=_=>{if(Ready()){Open();LookUp(id);}}},
+                new MenuItem{Name="查看整理预览",OnClicked=_=>{if(Ready()){Open();Refresh();FocusBagItem(id,slot);}}}
+            ];
+            click.OpenSubmenu(choices);
+        }});
+    }
+    private ItemFacts Info(uint id)
+    {
+        if(metadata.TryGetValue(id,out var result)) return result;
+        var row=data.GetExcelSheet<Item>().GetRowOrDefault(id);
+        var (nq,hq,sub)=ItemFacts.Lookup(groupMap,id);
+        return metadata[id]=row is {} r ? new ItemFacts(id,r.Name.ExtractText(),(uint)r.Icon,Math.Max(1,(int)r.StackSize),
+            r.IsUnique,(int)r.ItemUICategory.RowId,r.LevelEquip,(int)r.LevelItem.RowId,r.EquipSlotCategory.RowId!=0,
+            r.Rarity,r.IsUntradable,nq,hq,sub,(int)r.ItemSortCategory.RowId,(int)r.ClassJobCategory.RowId)
+            : new(id,$"物品 #{id}",0,1,false,0,0,0,false,0,false,0,0,0);
+    }
+    private string Name(uint id)=>Info(id).Name;
+    private Stack Make(uint id,bool hq,int count,bool locked=false)
+    {
+        var info=Info(id);
+        return new(id,hq,count,info.Limit,settings.Classify(info,hq),
+            locked || sessionLocks.Contains(id) || info.Icon==0 || count>info.Limit,info.Unique);
+    }
+    private void Reset(bool example)
+    {
+        EndTour();bellFault=false;nextBellPoll=0;
+        previewRead=null;
+        sessionLocks.Clear();failedStep=null;requiresRead=false;
+        warmRows=null;
+        ResetSupplyWindow();
+        ResetNotebook();
+        native=null;production=null;proposal=null;productionResult="";probeLinks=!example;
+        demo=example; stores.Clear(); roster.Clear(); manual.Clear();ClearDeposits();bagList=BagList.Favorites;manualStatus="";previewStores.Clear(); displayOrders.Clear();orderState.Clear();
+        movingGroup=0;search=favoriteFilter=groupFilter="";changesOnly=false;sortDialog=false;
+        selected.Clear();bagSelection.Clear();dropItems=[];editingDeposits=[];editRequested=false;collapseSlot=-1;
+        focus=0; section=example?0:1; view="bag"; page=0; nextRead=0; dirty=true;
+        dragging=0; saved=""; detail=""; error=""; status="等待角色登录";
+        settings=Options.Defaults();
+        if(!example && character!=0 && config.Characters.TryGetValue(character.ToString(),out var current))settings=current;
+        settings.Normalize();editingGroup=settings.Priority[0];categorySearch=classSearch=classNotice="";classView=0;
+        retainerCache=null;cacheIssue="";cacheRetry.Clear();
+        if(!example && character!=0)
+        {
+            try
+            {
+                retainerCache=new(pi.ConfigDirectory.FullName,character);
+                int skipped=retainerCache.Load();
+                if(skipped!=0)cacheIssue=$"跳过 {skipped} 份无效库存缓存";
+                log.Information($"CrossSort 已载入 {retainerCache.Rows.Count} 份库存缓存，跳过 {skipped} 份。");
+            }
+            catch(Exception e){cacheIssue="无法读取本地库存缓存";log.Warning(e,cacheIssue);}
+        }
+        classPicked.Clear();largePreview=false;
+        if(!example)return;
+        var time=DateTime.Now;
+        stores["bag"]=new("bag","背包",new Stack?[140],time);
+        foreach(string key in new[]{"A","B","C","D"})
+        {
+            roster[key]="雇员 "+key;
+            stores[key]=new(key,roster[key],new Stack?[175],time);
+        }
+        stores["bag"].Slots[0]=Make(4552,true,40);
+        stores["bag"].Slots[1]=Make(4552,false,80);
+        stores["bag"].Slots[4]=Make(7569,false,5);
+        stores["bag"].Slots[7]=Make(5111,false,20);
+        stores["bag"].Slots[10]=Make(5159,false,12);
+        stores["bag"].Slots[11]=Make(16593,false,1);
+        stores["bag"].Slots[12]=Make(13114,false,4);
+        stores["bird"]=new("bird","陆行鸟鞍囊",new Stack?[70],time);
+        stores["bird"].Slots[0]=Make(12117,false,1);
+        stores["bird"].Slots[1]=Make(1601,false,1);
+        stores["bird"].Slots[2]=Make(5729,false,2);
+        stores["A"].Slots[0]=Make(4552,true,32);
+        stores["C"].Slots[0]=Make(4552,false,75);
+        for(int g=1;g<Groups.Names.Length;g++) settings.Routes[g]=Groups.Defaults[g];
+        settings.Rules[4552]=new(99,Quality.HqFirst,true,true);
+        Select(4552,0);
+        status="示例库存  /  背包 HQ 40、NQ 80，雇员 A 有 HQ 32，雇员 C 有 NQ 75";
+    }
+    private bool Visible(string name)
+    {
+        var a=gui.GetAddonByName(name);
+        return !a.IsNull && a.IsVisible;
+    }
+    private static readonly Inv[] Bag=[Inv.Inventory1,Inv.Inventory2,Inv.Inventory3,Inv.Inventory4];
+    private static readonly Inv[] RetainerPages=[Inv.RetainerPage1,Inv.RetainerPage2,Inv.RetainerPage3,
+        Inv.RetainerPage4,Inv.RetainerPage5,Inv.RetainerPage6,Inv.RetainerPage7];
+    private unsafe Stack?[]? Read(Inv[] pages,int expected)
+    {
+        pagesRead=0; slotsRead=0;
+        var manager=InventoryManager.Instance();
+        if(manager==null) return null;
+        var slots=new Stack?[expected];
+        Span<int> lengths=stackalloc int[pages.Length];
+        int n=0;
+        foreach(var type in pages)
+        {
+            var container=manager->GetInventoryContainer((InventoryType)type);
+            if(container==null || !container->IsLoaded) return null;
+            var contents=inventory.GetInventoryItems(type);
+            if(contents.Length==0 || contents.Length!=container->Size || contents.Length>expected-n) return null;
+            foreach(ref readonly var item in contents)
+            {
+                if(!item.IsEmpty)
+                {
+                    if(item.BaseItemId==0 || item.Quantity<=0) return null;
+                    slots[n]=Make(item.BaseItemId,item.IsHq,(int)item.Quantity,item.IsCollectable || item.IsRelic);
+                }
+                n++;
+            }
+            lengths[pagesRead++]=contents.Length; slotsRead=n;
+            if(n==expected) break;
+        }
+        if(n!=expected) return null;
+        var order=GameOrder(pages[0],lengths[..pagesRead],expected,out var key);
+        ReportOrder(key,order);
+        if(order==null)
+        {
+            displayOrders.Remove(key);
+            return slots;
+        }
+        displayOrders[key]=order;
+        return order.Apply(slots);
+    }
+    private void Remember(string key,string name,Stack?[] slots,DateTime? observed=null)
+    {
+        bool changed=!stores.TryGetValue(key,out var old) || old.Name!=name || !slots.SequenceEqual(old.Slots);
+        if(changed){dirty=true;noteRefresh=0;}
+        if(key=="bird" && old==null && slots.Any(s=>s!=null))
+            log.Information("CrossSort "+BirdSummary(slots));
+        if(key=="bag" && old==null && Ordered(key))
+        {
+            var local=Planner.BagOnly(slots,settings,Info);
+            var last=Array.FindLastIndex(slots,x=>x!=null)+1;
+            var end=Array.FindLastIndex(local.Result[key],x=>x!=null)+1;
+            log.Information($"CrossSort 仅排背包预估，已用 {slots.Count(x=>x!=null)} 格，最后占用格 {last} → {end}，提示 {local.Warnings.Count} 条。");
+        }
+        stores[key]=new(key,name,slots,observed??DateTime.Now);
+        if(retainerCache!=null && key!="bag" && Ordered(key) && character==player.ContentId &&
+           (changed || !retainerCache.Rows.TryGetValue(key,out var prior) || observed>prior.Time ||
+            DateTime.Now-prior.Time>TimeSpan.FromMinutes(5) || cacheRetry.ContainsKey(key)) &&
+           Environment.TickCount64>=cacheRetry.GetValueOrDefault(key))
+        {
+            try
+            {
+                retainerCache.Save(stores[key]);cacheRetry.Remove(key);
+                if(cacheRetry.Count==0)cacheIssue="";
+            }
+            catch(Exception e)
+            {
+                cacheRetry[key]=Environment.TickCount64+2000;
+                if(cacheIssue=="")log.Warning(e,"CrossSort 库存缓存写入失败");
+                cacheIssue="库存缓存未能保存到本机";
+            }
+        }
+    }
+    private unsafe void Refresh()
+    {
+        if(character==0) return;
+        var bag=Read(Bag,140);
+        if(bag!=null) Remember("bag","背包",bag);
+        else { status=$"背包尚未加载完整（{slotsRead}/140 格），暂停采集"; detail="";return; }
+        bool list=Visible("RetainerList");
+        bool bell=condition[ConditionFlag.OccupiedSummoningBell];
+        bool openedInventory=Visible("InventoryRetainer") || Visible("InventoryRetainerLarge");
+        detail=$"雇员铃 {(bell?"交互中":"未交互")}    雇员列表 {(list?"打开":"关闭")}    雇员物品栏 {(openedInventory?"打开":"关闭")}";
+        status=Visible("InventoryBuddy")?manualStatus:"";
+        if(!bell && !list)
+        {
+            if(roster.Count==0)
+            {
+                foreach(var entry in AvailableNames(RetainerManager.Instance())) roster[entry.Key]=entry.Value;
+                if(roster.Count!=0){dirty=true;RememberRoster();}
+            }
+            return;
+        }
+        var manager=RetainerManager.Instance();
+        if(manager==null || !manager->IsReady){ status="正在等候雇员名单";return; }
+        var names=AvailableNames(manager);
+        if(names.Count>0 && (!list || Rows(Ready("RetainerList"),manager)==null) &&
+            (!names.Keys.ToHashSet().SetEquals(roster.Keys) || names.Any(kv=>roster[kv.Key]!=kv.Value)))
+        {
+            roster.Clear();
+            foreach(var entry in names) roster.Add(entry.Key,entry.Value);
+            RememberRoster();
+            dirty=true;
+        }
+        if(list || !bell) {status="可直接查看预览或刷新所选库存。";return;}
+        if(tourFailed && !openedInventory) {status="请返回雇员列表，再重新读取。";return;}
+        status=!openedInventory?"手动打开雇员物品栏将自动更新库存":
+            manualStatus==""?"正在确认当前雇员身份":manualStatus;
+    }
+}

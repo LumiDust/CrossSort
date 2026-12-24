@@ -1,0 +1,417 @@
+using System.Numerics;
+using Dalamud.Bindings.ImGui;
+using Dalamud.Interface.Textures;
+using Lumina.Excel.Sheets;
+
+namespace CrossSort;
+
+public sealed partial class Plugin
+{
+    private Dictionary<uint,List<Formula>>? formulas;
+    private Dictionary<uint,List<Formula>> Recipes=>formulas??=Formula.Index(data.GetExcelSheet<Recipe>());
+    private StockIndex stockIndex=new([], _=>false);
+    private string stockQuery="";
+    private int stockFilter,stockPage,productTarget,recipeChoice;
+    private uint stockItem,backProduct;
+    private bool refreshResults=true,missingOnly,showAllSupplies,treeMode=true;
+    private SupplyTree supplyTree=new();
+    private readonly HashSet<uint> folded=[];
+    private (StockIndex Stock,uint Id,int Goal,int Choice)? treeKey;
+    private SupplyTree draft=new();
+    private uint[] stockMatches=[];
+    private uint[]? productNames;
+    private int indexedNames;
+    private Plan CrossPlan(List<Store> source,Stack?[]? original=null,bool applyingPicks=true)
+    {
+        Plan Allocate(List<Store> input)=>Planner.Build(input,settings,Name,Info,original,
+            settings.Targets.Count==0?null:Recipes);
+        if(!applyingPicks || deposits.Count==0 && delivered.Count==0)return Allocate(source);
+        if(!demo && deposits.Values.Any(p=>!Ordered("bag") || displayOrders["bag"].PhysicalAt(p.Slot)!=p.Physical))
+            return new(source.ToDictionary(s=>s.Key,s=>s.Slots),["预览未应用，入库格位已变化，请重新选择。"]);
+        return Deposits.Build(source,settings,Name,deposits.Values,delivered,Info,original,settings.Targets.Count==0?null:Recipes);
+    }
+
+    private void ResetSupplyWindow()
+    {
+        stockQuery="";stockPage=stockFilter=0;treeKey=null;showAllSupplies=false;
+        supplyTree=new();draft=new();folded.Clear();stockItem=backProduct=0;
+        stockMatches=[];refreshResults=true;stockIndex=new([], _=>false);
+    }
+    private void PickProduct(uint id)
+    {
+        stockItem=id;showAllSupplies=false;
+        var setting=settings.Targets.GetValueOrDefault(id);
+        var choices=Recipes.GetValueOrDefault(id);
+        recipeChoice=Math.Max(0,choices?.FindIndex(x=>x.Id==(setting?.RecipeId??settings.RecipeChoices.GetValueOrDefault(id)))??0);
+        int keep=settings.Rules.GetValueOrDefault(id)?.Amount??0;
+        productTarget=setting?.Amount??(keep>0?Math.Min(keep,9999):choices?[0].Yield??1);
+    }
+    private void LookUp(uint id)
+    {
+        section=6;stockFilter=1;stockPage=0;backProduct=0;
+        stockQuery=id.ToString();refreshResults=true;PickProduct(id);
+    }
+    private bool LowStock(uint id)
+    {
+        var rule=settings.Rules.GetValueOrDefault(id);
+        int amount=settings.Targets.GetValueOrDefault(id)?.Amount??rule?.Amount??0;
+        return amount>0 && stockIndex.Stock(id,rule)<amount;
+    }
+    private void SupplyShortcut()
+    {
+        bool ready=!MissingScope && !requiresRead;
+        var low=ready?settings.Targets.Keys.Concat(settings.Rules.Keys.Where(id=>Info(id).Category is 44 or 46))
+            .Distinct().Where(LowStock).ToArray():[];
+        if(Button(low.Length==0?"查物品与备料":$"成品不足  {low.Length} 种",low.Length>0))
+        {
+            if(low.Length>0)LookUp(low[0]);
+            else section=6;
+        }
+        if(low.Length>0 && ImGui.IsItemHovered())ImGui.SetTooltip("整理范围内库存不足\n"+string.Join("、",low.Select(Name)));
+    }
+    private void StockIcon(uint id)
+    {
+        var at=ImGui.GetCursorScreenPos();
+        var size=new Vector2(ImGui.GetFrameHeight());
+        ImGui.Dummy(size);
+        if(Info(id).Icon>0)
+        {
+            var icon=textures.GetFromGameIcon(new GameIconLookup(Info(id).Icon,false,true)).GetWrapOrEmpty();
+            ImGui.GetWindowDrawList().AddImage(icon.Handle,at,at+size);
+        }
+        Same();
+    }
+    private void SupplyWindow()
+    {
+        ImGui.SetNextItemWidth(246*Scale);
+        if(ImGui.InputTextWithHint("##stock","搜全部已读库存和配方 · 物品名或 ID",ref stockQuery,80))
+        {
+            showAllSupplies=false;refreshResults=true;stockPage=0;stockItem=backProduct=0;
+        }
+        Same();if(Button("清空")){stockQuery="";showAllSupplies=false;stockItem=backProduct=0;stockPage=0;refreshResults=true;}
+        string[] filters=["常用食药","全部库存",$"备料中  {settings.Targets.Count}",$"随手  {settings.Handy.Count}"];
+        for(int i=0;i<filters.Length;i++)
+        {
+            Same();
+            if(Button(filters[i],stockQuery=="" && stockFilter==i))
+            {
+                stockQuery="";stockFilter=i;stockPage=0;showAllSupplies=i==2;stockItem=backProduct=0;refreshResults=true;
+            }
+        }
+        bool note=settings.ShowRecipeNote;
+        float remaining=ImGui.GetCursorScreenPos().X+ImGui.GetContentRegionAvail().X-ImGui.GetItemRectMax().X;
+        if(remaining>275*Scale)Same();
+        if(ImGui.Checkbox("制作笔记备料",ref note)){settings.ShowRecipeNote=note;Change();}
+        if(note && settings.NotebookPosition!=NotePosition.Inline)
+        {
+            Same();if(Button("嵌入制作笔记")){settings.NotebookPosition=NotePosition.Inline;CloseInline();Change();}
+        }
+        var missing=LookupKeys().Where(k=>!stores.ContainsKey(k) && !FromDisk(k)).Select(Label).ToList();
+        int cached=LookupStores().Count(s=>s.Cached);
+        if(cached!=0)ImGui.TextColored(Gold,$"含 {cached} 份本机库存缓存，格位和数量以上次读取为准。执行前需核对。");
+        if(cacheIssue!="")ImGui.TextColored(Amber,cacheIssue);
+        if(!LookupKeys().Any())missing.Add("雇员名单");
+        if(!stores.ContainsKey("bird") && !FromDisk("bird"))missing.Add("鸟包");
+        if(missing.Count>0 || requiresRead)
+            ImGui.TextColored(Amber,(requiresRead?"需重新读取   ":"")+(missing.Count>0?"未读  "+string.Join("、",missing)+"    ":"")+"下方按钮更新勾选范围，未读不代表没有");
+        else Hint("查找包含范围外的已读库存    备料只计算勾选范围    点击仓库格位定位");
+        float w=ImGui.GetContentRegionAvail().X;
+        float h=Math.Max(295*Scale,ImGui.GetContentRegionAvail().Y-3*Scale);
+        if(Panel("##supplyItems",Math.Min(355*Scale,w*0.34f),h))StockResults();
+        EndPanel();Same();
+        if(Panel("##supplyDetail",0,h))
+        {
+            if(showAllSupplies && settings.Targets.Count>0)SupplySummary();
+            else if(stockItem!=0)SupplyDetail(stockItem);
+            else ImGui.TextWrapped("选择左侧物品查看库存。也可以直接搜索成品名称，在没有库存时查看制作配方。");
+        }
+        EndPanel();
+    }
+    private void StockResults()
+    {
+        const int perPage=25;
+        string query=stockQuery.Trim();
+        bool numeric=uint.TryParse(query,out var number);
+        if(query!="")
+            productNames??=Recipes.Keys.Concat(Recipes.Values.SelectMany(v=>v).SelectMany(f=>f.Materials.Keys)).Distinct().ToArray();
+        if(query!="" && !numeric && productNames!=null)
+        {
+            // Warm names in small slices on the framework thread, only on demand.
+            int end=Math.Min(indexedNames+180,productNames.Length);
+            if(indexedNames<end)
+            {
+                while(indexedNames<end)Name(productNames[indexedNames++]);
+                refreshResults=true;
+            }
+            if(indexedNames<productNames.Length)ImGui.TextDisabled("正在索引成品名称…");
+        }
+        if(refreshResults)
+        {
+            var known=stockIndex.ById.Keys.Concat(settings.Rules.Keys).Concat(settings.Targets.Keys).Concat(settings.Handy);
+            IEnumerable<uint> candidates=query!=""?known.Concat((productNames??[]).Take(numeric?int.MaxValue:indexedNames))
+                .Where(i=>numeric?i==number:Name(i).Contains(query,StringComparison.OrdinalIgnoreCase)):
+                stockFilter switch
+                {
+                    0=>settings.Rules.Keys.Where(i=>Info(i).Category is 44 or 46).Concat(settings.Targets.Keys),
+                    2=>settings.Targets.Keys,3=>settings.Handy,_=>stockIndex.ById.Keys
+                };
+            stockMatches=candidates.Distinct().OrderByDescending(i=>LowStock(i))
+                .ThenByDescending(stockIndex.ById.ContainsKey).ThenBy(Name).ToArray();
+            refreshResults=false;
+            if(!showAllSupplies && stockItem==0 && stockMatches.Length>0)PickProduct(stockMatches[0]);
+        }
+        int pages=Math.Max(1,(stockMatches.Length+perPage-1)/perPage);
+        stockPage=Math.Min(stockPage,pages-1);
+        if(settings.Targets.Count>0 && Button("全部备料汇总",showAllSupplies))showAllSupplies=true;
+        Text($"{stockMatches.Length} 种   {stockPage+1} / {pages}");
+        if(pages>1)
+        {
+            Same();if(Button("上一页") && stockPage>0)stockPage--;
+            Same();if(Button("下一页") && stockPage+1<pages)stockPage++;
+        }
+        ImGui.Separator();
+        if(stockMatches.Length==0)ImGui.TextWrapped(query!=""?"已读仓库和配方中暂无匹配。":
+            stockFilter==0?"将食品、药品设为背包常用，或搜索成品设置备料目标。":"暂无物品。");
+        foreach(uint id in stockMatches.Skip(stockPage*perPage).Take(perPage))
+        {
+            ImGui.PushID((int)id);
+            StockIcon(id);
+            string suffix=LowStock(id) && !MissingScope && !requiresRead?"  · 不足":"";
+            int total=stockIndex.Find(id).Sum(x=>x.Item.Count);
+            if(ImGui.Selectable($"{Name(id)}   ×{total}{suffix}###result",!showAllSupplies && stockItem==id,ImGuiSelectableFlags.None,
+                new Vector2(0,ImGui.GetFrameHeight())))
+            {backProduct=0;PickProduct(id);}
+            if(ImGui.IsItemHovered())ImGui.SetTooltip($"{Name(id)}  #{id}    已读共 {total} 个");
+            ImGui.PopID();
+        }
+    }
+    private void SupplyDetail(uint id)
+    {
+        if(backProduct!=0 && Button("返回  "+Name(backProduct))){PickProduct(backProduct);backProduct=0;return;}
+        StockIcon(id);ImGui.TextColored(Gold,$"{Name(id)}   #{id}");
+        Same();
+        bool handy=settings.Handy.Contains(id);
+        ImGui.BeginDisabled(settings.NoBag.Contains(id));
+        if(ImGui.Checkbox("雇员满仓时优先留在背包或鸟包",ref handy))
+        {
+            settings.SetHandy(id,handy);
+            Change();
+        }
+        if(ImGui.IsItemHovered())ImGui.SetTooltip("雇员还有空位时仍入库。满仓时优先用它替换挤到身边的杂物。\n固定、单品指定、常用和只收指定组优先。");
+        ImGui.EndDisabled();
+        var rule=settings.Rules.GetValueOrDefault(id);
+        Same();if(Button(rule==null?"设为常用":"常用设置"))
+        {
+            if(rule==null)AddFavorites([id]);
+            OpenFavorites();
+            int pos=Array.FindIndex(stores["bag"].Slots,x=>x?.Id==id);
+            page=Math.Max(0,pos)/35;Select(id,pos);return;
+        }
+        bool noBag=settings.NoBag.Contains(id);
+        if(ImGui.Checkbox("不放入背包",ref noBag))MarkNoBag([id],noBag);
+        if(stores["bag"].Slots.Any(s=>s?.Id==id)){Same();if(Button("仅本次存入…"))OpenDepositList(id);}
+        if(noBag)NoBagCombo([id],"首选仓库");
+        foreach(var g in stockIndex.Find(id).GroupBy(x=>x.Store.Key))
+        {
+            var first=g.First();
+            int nq=g.Where(x=>!x.Item.Hq).Sum(x=>x.Item.Count),hq=g.Sum(x=>x.Item.Count)-nq;
+            ImGui.PushID(g.Key);
+            string place=first.Store.Cached || Ordered(g.Key)?$"第 {first.Slot/35+1} 页 {first.Slot%35+1} 格":"原槽 "+(first.Slot+1);
+            string location=$"{Label(g.Key)}  ·  {place}"+(g.Count()>1?$" 等 {g.Count()} 格":"");
+            if(Button(location))
+            {
+                view=g.Key;page=first.Slot/35;section=0;search=id.ToString();changesOnly=false;
+                Select(id,first.Slot);
+            }
+            if(ImGui.IsItemHovered())ImGui.SetTooltip(string.Join("\n",g.Select(x=>
+                $"{x.Slot/35+1} 页 {x.Slot%35+1} 格   {x.Item.Grade} ×{x.Item.Count}"+(x.Item.Locked?"  已保护":""))));
+            Same();Text($"HQ {hq}    NQ {nq}");
+            Same();ImGui.TextDisabled((first.Store.Cached?$"缓存 {first.Store.Time:MM-dd HH:mm}":$"{stores[g.Key].Time:HH:mm:ss}")+(first.Included?"":"   未参与"));
+            ImGui.PopID();
+        }
+        if(!stockIndex.ById.ContainsKey(id))ImGui.TextDisabled("已读库存未找到该物品");
+        if(!MissingLive && !requiresRead && settings.Targets.Count>0 && plan.Result.Count!=0)
+        {
+            var destinations=plan.Result.Select(p=>(p.Key,Qty:p.Value.Where(x=>x?.Id==id).Sum(x=>x!.Count))).Where(x=>x.Qty>0);
+            ImGui.TextWrapped("只补材料后 · 所选范围    "+string.Join("    ",destinations.Select(x=>$"{Label(x.Key)} ×{x.Qty}").DefaultIfEmpty("无库存")));
+        }
+        ImGui.Separator();
+        var target=settings.Targets.GetValueOrDefault(id);
+        if(!Recipes.TryGetValue(id,out var choices))
+        {
+            ImGui.TextDisabled("没有可用的制作配方。");
+            if(target!=null && Button("移除备料目标")){settings.Targets.Remove(id);Change();}
+            return;
+        }
+        var formula=choices[recipeChoice];
+        if(choices.Count>1)
+        {
+            ImGui.SetNextItemWidth(210*Scale);
+            if(ImGui.BeginCombo("制作方式",$"配方 #{formula.Id}   产出 {formula.Yield}"))
+            {
+                for(int i=0;i<choices.Count;i++)
+                    if(ImGui.Selectable($"配方 #{choices[i].Id}   产出 {choices[i].Yield}",recipeChoice==i))
+                        formula=choices[recipeChoice=i];
+                ImGui.EndCombo();
+            }
+        }
+        if(choices.Count>1 && target==null && Button("用作半成品配方"))
+        {settings.RecipeChoices[id]=formula.Id;Change();}
+        Text("成品目标");Same();ImGui.SetNextItemWidth(115*Scale);
+        if(ImGui.InputInt("##goal",ref productTarget))productTarget=Math.Clamp(productTarget,1,9999);
+        Same();
+        if(target==null || target.Amount!=productTarget || target.RecipeId!=formula.Id)
+        {
+            if(Primary(target==null?"加入自动备料":"更新目标"))
+            {settings.Targets[id]=new(formula.Id,productTarget);Change();}
+        }
+        else Hint("已启用自动备料");
+        if(target!=null)
+        {
+            Same();if(Button("停止备料")){settings.Targets.Remove(id);Change();}
+        }
+        int available=stockIndex.Stock(id,rule);
+        int crafts=formula.Crafts(productTarget,available);
+        string grade=rule?.Quality switch{Quality.HqOnly=>"仅 HQ",Quality.NqOnly=>"仅 NQ",_=>"HQ + NQ"};
+        ImGui.TextColored(MissingScope || requiresRead?Amber:Aqua,
+            $"{(MissingScope || requiresRead?"已读估算":"所选库存")} {available}（{grade}）  ·  每次 {formula.Yield} 个  ·  "+
+            (crafts==0?"成品已够，不补材料":$"还需制作 {crafts} 次"));
+        var key=(stockIndex,id,productTarget,recipeChoice);
+        if(treeKey!=key)
+        {
+            draft=SupplyTree.Calculate(stockIndex,settings,Recipes,new(){{id,new(formula.Id,productTarget)}});
+            treeKey=key;
+        }
+        SupplyControls();
+        if(draft.Error!=""){ImGui.TextWrapped(draft.Error);return;}
+        ImGui.TextDisabled("单品试算 · 不含水晶    点击材料查位置    多个目标共用库存请看汇总");
+        if(treeMode)DrawBranch(draft,id,new());
+        else MaterialTable(draft);
+    }
+
+    private void SupplyControls()
+    {
+        ImGui.Separator();
+        ShowLinkNotice();
+        if(Button("配方树",treeMode))treeMode=true;Same();
+        if(Button("材料表",!treeMode))treeMode=false;Same();
+        bool expand=settings.ExpandRecipes;
+        if(ImGui.Checkbox("展开半成品",ref expand)){settings.ExpandRecipes=expand;Change();}
+        if(ImGui.IsItemHovered())ImGui.SetTooltip("所有目标共用。优先扣除已读半成品，只为缺口展开原料。多配方默认使用首个，可点击半成品改选。");
+        Same();ImGui.Checkbox("只看待补",ref missingOnly);
+    }
+
+    private void SupplySummary()
+    {
+        ImGui.TextColored(Gold,$"全部备料目标    {settings.Targets.Count} 种    共用材料合并计算");
+        if(MissingScope || requiresRead)ImGui.TextColored(Amber,"库存未读全，数量仅供参考");
+        if(supplyTree.Error!=""){ImGui.TextWrapped(supplyTree.Error);return;}
+        foreach(var (id,goal) in settings.Targets)
+        {
+            ImGui.PushID((int)id);
+            StockIcon(id);if(Button(Name(id))){backProduct=0;PickProduct(id);}
+            Same();Text($"库存 {stockIndex.Stock(id,settings.Rules.GetValueOrDefault(id))} / {goal.Amount}");
+            Same();Hint($"制作 {supplyTree.Crafts.GetValueOrDefault(id)} 次");
+            ImGui.PopID();
+        }
+        SupplyControls();
+        ImGui.TextDisabled("只补材料会处理全部目标，保留现有布局。共用节点只展开一次。");
+        if(plan.Warnings.FirstOrDefault() is {} note)ImGui.TextWrapped(note);
+        if(treeMode)
+        {
+            var shown=new HashSet<uint>();
+            foreach(uint id in settings.Targets.Keys)
+            {
+                ImGui.TextColored(Gold,Name(id));ImGui.PushID((int)id);
+                DrawBranch(supplyTree,id,shown);
+                ImGui.PopID();
+            }
+        }
+        else MaterialTable(supplyTree);
+    }
+
+    private void DrawBranch(SupplyTree tree,uint product,HashSet<uint> shown)
+    {
+        if(!tree.Formulas.TryGetValue(product,out var formula) || !shown.Add(product))return;
+        foreach(var (id,each) in formula.Materials)
+        {
+            int total=tree.Required.GetValueOrDefault(id);
+            var rule=settings.Rules.GetValueOrDefault(id);
+            int bag=stockIndex.Stock(id,rule,true);
+            int canUse=stockIndex.Stock(id,rule,!settings.CanRefill(id));
+            if(missingOnly && total<=bag)continue;
+            ImGui.PushID((int)id);
+            bool branch=tree.Formulas.ContainsKey(id);
+            if(branch)
+            {
+                if(ImGui.SmallButton(folded.Contains(id)?"+":"-") && !folded.Remove(id))folded.Add(id);
+            }
+            else ImGui.Dummy(new Vector2(17*Scale,1));
+            Same();StockIcon(id);
+            if(Button(Name(id))){backProduct=product;PickProduct(id);}
+            if(ImGui.IsItemHovered())ImGui.SetTooltip($"上级每次需 {each} 个，所有分支合计 {total} 个。"+
+                (branch?$"\n配方 #{tree.Formulas[id].Id}，每次产出 {tree.Formulas[id].Yield} 个。":""));
+            Same();Text($"×{each}   合需 {total}   包内 {bag}");
+            int make=tree.Crafts.GetValueOrDefault(id);
+            int take=Math.Max(0,Math.Min(total,canUse)-bag);
+            Same();
+            if(make>0)ImGui.TextColored(Gold,$"取 {take} · 制作 {make} 次");
+            else if(total>canUse)ImGui.TextColored(Amber,$"取 {take} · 缺 {total-canUse}");
+            else Hint(take>0?$"取 {take}":total==0?"无需补":"已齐");
+            if(make==0 && total>canUse && !MissingScope && !requiresRead)
+            {Same();IngredientAction(id,total-canUse,0);}
+            if(total>bag || stockIndex.Find(id).Any(x=>x.Store.Key!="bag"))
+            {
+                var origins=stockIndex.Find(id).Where(x=>x.Store.Key!="bag").GroupBy(x=>x.Store.Key)
+                    .Select(g=>$"{Label(g.Key)} ×{g.Sum(x=>x.Item.Count)}"+(g.First().Included?"":"（未参与）"));
+                ImGui.TextWrapped("      "+string.Join("   ",origins.DefaultIfEmpty("其他已读仓库未找到"))+(!settings.CanRefill(id)?"  禁止补充":""));
+            }
+            if(branch && !folded.Contains(id))
+            {
+                ImGui.Indent(17*Scale);DrawBranch(tree,id,shown);ImGui.Unindent(17*Scale);
+            }
+            ImGui.PopID();
+        }
+    }
+
+    private void MaterialTable(SupplyTree tree)
+    {
+        if(tree.Needs.Count==0){Hint("成品已够，无需取料。");return;}
+        if(missingOnly && tree.Needs.All(e=>e.Value<=stockIndex.Stock(e.Key,settings.Rules.GetValueOrDefault(e.Key),true)))
+        {Hint("所需材料已在背包。");return;}
+        if(!ImGui.BeginTable("##materials",7,ImGuiTableFlags.RowBg|ImGuiTableFlags.BordersInnerH))return;
+        ImGui.TableSetupColumn("材料 · 点击定位",ImGuiTableColumnFlags.WidthStretch);
+        foreach(string title in new[]{"需要","背包","鸟包","雇员","取 / 缺"})
+            ImGui.TableSetupColumn(title,ImGuiTableColumnFlags.WidthFixed,(title=="取 / 缺"?91:53)*Scale);
+        ImGui.TableSetupColumn("获取",ImGuiTableColumnFlags.WidthFixed,63*Scale);
+        ImGui.TableHeadersRow();
+        foreach(var (id,quantity) in tree.Needs)
+        {
+            var r=settings.Rules.GetValueOrDefault(id);
+            int bag=stockIndex.Stock(id,r,true);
+            if(missingOnly && quantity<=bag)continue;
+            var remote=stockIndex.Find(id).Where(x=>x.Included && x.Store.Key!="bag" && !x.Item.Locked &&
+                StockIndex.Allowed(x.Item,r?.Quality??Quality.Any)).ToArray();
+            int bird=remote.Where(x=>x.Store.Key=="bird").Sum(x=>x.Item.Count);
+            int other=remote.Sum(x=>x.Item.Count)-bird;
+            int take=!settings.CanRefill(id)?0:Math.Min(Math.Max(quantity-bag,0),bird+other);
+            int shortage=Math.Max(0,quantity-bag-take);
+            ImGui.TableNextRow();ImGui.TableNextColumn();
+            ImGui.PushID((int)id);StockIcon(id);
+            if(ImGui.Selectable(Name(id)+"###material")){backProduct=showAllSupplies?0:stockItem;PickProduct(id);}
+            if(ImGui.IsItemHovered())ImGui.SetTooltip(Name(id)+"\n"+string.Join("\n",remote.GroupBy(x=>x.Store.Key)
+                .Select(g=>$"{Label(g.Key)}  ×{g.Sum(x=>x.Item.Count)}"))+(!settings.CanRefill(id)?"\n禁止补充":""));
+            ImGui.PopID();
+            ImGui.TableNextColumn();Text(quantity.ToString());
+            ImGui.TableNextColumn();Text(bag.ToString());
+            ImGui.TableNextColumn();Text(bird.ToString());
+            ImGui.TableNextColumn();Text(other.ToString());
+            ImGui.TableNextColumn();
+            ImGui.TextColored(shortage>0?Amber:take>0?Gold:Aqua,quantity<=bag?"已齐":$"{take} / {shortage}");
+            ImGui.TableNextColumn();
+            if(shortage>0 && (requiresRead || MissingScope))ImGui.TextDisabled("待核对");
+            else IngredientAction(id,shortage,0);
+        }
+        ImGui.EndTable();
+    }
+}

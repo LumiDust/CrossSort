@@ -1,0 +1,91 @@
+using System.Numerics;
+using Dalamud.Bindings.ImGui;
+using FFXIVClientStructs.FFXIV.Client.Game;
+
+namespace CrossSort;
+
+public sealed partial class Plugin
+{
+    private bool Included(string key)=>key=="bag" || !settings.Exclude.Contains(key) &&
+        (key=="bird"?settings.UseBird || stores.ContainsKey("bird") || FromDisk("bird") || settings.Routes.ContainsValue("bird"):!settings.NoRetainers);
+    private string StartLabel()
+    {
+        bool bird=Included("bird");
+        if(settings.NoRetainers) return bird?"读取背包和鸟包":"不含雇员 · 刷新预览";
+        if(roster.Count==0) return settings.Exclude.Any(x=>x!="bird")?"按范围读取并预览":"读取全部并预览";
+        int count=roster.Keys.Count(Included);
+        if(bird)return count==0?"读取背包和鸟包":$"读取 {count} 名雇员和鸟包";
+        return count==0?"不含雇员 · 刷新预览":$"读取 {count} 名雇员并预览";
+    }
+
+    private unsafe void OpenScope()
+    {
+        if(demo) Reset(false);
+        Open();section=1;
+        if(roster.Count==0 && character!=0)
+        {
+            foreach(var e in AvailableNames(RetainerManager.Instance())) roster[e.Key]=e.Value;
+            if(roster.Count>0){RememberRoster();dirty=true;}
+            else if(!LookupKeys().Any()) StartBell();
+        }
+    }
+
+    private void DrawListButtons()
+    {
+        if(character==0 || demo || !Visible("RetainerList")) return;
+        var list=gui.GetAddonByName("RetainerList");
+        var size=ImGui.GetIO().DisplaySize;
+        float w=315*Scale;
+        float right=list.X+list.ScaledWidth;
+        var x=right+w<size.X?right:Math.Max(0,list.X-w);
+        var y=Math.Clamp(list.Y+24*Scale,0,Math.Max(0,size.Y-85*Scale));
+        ImGui.SetNextWindowPos(new Vector2(x,y));
+        bool visible=ImGui.Begin("##CrossSortAtBell",ImGuiWindowFlags.AlwaysAutoResize|ImGuiWindowFlags.NoDecoration|
+            ImGuiWindowFlags.NoSavedSettings|ImGuiWindowFlags.NoFocusOnAppearing);
+        try
+        {
+            if(!visible) return;
+            ImGui.TextColored(Gold,"跨仓整理");
+            if(Button("选择范围")) OpenScope();
+            Same();
+            if(!requiresRead && !MissingScope)
+            {
+                if(Button("整理预览",true)){Open();section=0;}
+                Same();if(Button("刷新库存"))StartTour();
+            }
+            else if(Button(StartLabel(),true)) StartTour();
+        }
+        finally {ImGui.End();}
+    }
+
+    private void DrawTour(RetainerTour? job)
+    {
+        ImGui.SetNextWindowSize(new Vector2(555,188)*Scale,ImGuiCond.FirstUseEver);
+        bool visible=ImGui.Begin("读取库存###CrossSortReading",ref opened);
+        try
+        {
+            if(!visible) return;
+            if(native!=null)ImGui.TextColored(Gold,$"{native.Partner} 清单备料    取料完成后自动继续原清单");
+            else if(pendingNote is {Refill:true} request)
+                ImGui.TextColored(Gold,$"读取完成后补货    {Name(request.Batch.Recipe.Product)}    制作 {request.Batch.Times} 次");
+            if(Button("停止读取")) {EndTour("已停止。本轮快照未应用。");return;}
+            Same();
+            if(gate!=null){ImGui.TextColored(Gold,gate.Status);return;}
+            if(job==null)return;
+            ImGui.TextColored(Gold,job.Current==null?job.Status:$"{job.Current.Name}   ·   {job.Status}");
+            if(job.Queue.Count==0)
+            {
+                ImGui.TextWrapped(bellSession.Message.Length>0?bellSession.Message:"正在核对雇员名单和整理范围…");
+                return;
+            }
+            ImGui.ProgressBar((float)job.ReadCount/job.Queue.Count,new Vector2(-1,20*Scale),
+                $"{job.ReadCount} / {job.Queue.Count} 名已读取");
+            ImGui.TextWrapped(string.Join("     ",job.Queue.Select(x=>x.Name+
+                (staged.TryGetValue(x.Key,out var s)?$"  {s.Slots.Count(y=>y!=null)}/175":x.Key==job.Current?.Key?"  读取中":"  等待"))));
+            ImGui.Separator();
+            ImGui.TextDisabled(section==6?"完成后自动更新材料清单。期间请勿切换雇员或存取物品。":"完成后自动显示整理预览。期间请勿切换雇员或存取物品。");
+        }
+        finally { ImGui.End(); }
+    }
+
+}

@@ -1,0 +1,608 @@
+using System.Reflection;
+using System.Runtime.Loader;
+using System.Text.Json;
+using CrossSort;
+using Stack = CrossSort.Stack;
+
+void Test(bool condition, string title)
+{
+    if(!condition) throw new Exception(title);
+    Console.WriteLine("OK  "+title);
+}
+Stack Potion(bool hq,int n)=>new(4552,hq,n,999,6);
+TourTests.Run(Test);
+TransferTests.Run(Test);
+RecoveryTests.Run(Test);
+PreviewReadTests.Run(Test);
+SupplyTests.Run(Test);
+CacheTests.Run(Test);
+{
+    // CN RecipeNote at 120%. The unscaled window accessor returned 218
+    // while the visible book measured 996 * 1.2 pixels.
+    var header=NoteHeader.Measure(new(2560,1440),new(522,218),218,1,996,1.2f,new(1287.6f,224),28);
+    var badge=header.Place(new(2560,1440),new(160,28));
+    Test(badge.X>=850 && badge.X+160<1287.6f && badge.Y>=218 && badge.Y+28<=263 &&
+        header.Right-header.Left>=160,"inline badge inside visible 120% header before job label");
+    foreach(float zoom in new[]{0.8f,1f,1.2f,1.5f})
+    {
+        var fallback=NoteHeader.Measure(new(1920,1080),new(50,65),0,1,996,zoom,null,0);
+        var pin=fallback.Place(new(1920,1080),new(166,26));
+        Test(pin.X>=200 && pin.X+166<50+996*zoom && pin.Y>=65 && pin.Y+26<=65+42*zoom,
+            $"inline badge with missing job anchor {zoom}");
+    }
+    var clipped=NoteHeader.Measure(new(1366,768),new(-850,-30),218,1,996,1,null,0);
+    var corner=clipped.Place(new(1366,768),new(55,24));
+    Test(corner.X>=0 && corner.Y>=0,"inline badge remains reachable at screen edge");
+    var peek=new NotePeek();
+    NoteArea[] craftWindows=[new(new(1427,50),new(442,621)),new(new(101,635),new(1100,760)),new(new(1222,634),new(1350,700))];
+    var recipePanel=NotebookLayout.UnderBadge(new(2560,1440),new(new(811,54),new(186,26)),
+        new(new(225,45),new(1195,857)),new(644,455),1,craftWindows);
+    Test(recipePanel.Size.Y==455 && recipePanel.At.X<904 && recipePanel.At.X+recipePanel.Size.X>904 &&
+        craftWindows.All(w=>!w.Hits(recipePanel.At,recipePanel.Size,2)),"Artisan Vulcan GatherBuddy screenshot keeps channel above both lists");
+    var reduced=NotebookLayout.UnderBadge(new(1600,900),new(new(550,110),new(160,27)),
+        new(new(100,100),new(960,720)),new(644,500),1,[new(new(0,488),new(1600,410))]);
+    Test(reduced.Size.Y>300 && reduced.At.Y+reduced.Size.Y<488,"partner overlay contracts before touching a lower window");
+    Test(!peek.Update(0,true,false,false) && peek.Update(100,true,false,false),"hover opens inline materials");
+    Test(peek.Update(225,false,false,false) && peek.Update(330,false,false,true) &&
+        !peek.Update(650,false,false,false),"crossing into details stays open, leaving closes");
+    Test(peek.Update(700,true,true,false) && peek.Pinned && peek.Update(2000,false,false,false) &&
+        !peek.Update(2050,true,true,false) && !peek.Update(2500,true,false,false),"click pins, click again dismisses without immediate reopen");
+    var old=new Options{NotebookPosition=NotePosition.Auto};old.Normalize();
+    Test(old.NotebookPosition==NotePosition.Inline,"old automatic positioning migrates to inline");
+    old.NotebookPosition=NotePosition.Auto;old.Normalize();
+    Test(old.NotebookPosition==NotePosition.Auto,"explicit choice kept on subsequent login");
+}
+{
+    var normal=NotebookLayout.Place(new(2560,1440),new(840,180),new(900,675),new(566,428),1,false,NotePosition.Auto);
+    var artisan=NotebookLayout.Place(new(2560,1440),new(840,180),new(900,675),new(566,428),1,true,NotePosition.Auto);
+    Test(normal.At.X>=1740 && artisan.At.X+artisan.Size.X<840,"keep right side for Artisan when installed");
+    var lower=NotebookLayout.Place(new(1920,1080),new(200,100),new(950,600),new(566,428),1,true,NotePosition.Auto);
+    Test(lower.At.Y>700 && lower.Size.Y>=275 && lower.At.Y+lower.Size.Y<=1080 &&
+        lower.At.X+lower.Size.X<1150,"narrow screen uses scrollable lower dock without covering Artisan");
+    var upper=NotebookLayout.Place(new(1600,1080),new(100,525),new(900,490),new(566,428),1,true,NotePosition.Auto);
+    Test(upper.At.Y+upper.Size.Y<525,"upper edge fallback when recipe note is low");
+    var right=NotebookLayout.Place(new(2560,1440),new(840,180),new(900,675),new(566,428),1,true,NotePosition.Right);
+    Test(right.At==normal.At,"manual dock overrides automatic placement");
+    NoteArea[] sides=[new(new(0,0),new(680,1440)),new(new(1590,0),new(970,1440))];
+    var both=NotebookLayout.Place(new(2560,1440),new(685,80),new(900,675),new(566,428),1,true,NotePosition.Auto,sides);
+    Test(!both.Compact && both.At.Y>=755 && !sides.Any(w=>w.Hits(both.At,both.Size)),
+        "both sides occupied by plugins, dock below the recipe instead");
+    NoteArea[] tight=[new(new(0,0),new(350,900)),new(new(1250,0),new(350,900))];
+    var chip=NotebookLayout.Place(new(1600,900),new(350,100),new(900,700),new(566,428),1,true,NotePosition.Auto,tight);
+    Test(chip.Compact && !tight.Any(w=>w.Hits(chip.At,chip.Size)) && chip.At.Y>=800,
+        "switch to an unobstructed summary when full and short views cannot fit");
+    var slide=NotebookLayout.Place(new(1600,1050),new(30,50),new(900,820),new(566,428),1,true,NotePosition.Auto,
+        [new(new(938,50),new(472,430))]);
+    Test(!slide.Compact && slide.At.X>=930 && slide.At.Y>=480,"slide below Artisan on same edge");
+    var summary=NotebookLayout.Place(new(2560,1440),new(840,180),new(900,675),new(566,428),1,false,NotePosition.Summary);
+    Test(summary.Compact && summary.Size.Y<60,"explicit compact mode stays compact on large screens");
+    var preferences=new Options{NotebookPosition=NotePosition.Free,NotebookX=484,NotebookY=55};
+    var loaded=Newtonsoft.Json.JsonConvert.DeserializeObject<Options>(Newtonsoft.Json.JsonConvert.SerializeObject(preferences));
+    Test(loaded is {NotebookPosition:NotePosition.Free,NotebookX:484,NotebookY:55},"saved free placement roundtrip");
+    foreach(float scale in new[]{0.75f,1,1.5f})
+    {
+        var screen=new System.Numerics.Vector2(1280,720);
+        Test(Enum.GetValues<NotePosition>().All(mode=>{
+            var dock=NotebookLayout.Place(screen,new(90,38),new(830,652),new(566*scale,467*scale),scale,true,mode);
+            var far=dock.At+dock.Size;
+            return dock.At.X>=0 && dock.At.Y>=0 && far.X<=screen.X && far.Y<=screen.Y;
+        }),"all note docks stay on screen at scale "+scale);
+    }
+}
+foreach(var (pageCount,capacity) in new[]{(4,35),(7,25),(5,35),(2,35)})
+{
+    var indices=Enumerable.Range(0,pageCount*capacity).ToArray();
+    int[] pages=Enumerable.Repeat(capacity,pageCount).ToArray();
+    int[] permutation=indices.Skip(18).Concat(indices.Take(18)).ToArray();
+    var coords=permutation.Select(i=>new SourceSlot(i/capacity,i%capacity)).ToArray();
+    var order=DisplayOrder.Create(pages,coords)!;
+    var screen=order.Apply(indices);
+    Test(screen.SequenceEqual(permutation) && indices.All(x=>order.DisplayAt(screen[x])==x)
+        && order.Reordered==indices.Length,$"display and inverse map {pageCount} x {capacity}");
+    Test(indices.All(i=>order.DisplayAt(coords[i])==i) && order.DisplayAt(new SourceSlot(pageCount,0))==-1 &&
+        order.DisplayAt(new SourceSlot(0,capacity))==-1,$"physical page and offset find current display cell {pageCount} x {capacity}");
+    coords[2]=coords[0];
+    Test(DisplayOrder.Create(pages,coords)==null && DisplayOrder.Create(pages,coords[1..])==null,
+        $"reject duplicate and truncated mappings {pageCount} x {capacity}");
+}
+var auto=new BellSession();
+BellCandidate[] bells=[new(1,1,false,true),new(2,2,true,false),new(3,4,true,true),new(4,3,true,true)];
+Test(BellSession.IsBellName("雇员铃","") && BellSession.IsBellName("传唤铃","传唤铃") &&
+    !BellSession.IsBellName("雇员铃架","雇员铃") && !BellSession.IsBellName("",""),"exact localized bell match");
+Test(auto.Step(1,10,100,false,"",bells)==-1 && auto.Phase==BellPhase.Idle,"passive scan never opens bell");
+auto.Start(10,10,100);
+Test(auto.Step(20,10,100,false,"",[])==-1 && auto.Message.Contains("未发现"),"no bell prompts player");
+Test(auto.Step(30,10,100,false,"",bells[1..2])==-1 && auto.Message.Contains("靠近"),"out of interaction range");
+Test(auto.Step(40,10,100,false,"",bells)==4,"approach selects nearest reachable and targetable bell");
+auto.Start(41,10,100);
+Test(auto.Step(50,10,100,false,"",bells)==-1 && auto.Phase==BellPhase.Opening,"no duplicate dispatch");
+Test(auto.Step(70,10,100,true,"",bells)==-1 && auto.Phase==BellPhase.Engaged &&
+     auto.Step(6000,10,100,false,"",bells)==-1 && !auto.Pending,"closing retainer list cannot trigger reopen");
+auto.Start(6010,10,100);
+Test(auto.Step(6020,10,100,true,"",bells)==-1 && !auto.Pending,"already interacting");
+auto.Start(6100,10,100);
+Test(auto.Step(6110,10,100,false,"busy",bells)==-1 && !auto.Pending,"busy cancels");
+auto.Start(6200,10,100);
+Test(auto.Step(6220,10,200,false,"",bells)==-1 && !auto.Pending,"zone change cancels");
+auto.Start(6300,10,100);
+Test(auto.Step(6320,11,100,false,"",bells)==-1 && !auto.Pending,"character change cancels");
+auto.Start(6400,10,100);
+auto.Stop();
+Test(auto.Step(6420,10,100,false,"",bells)==-1,"manual cancellation");
+auto.Start(6500,10,100);
+Test(auto.Step(51500,10,100,false,"",bells)==-1 && !auto.Pending,"search expires after 45 seconds");
+auto.Start(52000,10,100);
+Test(auto.Step(52010,10,100,false,"",bells)==4 && auto.Step(57010,10,100,false,"",bells)==-1
+    && auto.Phase==BellPhase.Stopped && auto.Step(64000,10,100,false,"",bells)==-1,
+    "unanswered interaction times out without another dispatch");
+Store Make(string id,int capacity,params Stack[] stacks)
+{
+    Stack?[] slots=new Stack?[capacity];
+    stacks.CopyTo(slots,0);
+    return new(id,id,slots,DateTime.Now);
+}
+var scan=new BellScan();
+var frames=Make("A",175,Potion(true,32)).Slots;
+Test(!scan.Accept("A",null)&&!scan.Accept("A",new Stack?[150]),"reject partial pages");
+Test(!scan.Accept("A",frames)&&scan.Accept("A",frames.ToArray()),"require two consistent frames");
+Test(!scan.Accept("B",frames),"switching retainer resets stability");
+var fresh=Make("B",175,Potion(false,19)).Slots;
+Test(!scan.Accept("B",fresh)&&scan.Accept("B",fresh),"do not attribute previous inventory during switch");
+scan.Clear();
+Test(!scan.Accept("B",fresh),"closing the window resets stability");
+var options=new Options();
+{
+    var pack=Make("bag",140);
+    var employee=Make("A",175);
+    var keep=new Options();
+    pack.Slots[137]=Potion(false,80);
+    keep.Rules[4552]=new();
+    var compact=Planner.Build([pack,employee],keep,i=>i.ToString());
+    Test(compact.Result["bag"][0]==pack.Slots[137] && compact.Result["bag"][137]==null,
+        "keep without pin: page four should compact into the empty first page");
+    var duplicate=new Stack(8123,false,1,1,2,false,true);
+    pack.Slots[112]=employee.Slots[20]=duplicate;
+    compact=Planner.Build([pack,employee],keep,i=>i.ToString());
+    Test(compact.Result["bag"].Take(2).Contains(duplicate) && compact.Result["bag"].Skip(2).All(x=>x==null) &&
+        compact.Result["A"].Count(x=>x==duplicate)==1,
+        "duplicate uniques stay in their own inventory without stranding a stack on page four");
+    Test(TransferPlanner.Build([pack,employee],compact).Visits.SelectMany(b=>b.Moves).All(x=>x.From.Key==x.To.Key),
+        "same unique item in two stores never crosses a store boundary during compaction");
+}
+{
+    var sparse=Make("bag",140);
+    var second=Make("A",175);
+    // This fixture exercises compaction with no redistribution of loose cargo.
+    var rules=new Options{KeepSpace=false};
+    foreach(int idx in Enumerable.Range(0,47).Concat(new[]{48,49}))
+        sparse.Slots[idx]=new Stack((uint)(20000+idx),false,1,99,2);
+    for(int idx=0;idx<5;idx++)rules.Rules[(uint)(20004-idx)]=new(Front:true);
+    for(int idx=0;idx<9;idx++)rules.Rules[(uint)(20005+idx)]=new();
+    foreach(int idx in new[]{103,104,107,108,125})
+    {
+        uint itemId=(uint)(20000+idx);
+        sparse.Slots[idx]=new Stack(itemId,false,2,999,1);
+        rules.Rules[itemId]=new();
+    }
+    sparse.Slots[91]=second.Slots[0]=new Stack(30139,false,1,1,2,false,true);
+    sparse.Slots[93]=second.Slots[1]=new Stack(45074,false,1,1,2,false,true);
+    var fullPlan=Planner.Build([sparse,second],rules,i=>i.ToString());
+    var packedSlots=fullPlan.Result["bag"];
+    Test(packedSlots.Take(56).All(x=>x!=null) && packedSlots.Skip(56).All(x=>x==null) &&
+         packedSlots.Take(5).Select(x=>x!.Id).SequenceEqual(rules.Rules.Keys.Take(5)) &&
+         packedSlots.Skip(5).Take(5).All(x=>x?.Group==1),"56 occupied slots through slot 126 compact to 1-56, fronts first then groups");
+    var bagPlan=Planner.BagOnly(sparse.Slots,rules);
+    Test(bagPlan.Result["bag"].SequenceEqual(packedSlots) && sparse.Slots[125]!=null &&
+         TransferPlanner.Build([sparse,second],fullPlan).Visits.All(v=>v.Key=="bag") &&
+         TransferPlanner.Build([sparse],bagPlan).Visits.All(v=>v.Key=="bag"),"bag-only matches full layout without visiting retainers or mutating snapshot");
+    var compactStore=sparse with{Slots=packedSlots};
+    Test(TransferPlanner.Build([compactStore,second],Planner.Build([compactStore,second],rules,i=>i.ToString())).Count==0 &&
+         TransferPlanner.Build([compactStore],Planner.BagOnly(packedSlots,rules)).Count==0,"no second-pass churn for full and bag-only plans");
+    rules.Rules[30139]=new(Pin:117);
+    sparse.Slots[125]=sparse.Slots[125]! with{Locked=true};
+    foreach(var variant in new[]{Planner.BagOnly(sparse.Slots,rules),Planner.Build([sparse,second],rules,i=>i.ToString())})
+    {
+        var fixedSlots=variant.Result["bag"];
+        Test(fixedSlots[117]?.Id==30139 && fixedSlots[125]==sparse.Slots[125] && fixedSlots.Take(54).All(x=>x!=null) &&
+            fixedSlots.Count(x=>x!=null)==56,"only explicit pin and locked item can remain beyond compact region");
+    }
+    rules.Rules[30139]=new(Pin:125);
+    Test(Planner.BagOnly(sparse.Slots,rules).Warnings.Any(x=>x.StartsWith("预览未应用")),"bag-only detects locked pin conflict");
+    var mixedPack=Make("bag",140,Potion(false,80),Potion(true,10),Potion(true,23));
+    rules.Rules[4552]=new(99,Quality.HqFirst,Pin:91);
+    var mixedPlan=Planner.BagOnly(mixedPack.Slots,rules);
+    Test(mixedPlan.Result["bag"][91]==Potion(true,23) && mixedPlan.Result["bag"][0]==Potion(true,10) &&
+         mixedPlan.Result["bag"][1]==Potion(false,80) &&
+         TransferPlanner.Build([mixedPack],mixedPlan).Visits.SelectMany(v=>v.Moves).All(m=>!m.Merging && m.Split==0),
+         "bag-only pin takes preferred quality, retaining every original stack");
+}
+options.Routes[6]="C";
+var scope=new List<Store>{Make("bag",140,Potion(true,40),Potion(false,80)),Make("A",175,Potion(true,32)),Make("C",175,Potion(false,75))};
+Plan Run(Rule rule)
+{
+    options.Rules[4552]=rule;
+    return Planner.Build(scope,options,i=>i.ToString());
+}
+int Sum(Plan p,bool hq,string key="bag")=>p.Result[key].Where(x=>x?.Hq==hq && x.Id==4552).Sum(x=>x!.Count);
+var a=Run(new(99,Quality.HqFirst,true,true));
+Test(Sum(a,true)==72 && Sum(a,false)==27 && Sum(a,false,"C")==128 && !a.Warnings.Any(),"HQ first 72 + 27, surplus 128 to C");
+var b=Run(new(99,Quality.HqOnly));
+Test(Sum(b,true)==72 && Sum(b,false)==0 && b.Warnings.Single().Contains("27"),"HQ only shortage 27");
+var c=Run(new(99,Quality.NqFirst,true,false,7));
+Test(Sum(c,false)==99 && Sum(c,true)==0 && c.Result["bag"][7]?.Count==99,"NQ first + pin");
+var d=Run(new(99,Quality.HqFirst,false));
+Test(Sum(d,true)==40 && Sum(d,false)==59,"disable restock");
+var e=Run(new());
+Test(Sum(e,true)==40 && Sum(e,false)==80,"keep current stock");
+var f=Run(new(99,Quality.NqOnly));
+Test(Sum(f,true)==0 && Sum(f,false)==99,"NQ only");
+scope=[Make("bag",3,Potion(false,900)),Make("C",2,Potion(false,300))];
+var g=Run(new(1100,Quality.Any,true,false,2));
+Test(g.Result["bag"][2]?.Count==999 && Sum(g,false)==1100 && Sum(g,false,"C")==100,"split over stack cap");
+scope=[Make("bag",3,Potion(true,5),new Stack(5,false,1,1,1,true))];
+var h=Run(new(5,Quality.HqOnly,true,false,1));
+Test(h.Warnings.Any() && h.Result["bag"].SequenceEqual(scope[0].Slots),"protected slot blocks pin");
+var j=Run(new(2));
+Test(Sum(j,true)==5 && j.Warnings.Count>0,"no warehouse keeps overflow in bag");
+var rand=new Random(15);
+for(int trial=0;trial<500;trial++)
+{
+    scope=[Make("bag",8),Make("A",6),Make("C",5)];
+    foreach(var s in scope)
+        for(int i=0;i<s.Slots.Length;i++)
+            if(rand.Next(5)>0) s.Slots[i]=new Stack((uint)(4552+rand.Next(3)),rand.Next(2)==1,rand.Next(1,1000),999,6);
+    var p=Run(new(rand.Next(0,3000),(Quality)rand.Next(5),rand.Next(2)==1,true,rand.Next(-1,8)));
+    var initial=scope.SelectMany(s=>s.Slots).OfType<Stack>();
+    var final=p.Result.Values.SelectMany(s=>s).OfType<Stack>();
+    foreach(var x in initial.Concat(final).DistinctBy(x=>(x.Id,x.Hq)))
+    {
+        int Total(IEnumerable<Stack> list)=>list.Where(y=>y.Id==x.Id && y.Hq==x.Hq).Sum(y=>y.Count);
+        if(Total(initial)!=Total(final)||final.Any(y=>y.Count<=0||y.Count>y.Limit))throw new Exception("conservation");
+    }
+}
+Test(true,"500 random trials, item and quality conservation");
+var host=Environment.GetEnvironmentVariable("DALAMUD_HOME")!;
+var folder=Path.GetFullPath(Environment.GetEnvironmentVariable("CROSSSORT_TEST_DIR")??"dist/CrossSort");
+var context=new AssemblyLoadContext("inspection",true);
+context.Resolving+=(_,name)=>{
+    if(name.Name=="0Harmony")return AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.Combine(host,"0Harmony.dll"));
+    var path=Path.Combine(host,name.Name+".dll");
+    return File.Exists(path)?context.LoadFromAssemblyPath(path):null;
+};
+var assembly=context.LoadFromAssemblyPath(Path.Combine(folder,"CrossSort.dll"));
+var manifest=JsonDocument.Parse(File.ReadAllText(Path.Combine(folder,"CrossSort.json"))).RootElement;
+Test(manifest.GetProperty("InternalName").GetString()==assembly.GetName().Name &&
+manifest.GetProperty("AssemblyVersion").GetString()==assembly.GetName().Version!.ToString() &&
+manifest.GetProperty("DalamudApiLevel").GetInt32()==15,"API 15 manifest and assembly");
+Test(!assembly.GetReferencedAssemblies().Any(r=>r.Name!.Contains("DailyRoutines")),"standalone");
+var plugin=assembly.GetType("CrossSort.Plugin",true)!;
+Test(plugin.GetInterfaces().Any(i=>i.FullName=="Dalamud.Plugin.IDalamudPlugin") &&
+plugin.GetConstructors().Single().GetParameters().All(x=>x.ParameterType.Assembly.GetName().Name=="Dalamud"),"resolve entry point and injected services against local CN Dalamud");
+var preset=assembly.GetManifestResourceStream("CrossSort.preset")!;
+byte[] masks=new byte[preset.Length];
+preset.ReadExactly(masks);
+var potionMask=ItemFacts.Lookup(masks,4552);
+Test((potionMask.Nq&32)!=0 && (potionMask.Hq&32)!=0,"embedded potion classification, HQ and NQ");
+ArtisanContract.Run(assembly,host,Test);
+VulcanContract.Run(assembly,host,Test);
+context.Unload();
+
+if(args.Length==1)
+{
+    using var sheets=new Lumina.GameData(Path.Combine(args[0],"sqpack"),new Lumina.LuminaOptions{DefaultExcelLanguage=Lumina.Data.Language.ChineseSimplified});
+    var items=sheets.GetExcelSheet<Lumina.Excel.Sheets.Item>()!;
+    var recipes=Formula.Index(sheets.GetExcelSheet<Lumina.Excel.Sheets.Recipe>()!);
+    var pepper=recipes.Values.SelectMany(x=>x).First(x=>items.GetRow(x.Product).Name.ExtractText()=="酿柿子椒");
+    var gatherable=sheets.GetExcelSheet<Lumina.Excel.Sheets.GatheringItem>()!.Select(x=>x.Item.RowId).ToHashSet();
+    var fishable=sheets.GetExcelSheet<Lumina.Excel.Sheets.FishParameter>()!.Select(x=>x.Item.RowId).ToHashSet();
+    Test(pepper.Yield==3 && pepper.Materials.Count==5 && pepper.Materials.Keys.Any(gatherable.Contains) &&
+        fishable.Count>100,"CN GatherBuddy routes for 酿柿子椒 "+string.Join("、",pepper.Materials.Keys.Where(gatherable.Contains).Select(id=>items.GetRow(id).Name.ExtractText())));
+    Test(recipes.Count>1000 && recipes.Values.SelectMany(x=>x).All(x=>x.Yield>0 && x.Materials.Keys.All(i=>i>19)),
+        $"CN recipes with regular inventory materials for {recipes.Count} products");
+    foreach(int cat in new[]{44,46})
+        Test(recipes.Keys.Any(id=>items.GetRowOrDefault(id)?.ItemUICategory.RowId==cat),$"craftable consumables in category {cat}");
+    var examples=(Environment.GetEnvironmentVariable("CROSSSORT_ITEMS")??"").Split(',').ToHashSet();
+    var consumables=recipes.Keys.Where(id=>items.GetRowOrDefault(id)?.ItemUICategory.RowId is 44 or 46).ToList();
+    var emptyStock=new StockIndex([],_=>true);
+    var pepperBatch=new RecipeBatch(pepper,10);
+    var pepperTree=SupplyTree.Calculate(emptyStock,new Options(),recipes,
+        new(){{pepper.Product,new(pepper.Id,1)}},pepperBatch);
+    var pepperTargets=ProductionPlan.Split(pepperTree,emptyStock,new Options(),gatherable.Contains);
+    Test(pepperTree.Error=="" && pepperTree.Crafts[pepper.Product]==10 &&
+        pepperTargets.Gather.Where(p=>items.GetRow(p.Key).Name.ExtractText() is "柿子椒" or "星外洋葱")
+            .Count(p=>p.Value==20)==2,"CN GatherBuddy batch for 10 酿柿子椒 crafts, both pepper and onion target 20");
+    foreach(uint id in consumables)
+    {
+        var source=recipes[id][0];
+        var requested=new Options{Targets=new(){{id,new(source.Id,source.Yield+1)}}};
+        var tree=SupplyTree.Calculate(emptyStock,requested,recipes);
+        if(tree.Error!="" || tree.Crafts[id]!=2 || tree.Needs.Count==0)throw new Exception($"recipe {id} {tree.Error}");
+        if(examples.Contains(id.ToString()))
+            Console.WriteLine($"{items.GetRow(id).Name.ExtractText()} ×{source.Yield}  "+string.Join("、",source.Materials.Select(p=>
+                $"{items.GetRow(p.Key).Name.ExtractText()} ×{p.Value}"))+$"  DAG {tree.Formulas.Count}");
+    }
+    Test(consumables.Count>100,"real CN consumable trees and yields");
+    var sheet=sheets.GetExcelSheet<Lumina.Excel.Sheets.Recipe>()!;
+    foreach(uint id in consumables)
+    {
+        var formula=recipes[id][0];
+        var row=sheet.GetRow(formula.Id);
+        Dictionary<uint,int> crystals=new();
+        var selected=Formula.Read(row,crystals)!;
+        var direct=new RecipeBatch(selected,RecipeBatch.Limit).DirectNeeds().Needs;
+        if(selected.Product!=id || direct.Keys.Any(key=>key<=19) ||
+           direct.Values.Sum()!=row.AmountIngredient.ToArray().Sum(n=>(int)n)*RecipeBatch.Limit-
+                              crystals.Values.Sum()*RecipeBatch.Limit)throw new Exception($"notebook row {formula.Id}");
+    }
+    Test(true,"notebook reads CN Recipe by id, separates crystals, checks max craft quantity");
+    {
+        var food=consumables.First(id=>items.GetRow(id).Name.ExtractText()=="焦糖爆米花");
+        var batch=new RecipeBatch(recipes[food][0],10);
+        var needs=batch.DirectNeeds().Needs;
+        var oil=needs.Keys.Single(id=>items.GetRow(id).Name.ExtractText()=="图拉尔玉米油");
+        Stack Ingredient(uint id,int n)=>new(id,false,n,999,6);
+        var sources=needs.Keys.Where(id=>id!=oil).Select(id=>Ingredient(id,99)).ToArray();
+        var stores=new List<Store>{Make("bag",140,Ingredient(oil,3),Ingredient(food,90)),
+            Make("A",175,Ingredient(oil,100)),Make("B",175,sources),Make("C",175),Make("bird",70)};
+        var path=Restock.ForNotebook(stores,new(),batch,id=>id.ToString(),out var notes);
+        var result=Schedule.Copy(path.Before);
+        foreach(var v in path.Visits)foreach(var move in v.Moves)move.Apply(result);
+        int Quantity(uint id)=>result["bag"].OfType<Stack>().Where(x=>x.Id==id).Sum(x=>x.Count);
+        Test(batch.Recipe.Yield==3 && needs[oil]==20 && Quantity(food)==90 && Quantity(oil)==20 &&
+            result["A"][0]?.Count==83 && needs.All(x=>Quantity(x.Key)==x.Value) && notes.Count==0 &&
+            path.RetainerVisits==2 && !path.Before.ContainsKey("C") && !path.Before.ContainsKey("bird"),
+            "CN caramel popcorn x10, two visits, 17 oil taken even with 90 finished products");
+    }
+    ItemFacts Facts(uint id)
+    {
+        var r=items.GetRow(id);
+        var (nq,hq,sub)=ItemFacts.Lookup(masks,id);
+        return new(id,r.Name.ExtractText(),r.Icon,(int)r.StackSize,r.IsUnique,(int)r.ItemUICategory.RowId,
+            r.LevelEquip,(int)r.LevelItem.RowId,r.EquipSlotCategory.RowId!=0,r.Rarity,r.IsUntradable,nq,hq,sub,
+            (int)r.ItemSortCategory.RowId,(int)r.ClassJobCategory.RowId);
+    }
+    {
+        var prefs=new Options();
+        prefs.Normalize();
+        Stack Rock(uint id)=>new(id,false,1,Facts(id).Limit,prefs.Classify(Facts(id),false));
+        var gems=new uint[]{5669,5674,33932,41772}.Select(Rock).ToArray();
+        Test(gems.All(x=>Facts(x.Id).Category==58) && gems.Select(x=>Facts(x.Id).Sub).Distinct().Count()>1,
+            "CN materia sample spans multiple stats and grades");
+        List<Store> scattered=[Make("bag",140,gems[0]),Make("A",8,gems[1]),Make("B",8,gems[2],gems[3]),Make("C",8)];
+        var consolidated=Planner.Build(scattered,prefs,i=>i.ToString(),Facts);
+        Test(consolidated.Result["B"].OfType<Stack>().Count()==4,"materia affinity chooses largest existing holder with enough space");
+        var path=TransferPlanner.Build(scattered,consolidated);
+        var replay=Schedule.Copy(path.Before);
+        foreach(var step in path.Visits.SelectMany(v=>v.Moves))step.Apply(replay);
+        var repeat=scattered.Select(s=>s with{Slots=replay[s.Key]}).ToList();
+        Test(consolidated.Result.All(p=>replay[p.Key].SequenceEqual(p.Value)) &&
+            TransferPlanner.Build(repeat,Planner.Build(repeat,prefs,i=>i.ToString(),Facts)).Count==0,
+            "materia affinity schedule matches preview and stabilizes on a second run");
+        var tight=Make("B",3,gems[0],gems[2],gems[3]);
+        var enough=Planner.Build([Make("bag",140),Make("A",4,gems[1]),tight],prefs,i=>i.ToString(),Facts);
+        Test(enough.Result["A"].OfType<Stack>().Count()==4,"materia affinity prefers a whole family over a nearly fitting home");
+        prefs.SetNoBag(gems[1].Id,true,"C");
+        var anchor=Planner.Build(scattered,prefs,i=>i.ToString(),Facts);
+        Test(anchor.Result["C"].OfType<Stack>().Count()==4,"materia affinity follows a saved destination for an otherwise automatic family");
+        prefs.SetNoBag(gems[1].Id,false);
+        foreach(var gem in gems)prefs.Routes[gem.Group]="D";
+        var spill=Planner.Build([..scattered,Make("D",1,gems[1] with{Id=4552,Locked=true})],prefs,i=>i.ToString(),Facts);
+        Test(spill.Result["B"].OfType<Stack>().Count()==4,"materia overflow stays together when category destination is full");
+        prefs.Routes.Clear();
+        var split=Planner.Build([Make("bag",140),Make("A",1,gems[1]),Make("B",2,gems[0],gems[2]),Make("C",2,gems[3])],prefs,i=>i.ToString(),Facts);
+        Test(split.Result["B"].OfType<Stack>().Count()==2 && split.Result["C"].OfType<Stack>().Count()==2,
+            "materia affinity uses two warehouses instead of three for oversized family");
+        var boxes=new uint[]{30139,45074,43506}.Select(Rock).ToArray();
+        var gear=Planner.Build([Make("bag",140),Make("A",8,boxes[0]),Make("B",8,boxes[1],boxes[2])],prefs,i=>i.ToString(),Facts);
+        Test(gear.Result["B"].OfType<Stack>().Count()==3,"subtype affinity also consolidates different gear coffers");
+    }
+    {
+        var invitations=items.Where(x=>x.Name.ExtractText().Contains("请柬")).ToArray();
+        foreach(var invite in invitations)
+        {
+            var pref=new Options();
+            pref.Normalize();
+            var info=Facts(invite.RowId);
+            var item=new Stack(invite.RowId,false,1,info.Limit,pref.Classify(info,false),Unique:info.Unique);
+            pref.Routes[item.Group]="bag";
+            List<Store> sample=[Make("bag",140,item),Make("A",175),Make("bird",70)];
+            var output=Deposits.Build(sample,pref,i=>Facts(i).Name,[new DepositPick(0,new(0,0),item)],
+                new Dictionary<Cell,Stack>(),Facts);
+            var moves=TransferPlanner.Forecast(sample,output);
+            Test(moves.Goal["bag"].All(x=>x==null) && moves.Goal["A"].Contains(item) &&
+                moves.Count==1,$"CN picked {info.Name} #{item.Id} overrides category");
+        }
+    }
+    {
+        var prefs=new Options();
+        prefs.Normalize();
+        prefs.Routes[12]="A";
+        Stack Row(uint id)
+        {
+            var info=Facts(id);
+            return new(id,false,1,info.Limit,prefs.Classify(info,false),Unique:info.Unique);
+        }
+        var boxSub=Facts(30139).Sub;
+        bool Box(Stack? s)=>s!=null && Facts(s.Id).Sub==boxSub;
+        bool Together(Stack?[] slots,int n)
+        {
+            int first=Array.FindIndex(slots,Box);
+            return first>=0 && slots.Count(Box)==n && slots.Skip(first).Take(n).All(Box);
+        }
+        var emptyBag=Make("bag",140);
+        var three=Make("A",3,Row(30139),Row(15110),Row(45074));
+        Test(three.Slots.All(x=>x?.Group==12) && !Box(three.Slots[1]),"coffers and exchange items share a route");
+        var layout=Planner.Build([emptyBag,three],prefs,i=>i.ToString(),Facts);
+        Test(Together(layout.Result["A"],2),"two gear coffers separated by an exchange item must be adjacent in a full retainer");
+        var duplicateBox=Make("bag",140,Row(30139));
+        var full=Make("A",175);
+        for(int i=0;i<175;i++)full.Slots[i]=Row((uint)(i%2==0?8214:15110)) with{Count=999};
+        full.Slots[28]=Row(30139);
+        full.Slots[79]=Row(45074);
+        full.Slots[96]=Row(43506);
+        full.Slots[123]=Row(38394);
+        full.Slots[140]=Row(49742);
+        full.Slots[148]=Row(49743);
+        full.Slots[168]=Row(48750);
+        full.Slots[174]=Row(5111) with{Locked=true};
+        var arranged=Planner.Build([duplicateBox,full],prefs,i=>i.ToString(),Facts);
+        var placed=arranged.Result["A"];
+        Test(Together(placed,7) && placed[174]==full.Slots[174] && placed.All(x=>x!=null) &&
+            arranged.Result["bag"].SequenceEqual(duplicateBox.Slots),"full 175 slots: repeated unique can move inside its owner, protected cells stay fixed");
+        var route=TransferPlanner.Build([duplicateBox,full],arranged);
+        Test(route.Count>0 && route.Visits.SelectMany(v=>v.Moves).All(m=>m.From.Key=="A" && m.To.Key=="A"),
+            "full retainer groups boxes with local swaps only");
+        var again=full with{Slots=placed};
+        Test(TransferPlanner.Build([duplicateBox,again],Planner.Build([duplicateBox,again],prefs,i=>i.ToString(),Facts)).Count==0,
+            "regrouping a sorted retainer is a no-op");
+        Test(Facts(30139).BoxLevel==480 && Facts(49743).BoxLevel==790 && Facts(48750).BoxLevel==int.MaxValue &&
+            placed.Where(Box).Select(x=>x!.Id).SequenceEqual(new uint[]{30139,38394,43506,45074,49742,49743,48750}),
+            "coffers sort by contained item level, matching tier by ID, ungraded boxes last");
+        var remote=full with{Slots=full.Slots.ToArray()};
+        remote.Slots[32]=Row(15110) with{Count=3};
+        remote.Slots[33]=Row(15110) with{Count=10};
+        prefs.Routes[12]="D";
+        var inPlace=Planner.RetainerOnly(duplicateBox,remote,prefs,Facts);
+        var inPlaceMoves=TransferPlanner.Build([duplicateBox,remote],inPlace);
+        Test(inPlace.Result["bag"].SequenceEqual(duplicateBox.Slots) && Together(inPlace.Result["A"],7) &&
+            inPlaceMoves.Visits.SelectMany(v=>v.Moves).All(m=>m.From.Key=="A" && m.To.Key=="A" && !m.Merging && m.Split==0),
+            "retainer-only groups overflow boxes and leaves partial stacks and other inventories untouched");
+        Test(Together(Planner.BagOnly(three.Slots,prefs,Facts).Result["bag"],2),
+            "bag-only also separates exchange items from boxes");
+        var single=remote with{Slots=inPlace.Result["A"]};
+        Test(TransferPlanner.Build([duplicateBox,single],Planner.RetainerOnly(duplicateBox,single,prefs,Facts)).Count==0,
+            "local retainer sort is stable on repeat");
+    }
+    {
+        var prefs=new Options();
+        prefs.Normalize();
+        int bagGroup=prefs.AddClass(new(){Name="药品"},"bag");
+        int metals=prefs.AddClass(new(){Name="金属"},"A");
+        int cloth=prefs.AddClass(new(){Name="布料"},"B");
+        int wood=prefs.AddClass(new(){Name="木材"},"C");
+        int stones=prefs.AddClass(new(){Name="魔晶石"},"D");
+        int paint=prefs.AddClass(new(){Name="染料"},"bird");
+        Stack S(uint id,int group,bool hq=false)
+        {
+            var info=Facts(id);
+            return new(id,hq,1,info.Limit,group);
+        }
+        List<Store> mixed=[
+            Make("bag",140,S(4556,bagGroup),S(4552,bagGroup),S(4555,bagGroup),S(5071,metals)),
+            Make("A",175,S(5057,metals),S(5081,metals),S(5056,metals),S(4551,bagGroup)),
+            Make("B",175,S(5334,cloth),S(5324,cloth),S(5333,cloth),S(5325,cloth),S(5334,cloth,true)),
+            Make("C",175,S(5399,wood),S(5380,wood),S(5396,wood),S(5361,wood)),
+            Make("D",175,S(41772,stones),S(5674,stones),S(5669,stones),S(33932,stones)),
+            Make("bird",70,S(5814,paint),S(5729,paint),S(5815,paint),S(5730,paint))];
+        var sorted=Planner.Build(mixed,prefs,i=>i.ToString(),Facts);
+        var schedule=TransferPlanner.Build(mixed,sorted);
+        var replay=Schedule.Copy(schedule.Before);
+        foreach(var op in schedule.Visits.SelectMany(v=>v.Moves))op.Apply(replay);
+        foreach(var store in mixed)
+        {
+            var result=replay[store.Key];
+            var occupied=result.OfType<Stack>().ToArray();
+            var subs=occupied.Select(x=>Facts(x.Id).Sub).ToArray();
+            Test(subs.All(x=>x!=0) && subs.Distinct().Count()>=2 &&
+                subs.Distinct().All(x=>Array.LastIndexOf(subs,x)-Array.IndexOf(subs,x)+1==subs.Count(s=>s==x)) &&
+                result.SequenceEqual(sorted.Result[store.Key]),"one cross-sort groups every subtype in "+store.Key);
+        }
+        Test(schedule.Visits.SelectMany(v=>v.Moves).Count(m=>m.From.Key!=m.To.Key)==2 &&
+            new[]{"B","C","D","bird"}.All(k=>schedule.Visits.Any(v=>v.Key==k && v.Moves.Any(m=>m.From.Key==k && m.To.Key==k))),
+            "unchanged ownership still schedules local sorting in each unsorted store");
+        Test(replay["D"].OfType<Stack>().Where(x=>x.Id!=5674).Select(x=>x.Id).SequenceEqual(new uint[]{5669,33932,41772}),
+            "materia is grouped by stat then tier");
+        Test(Math.Abs(Array.FindIndex(replay["B"],x=>x is {Id:5334,Hq:true})-Array.FindIndex(replay["B"],x=>x is {Id:5334,Hq:false}))==1,
+            "same item HQ/NQ adjacent in retainer");
+        var again=mixed.Select(s=>s with{Slots=replay[s.Key]}).ToList();
+        Test(TransferPlanner.Build(again,Planner.Build(again,prefs,i=>i.ToString(),Facts)).Count==0,
+            "second cross-sort of all six inventories needs zero steps");
+        List<Store> tight=[Make("bag",2,S(5056,metals)),Make("A",2,S(5081,metals),S(5057,metals))];
+        var reranked=Planner.Build(tight,prefs,i=>i.ToString(),Facts);
+        Test(reranked.Result["bag"][0]?.Id==5056 && reranked.Result["A"][0]?.Id==5057 &&
+            TransferPlanner.Build(tight,reranked).Visits.SelectMany(v=>v.Moves).All(m=>m.From.Key==m.To.Key),
+            "reordering a full destination should not expel same priority items");
+    }
+    var o=JsonSerializer.Deserialize<Options>("""{"Priority":[2,1,2],"Routes":{"2":"A"},"Rules":{"4552":{"Amount":99}}}""")!;
+    o.Normalize();
+    Test(o.Priority.Count==14 && o.Priority[0]==2 && o.Rules[4552].Amount==99 && o.Routes[2]=="A",
+        "legacy priority, favorites and routes preserved");
+    var normal=Facts(1601);var replica=Facts(12117);var dye=Facts(13114);var shop=Facts(16593);
+    Test(replica.Glamour && !normal.Glamour && normal.Weapon && !shop.Weapon,"replica vs starter weapon");
+    Test(dye.Dye && !Facts(5728).Dye && !Facts(5159).Dye,"finished dye excludes solvent and stones");
+    Test(shop.Shop && Groups.ShopClothes.All(id=>Facts(id).Shop) && !normal.Shop && !dye.Shop,"all shop indices match CN clothing slots");
+    var glam=o.AddClass(new(){Name="染剂与幻化武器",Dyes=true,Glamour=true},"bird");
+    var clothing=o.AddClass(new(){Name="商城服装候选",Shop=true},"A");
+    Test(o.Classify(Facts(24039),false)!=glam && o.Classify(Facts(22883),false)!=glam,
+        "combat weapons require opt-in");
+    o.Classes[glam].Purple=true;
+    Test(o.Classify(Facts(24039),false)==glam && o.Classify(Facts(22883),false)!=glam,"purple weapons separately selectable");
+    o.Classes[glam].Purple=false;o.Classes[glam].Ultimate=true;
+    Test(o.Classify(Facts(22883),false)==glam && o.Classify(Facts(20959),false)==glam
+        && o.Classify(Facts(24039),false)!=glam,"ultimate swords and shields by series");
+    o.Classes[glam].Ultimate=false;
+    Test(o.Classify(shop,false)==clothing && o.Classify(dye,false)==glam && o.Classify(replica,false)==glam
+        && o.Classify(normal,false)!=glam,"custom groups override built-in fallback by priority");
+    o.AssignItem(normal.Id,glam);
+    o=JsonSerializer.Deserialize<Options>(JsonSerializer.Serialize(o))!;o.Normalize();
+    Test(o.Classify(normal,false)==glam && o.Routes[glam]=="bird" && o.Classes[glam].Name=="染剂与幻化武器",
+        "custom rules and user weapon list persist");
+    Stack Classified(ItemFacts f)=>new(f.Id,false,1,f.Limit,o.Classify(f,false),false,f.Unique);
+    List<Store> inventory=[new("bag","bag",[Classified(dye),Classified(replica),null,null],DateTime.Now),
+        new("bird","bird",[Classified(normal),null,null,null],DateTime.Now)];
+    var plan=Planner.Build(inventory,o,i=>Facts(i).Name,Facts);
+    Test(plan.Result["bird"].Take(2).All(x=>x!=null && Facts(x.Id).Weapon) && plan.Result["bird"][2]?.Id==dye.Id &&
+        TransferPlanner.Build(inventory,plan).Count>0,"saddlebag placement keeps weapons together then dyes");
+    o.ExcludeItem(replica.Id,glam);
+    Test(o.Classify(replica,false)!=glam && o.Classify(replica,false)!=0,"exclusion falls back to original preset");
+    var stone=Facts(5159);
+    var quartz=o.AddClass(new(){Subs=[stone.Sub],Grade=1,Contains="石英",Without="乌黑"},"B");
+    Test(stone.Sub!=0 && o.Classify(stone,true)==quartz && o.Classify(stone,false)!=quartz &&
+        o.Classify(Facts(5166),true)!=quartz,"subcategory plus multiple filters");
+    o.RemoveClass(glam);
+    Test(!o.Priority.Contains(glam) && !o.ItemGroups.ContainsKey(normal.Id) &&
+         !o.Routes.ContainsKey(glam) && o.Classify(dye,false)==7,"delete custom group releases overrides and restores dye");
+    var scale=items.GetRow(22599);
+    {
+        var prefs=new Options();prefs.Normalize();
+        var kit=prefs.AddClass(new(){Name="染剂与幻化武器",Dyes=true,Glamour=true},"bird");
+        var reload=Newtonsoft.Json.JsonConvert.DeserializeObject<Options>(Newtonsoft.Json.JsonConvert.SerializeObject(prefs))!;
+        reload.Normalize();
+        Test(reload.Priority.SequenceEqual(prefs.Priority) && reload.Classify(dye,false)==kit,
+            $"Dalamud config retains priority over preset 7 after reload, first={reload.Priority[0]} dye group={reload.Classify(dye,false)}");
+        prefs.Priority.Remove(kit);prefs.Priority.Insert(1,kit);
+        prefs.Routes[1]="A";
+        Stack Mineral(uint i)=>new(i,false,1,999,1);
+        var dyes=new Stack(dye.Id,false,2,dye.Limit,prefs.Classify(dye,false));
+        List<Store> src=[new("bag","背包",[Mineral(5111),Mineral(5112),null,null],DateTime.Now),
+            new("A","雇员",[Mineral(5113)],DateTime.Now),new("bird","鸟包",[dyes,null],DateTime.Now)];
+        var organized=Planner.Build(src,prefs,i=>Facts(i).Name,Facts);
+        Test(organized.Result["bird"][0]==dyes && organized.Result["bird"][1]==null,
+            "dedicated saddlebag: routed dye gets priority over overflow, spare slot stays free when bag has room");
+        var picks=items.Where(x=>Groups.Weapons.Contains((int)x.ItemUICategory.RowId) && x.EquipSlotCategory.RowId!=0)
+            .Take(19).Select(x=>x.RowId).ToArray();
+        foreach(var id in picks)reload.AssignItem(id,kit);
+        reload=Newtonsoft.Json.JsonConvert.DeserializeObject<Options>(Newtonsoft.Json.JsonConvert.SerializeObject(reload))!;
+        reload.Normalize();
+        Stack?[] Rows(IEnumerable<uint> ids)=>ids.Select(i=>new Stack(i,false,1,Facts(i).Limit,reload.Classify(Facts(i),false))).ToArray();
+        var paints=items.Where(x=>x.ItemUICategory.RowId==55 && Facts(x.RowId).Dye).Take(56).Select(x=>x.RowId);
+        List<Store> six=[new("bag","bag",new Stack?[140],DateTime.Now),new("A","A",Rows(picks),DateTime.Now),
+            new("B","B",new Stack?[175],DateTime.Now),new("C","C",new Stack?[175],DateTime.Now),
+            new("D","D",Rows(paints),DateTime.Now),new("bird","bird",new Stack?[70],DateTime.Now)];
+        var preview=Planner.Build(six,reload,i=>Facts(i).Name,Facts);
+        Test(preview.Result["bird"].Take(19).All(x=>x!=null && picks.Contains(x.Id)) &&
+            preview.Result["bird"].Skip(19).All(x=>x!=null && Facts(x.Id).Dye) &&
+            preview.Result.Values.Sum(a=>a.Count(x=>x?.Group==kit))==75,
+            "after reload all 19 assigned weapons precede 51 dyes, five dyes remain outside saddlebag");
+        Test(TransferPlanner.Build(six,preview).Count>0,"six-store restoration can be rehearsed via bag");
+    }
+    Test(scale.Name.ExtractText()=="火龙的鳞" && scale.StackSize>=45 && !scale.IsUnique,"CN dragon scale #22599 supports 10+35");
+    Test(items.Any(item=>item.IsUnique && item.StackSize==1) && !items.GetRow(4552).IsUnique,
+        "CN item sheet distinguishes unique items from stackable potions");
+    var text=sheets.GetExcelSheet<Lumina.Excel.Sheets.Addon>()??throw new InvalidOperationException("Addon sheet unavailable");
+    foreach(uint row in new uint[]{2378,2379,2383})
+        Console.WriteLine($"Addon {row}   {text.GetRow(row).Text.ExtractText()}");
+    string[] names=["金币管理　[现保管金币：100]","道具管理　[现使用栏位：139/175]","让雇员返回"];
+    Test(RetainerTour.MenuIndex(names,text.GetRow(2378).Text.ExtractText())==1 &&
+         RetainerTour.MenuIndex(names,text.GetRow(2383).Text.ExtractText())==2,"live CN sheet labels match simulated menus");
+}
