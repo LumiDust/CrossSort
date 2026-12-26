@@ -37,7 +37,8 @@ public sealed partial class Plugin
         EndPanel();if(!stack)Same();
         if(Panel("##favoriteRules",0,stack?Math.Max(326*Scale,ImGui.GetContentRegionAvail().Y):h))
         {
-            if(bagList!=BagList.Once && bagSelection.Count>0)DepositTargets();
+            if(settings.TransitOnly)Hint("背包仅中转 · 重新勾选背包后恢复入库和补充");
+            else if(bagList!=BagList.Once && bagSelection.Count>0)DepositTargets();
             if(focus!=0 && bagList!=BagList.Once)
             {
                 Inspector();

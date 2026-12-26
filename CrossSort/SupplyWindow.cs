@@ -23,6 +23,7 @@ public sealed partial class Plugin
     private int indexedNames;
     private Plan CrossPlan(List<Store> source,Stack?[]? original=null,bool applyingPicks=true,bool quick=false)
     {
+        if(settings.TransitOnly)return Planner.Build(source,settings,Name,Info);
         Plan Allocate(List<Store> input)=>Planner.Build(input,settings,Name,Info,original,
             settings.Targets.Count==0?null:Recipes);
         if(!applyingPicks || deposits.Count==0 && delivered.Count==0)
@@ -73,7 +74,7 @@ public sealed partial class Plugin
         var at=ImGui.GetCursorScreenPos();
         var size=new Vector2(ImGui.GetFrameHeight());
         ImGui.Dummy(size);
-        if(Info(id).Icon>0)
+        if(ImGui.IsItemVisible() && Info(id).Icon>0)
         {
             var icon=textures.GetFromGameIcon(new GameIconLookup(Info(id).Icon,false,true)).GetWrapOrEmpty();
             ImGui.GetWindowDrawList().AddImage(icon.Handle,at,at+size);

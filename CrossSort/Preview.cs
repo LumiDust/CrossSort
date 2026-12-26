@@ -19,7 +19,7 @@ public sealed partial class Plugin
             (int Group,int Category,int Sub) Key(Stack x)
             {
                 var info=Info(x.Id);
-                return (x.Group,info.Category,info.Sub);
+                return (x.Group,info.FamilyCategory,info.Sub);
             }
             var original=Enumerable.Range(0,before.Length).Where(i=>before[i]!=null).ToLookup(i=>Key(before[i]!));
             static int Runs(IEnumerable<int> positions)
@@ -65,6 +65,8 @@ public sealed partial class Plugin
     }
     private Dictionary<string,Store> previewStores=new();
     private List<Store> PreviewScope()=>previewStores.Values.Where(s=>Included(s.Key)).ToList();
+    private string FirstSortStore()=>settings.TransitOnly?
+        LookupKeys().FirstOrDefault(Included)??(Included("bird")?"bird":"bag"):"bag";
     private bool MissingScope=>!stores.ContainsKey("bag") || Included("bird") && !stores.ContainsKey("bird") && !FromDisk("bird") ||
         !settings.NoRetainers && (!LookupKeys().Any() || LookupKeys().Any(k=>Included(k) && !stores.ContainsKey(k) && !FromDisk(k)));
     private bool MissingLive=>!stores.ContainsKey("bag") || Included("bird") && !stores.ContainsKey("bird") ||
@@ -72,7 +74,7 @@ public sealed partial class Plugin
     private void Contents()
     {
         if(RetainerOnlyPreview && (!stores.ContainsKey(view) || !roster.ContainsKey(view) || !Included(view)))
-        {section=1;view="bag";page=0;dirty=true;}
+        {section=0;view="bag";page=0;dirty=true;}
         float navWidth=WorkspaceLayout.Sidebar(ImGui.GetContentRegionAvail().X/Scale)*Scale;
         ImGui.PushStyleColor(ImGuiCol.ChildBg,Rgb(colors.Base));
         bool navVisible=ImGui.BeginChild("##sections",new Vector2(navWidth,0),false);
@@ -114,7 +116,7 @@ public sealed partial class Plugin
         ImGui.GetWindowDrawList().AddLine(line-new Vector2(3*Scale,0),line+new Vector2(-3*Scale,ImGui.GetContentRegionAvail().Y),ImGui.GetColorU32(Rgb(colors.Edge)));
         ImGui.SetCursorPosX(ImGui.GetCursorPosX()+5*Scale);
         int active=section;
-        bool footer=section!=SettingsPage && !(EquipmentPage && ReviewingGear);
+        bool footer=section!=SettingsPage && section!=3 && !(EquipmentPage && ReviewingGear);
         float body=footer?Math.Max(100*Scale,ImGui.GetContentRegionAvail().Y-ImGui.GetFrameHeight()-18*Scale):0;
         ImGui.BeginGroup();
         ImGui.PushStyleColor(ImGuiCol.ChildBg,Rgb(colors.Base));
@@ -150,13 +152,13 @@ public sealed partial class Plugin
         if(section==SpacePage){SpaceActions();return;}
         bool local=BagOnlyPreview || RetainerOnlyPreview;
         bool need=!local && (requiresRead || (section==6?MissingLive:MissingScope));
-        string read=BagOnlyPreview?"刷新背包":RetainerOnlyPreview?"返回仓库分配":need?"读取库存":"刷新库存";
+        string read=BagOnlyPreview?"刷新背包":RetainerOnlyPreview?"返回整理预览":need?"读取库存":"刷新库存";
         bool rules=section is 2 or 3;
         bool cross=section is 0 or 1;
         string start=rules?"查看整理预览":BagOnlyPreview?"开始排背包":RetainerOnlyPreview?"开始排此仓":
             section==6?"只补材料":"开始整理";
         float gap=ImGui.GetStyle().ItemSpacing.X;
-        float extra=ImGui.GetFrameHeight()+Scale+ImGui.CalcTextSize(SortChoice.Name(quickMode)).X+gap;
+        float extra=(settings.TransitOnly?0:ImGui.GetFrameHeight()+Scale)+ImGui.CalcTextSize(SortModeLabel).X+gap;
         float summaryRoom=ImGui.GetContentRegionAvail().X-ImGui.CalcTextSize(read).X-ImGui.CalcTextSize(start).X
             -4*ImGui.GetStyle().FramePadding.X-extra-3*gap-3*Scale;
         ImGui.AlignTextToFramePadding();
@@ -164,7 +166,9 @@ public sealed partial class Plugin
         else
         {
             int n=LookupKeys().Count(Included);
-            string scopeLabel="背包"+(n>0?$"  +  {n} 名雇员":"")+(Included("bird")?"  +  鸟包":"");
+            bool transit=settings.TransitOnly && section!=6;
+            string scopeLabel=string.Join("  +  ",new[]{transit?"":"背包",n>0?$"{n} 名雇员":"",Included("bird")?"鸟包":""}.Where(x=>x!=""));
+            if(scopeLabel=="")scopeLabel="未选仓库";
             if(!cross || WorkspaceLayout.Fits(summaryRoom,ImGui.CalcTextSize(scopeLabel).X+ImGui.CalcTextSize("背包空位  140 → 140").X,gap))
             {
                 Text(scopeLabel);
@@ -175,7 +179,7 @@ public sealed partial class Plugin
             else if(section==6)Hint($"备料目标  {settings.Targets.Count} 种");
             else if(rules)ImGui.TextDisabled(saved==""?"修改自动保存":saved);
             else if(stores.TryGetValue("bag",out var pack) && plan.Result.TryGetValue("bag",out var end))
-                Hint($"背包空位  {pack.Slots.Count(x=>x==null)} → {end.Count(x=>x==null)}");
+                Hint(transit?$"可借 {pack.Slots.Count(x=>x==null)} 格":$"背包空位  {pack.Slots.Count(x=>x==null)} → {end.Count(x=>x==null)}");
             else ImGui.TextDisabled("等待库存");
             if(cross && !need && previewStores.Values.Any(s=>s.Cached && Included(s.Key)))
             {
@@ -190,7 +194,7 @@ public sealed partial class Plugin
         if(Button(read,need))
         {
             if(BagOnlyPreview){nextRead=0;dirty=true;}
-            else if(RetainerOnlyPreview)section=1;
+            else if(RetainerOnlyPreview)section=0;
             else StartTour();
             return;
         }
@@ -249,10 +253,22 @@ public sealed partial class Plugin
         }
         if(section==1)
         {
-            BellBar();Board();return;
+            if(boardTab==2)
+            {
+                if(Button("返回预览")){Navigate(0);return;}
+                Same();ImGui.TextColored(Gold,"整理建议");
+                BoardAdvice(BoardData());
+            }
+            else PreferencesPage();
+            return;
         }
-        if(section==3) {Assignments();return;}
-        if(section==2) {Favorites();return;}
+        if(section==3) {SpecialGroups();return;}
+        if(section==2)
+        {
+            if(Button("返回存放偏好")){ChangeBoardTab(0);Navigate(1);return;}
+            Same();if(Button("返回整理预览")){Navigate(0);return;}
+            Favorites();return;
+        }
         if(section==6) {SupplyWindow();return;}
         if(PreviewModes())return;
         if(!showWarnings && plan.Warnings.FirstOrDefault()?.StartsWith("预览未应用")==true)
@@ -264,7 +280,7 @@ public sealed partial class Plugin
     {
         previewRead=null;
         stores.Clear();manual.Clear();nextRead=0;requiresRead=dirty=true;
-        section=1;view="bag";page=0;
+        section=0;view="bag";page=0;
         tourFailed=true;tourNotice="临时保护已更改，请重新读取并预览。";
     }
 
@@ -276,7 +292,12 @@ public sealed partial class Plugin
         float w=ImGui.GetContentRegionAvail().X;
         int columns=WorkspaceLayout.Columns(w/Scale,count,132,8);
         float width=(w-(columns-1)*7*Scale)/columns;
-        for(int n=0;n<count;n++)
+        if(section==0)
+        {
+            DailyScope();
+            if(dirty || section!=0)return;
+        }
+        else for(int n=0;n<count;n++)
         {
             if(n%columns!=0) Same();
             var s=rows[n];
@@ -297,7 +318,7 @@ public sealed partial class Plugin
                 canvas.AddRectFilled(a,b,ImGui.GetColorU32(Rgb(active?colors.Panel:colors.Field)),5*Scale);
             float inset=8*Scale;
             string title=s.Name;
-            string marker=s.Cached?"缓存":"";
+            string marker=s.Key=="bag" && settings.TransitOnly && section==0?"仅中转":s.Cached?"缓存":"";
             float available=width-2*inset-ImGui.CalcTextSize(marker).X-4*Scale;
             if(ImGui.CalcTextSize(title).X>available)
             {
@@ -305,7 +326,7 @@ public sealed partial class Plugin
                 title+="…";
             }
             canvas.AddText(a+new Vector2(inset,5*Scale),ImGui.GetColorU32(active?Aqua:Rgb(colors.Ink)),title);
-            if(s.Cached)canvas.AddText(new(b.X-inset-ImGui.CalcTextSize(marker).X,a.Y+5*Scale),ImGui.GetColorU32(Rgb(colors.Muted)),marker);
+            if(marker!="")canvas.AddText(new(b.X-inset-ImGui.CalcTextSize(marker).X,a.Y+5*Scale),ImGui.GetColorU32(Rgb(colors.Muted)),marker);
             string used=WorkspaceLayout.CapacityLabel(occupied,slots==null?null:planned,cap);
             if(ImGui.CalcTextSize(used).X>width-2*inset)used=used.Replace(" ","");
             canvas.AddText(a+new Vector2(inset,8*Scale+ImGui.GetTextLineHeight()),ImGui.GetColorU32(Rgb(colors.Muted)),used);
@@ -315,7 +336,7 @@ public sealed partial class Plugin
             if(planned>0 && cap>0)
                 canvas.AddRectFilled(left,left+new Vector2(length*planned/cap,3*Scale),
                     ImGui.GetColorU32(slots==null?Rgb(colors.Muted):planned==cap?Amber:active?Aqua:Gold),2*Scale);
-            if(section==0 && view=="bag")DropTarget(s.Key);
+            if(section==0 && view=="bag" && !settings.TransitOnly)DropTarget(s.Key);
             if(ImGui.IsItemHovered()) ImGui.SetTooltip($"{s.Name}   {(s.Cached?"本机缓存 ":"")}{s.Time:yyyy-MM-dd HH:mm:ss}   ·   整理前 → 整理后 / 容量");
             ImGui.PopID();
         }
@@ -348,7 +369,7 @@ public sealed partial class Plugin
         if(ImGui.InputTextWithHint("##find","物品名或 ID",ref search,64) && search!="" && Hits(page)==0)
             page=Enumerable.Range(0,pages).FirstOrDefault(p=>Hits(p)>0,page);
         if(search!=""){Same();if(Button("清除"))search="";}
-        if(section==0 && view=="bag")
+        if(section==0 && view=="bag" && !settings.TransitOnly)
         {
             if(deposits.Count>0)
             {
@@ -383,7 +404,16 @@ public sealed partial class Plugin
                 ImGui.TextColored(Gold,$"整理提示  {plan.Warnings.Count}");
                 Same();if(ImGui.SmallButton("返回详情"))showWarnings=false;
                 ImGui.Separator();
-                foreach(var note in plan.Warnings)ImGui.TextWrapped(note);
+                int redirected=plan.Warnings.Count(x=>x.Contains("目标已满，另放"));
+                if(redirected>0 && section==0)
+                {
+                    ImGui.TextWrapped($"{redirected} 项因首选仓已满而另放。可在整理建议里检查分散的同类。");
+                    if(ImGui.SmallButton("查看整理建议")){ChangeBoardTab(2);Navigate(1);}
+                    ImGui.Separator();
+                }
+                foreach(var note in plan.Warnings.Where(x=>redirected==0 || !x.Contains("目标已满，另放")))ImGui.TextWrapped(note);
+                if(redirected>0 && ImGui.CollapsingHeader($"另放明细  {redirected}"))
+                    foreach(var note in plan.Warnings.Where(x=>x.Contains("目标已满，另放")))ImGui.TextWrapped(note);
             }
             else if(focus!=0)
             {
@@ -410,8 +440,10 @@ public sealed partial class Plugin
                     static int Last(Stack?[] slots)=>Array.FindLastIndex(slots,x=>x!=null)+1;
                     Hint($"最后占用格    {Last(before)} → {Last(after)}");
                 }
-                ImGui.TextWrapped(section==0 && view=="bag"?"右键改规则，Ctrl 多选，拖到仓库指定去向。":"悬停看去向，右键改规则。");
-                if(included)FamilyPreview(before,after);
+                ImGui.TextWrapped(section==0 && view=="bag"?
+                    settings.TransitOnly?"原物品和位置保持不变。只借空格中转，完成后归还。":"右键记住去向，Ctrl 多选。拖到仓库仅本次存入。":
+                    "悬停查看去向，右键记住存放偏好。");
+                if(included && ImGui.CollapsingHeader("查看仓内分类"))FamilyPreview(before,after);
             }
         }
         EndPanel();

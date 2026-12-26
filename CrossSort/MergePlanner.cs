@@ -22,6 +22,8 @@ internal static class MergePlanner
         Options rules,SupplyTree supplies,IEnumerable<int> marked,Func<uint,string> name)
     {
         var bag=scope.Single(s=>s.Key==Bag).Slots;
+        if(rules.TransitOnly)
+            return Allocate(scope,picks,rules,[],name,false,new TransitBag(bag));
         if(supplies.Error!="")return new(scope.ToDictionary(s=>s.Key,s=>s.Slots),["预览未应用，"+supplies.Error]);
         var held=marked.Select(i=>new Cell(Bag,i)).ToHashSet();
         var movable=QuickStorage.Movable(bag,rules,held,supplies);
@@ -36,8 +38,9 @@ internal static class MergePlanner
         return Allocate(scope,picks,rules,reserve,name,false);
     }
 
-    internal static Plan Resume(List<Store> scope,MergePlan prior,Options rules,Func<uint,string> name)
+    internal static Plan Resume(List<Store> scope,MergePlan prior,Options rules,Func<uint,string> name,TransitBag? transit=null)
     {
+        if(transit!=null)return Allocate(scope,prior.Targets,rules,[],name,true,transit);
         var bag=scope.Single(s=>s.Key==Bag).Slots;
         foreach(var (i,x) in prior.Reserve)
             if(bag[i] is not {} live || !Transfer.SameKind(x,live) || live.Count<x.Count)
@@ -46,10 +49,15 @@ internal static class MergePlanner
     }
 
     private static Plan Allocate(List<Store> scope,IReadOnlyDictionary<MergeKey,string> picks,Options rules,
-        Dictionary<int,Stack> reserve,Func<uint,string> name,bool resume)
+        Dictionary<int,Stack> reserve,Func<uint,string> name,bool resume,TransitBag? transit=null)
     {
         var state=Schedule.Copy(scope.ToDictionary(s=>s.Key,s=>s.Slots));
         var bag=state[Bag];
+        if(transit!=null)
+        {
+            transit.Check(bag);
+            for(int i=0;i<bag.Length;i++)if(transit.Protected(i))reserve[i]=bag[i]!;
+        }
         var parts=state.SelectMany(pair=>pair.Value.Select((x,i)=>(x,cell:new Cell(pair.Key,i))))
             .Where(p=>p.x is {Locked:false,Unique:false,Limit:>1} x && x.Count<x.Limit)
             .Select(p=>new Part(p.cell,p.x!,p.x!.Count-(p.cell.Key==Bag?reserve.GetValueOrDefault(p.cell.Slot)?.Count??0:0)))
@@ -77,14 +85,14 @@ internal static class MergePlanner
             // the last free slot was earned in a previous visit.
             if(!resume && saving<=0){Skip("保留常用、备料或受保护格位后无法省格");continue;}
             var routes=routing.For(item).ToList();
-            if(rules.NoBagTargets.TryGetValue(item.Id,out var preferred))routes.Insert(0,preferred);
+            if(rules.HomeFor(item.Id) is {} preferred)routes.Insert(0,preferred);
             var destinations=state.Keys.Where(k=>k!=Bag &&
-                    (!rules.Strict.Contains(k) || rules.Assigned(item.Group,k)))
+                    rules.Accepts(item,k))
                 .OrderBy(k=>routes.Contains(k)?routes.IndexOf(k):int.MaxValue)
                 .ThenByDescending(k=>rows.Where(r=>r.Cell.Key==k).Sum(r=>r.Amount))
                 .ThenBy(k=>k=="bird").ToList();
-            bool localBag=rows.All(p=>p.Cell.Key==Bag && p.Item.Count==p.Amount) && !rules.NoBag.Contains(key.Id);
-            if(localBag)destinations.Insert(0,Bag);
+            bool localBag=transit==null && rows.All(p=>p.Cell.Key==Bag && p.Item.Count==p.Amount) && !rules.NoBag.Contains(key.Id);
+            if(localBag && !rules.ItemHomes.ContainsKey(item.Id))destinations.Insert(0,Bag);
             if(chosen!=Auto)
             {
                 if(!destinations.Contains(chosen))
@@ -177,7 +185,7 @@ internal static class MergePlanner
                 Skip(problem);
             }
         }
-        return new(state,notes){Merge=merge};
+        return new(state,notes){Merge=merge,Transit=transit};
     }
 
     // Fold independent visits together without moving a transfer ahead of a

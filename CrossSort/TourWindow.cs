@@ -21,7 +21,7 @@ public sealed partial class Plugin
     private unsafe void OpenScope()
     {
         if(demo) Reset(false);
-        Open();section=1;
+        Open();Navigate(0);
         if(roster.Count==0 && character!=0)
         {
             foreach(var e in AvailableNames(RetainerManager.Instance())) roster[e.Key]=e.Value;
@@ -36,7 +36,7 @@ public sealed partial class Plugin
         var list=gui.GetAddonByName("RetainerList");
         var size=ImGui.GetIO().DisplaySize;
         var style=ImGui.GetStyle();
-        float w=Math.Max(260*Scale,ImGui.CalcTextSize(SortChoice.Name(quickMode)).X+ImGui.CalcTextSize("开始整理").X+
+        float w=Math.Max(260*Scale,ImGui.CalcTextSize(SortModeLabel).X+ImGui.CalcTextSize("开始整理").X+
             2*(style.WindowPadding.X+style.FramePadding.X)+style.ItemSpacing.X+ImGui.GetFrameHeight()+4*Scale);
         float right=list.X+list.ScaledWidth;
         var x=right+w<size.X?right:Math.Max(0,list.X-w);
@@ -48,7 +48,7 @@ public sealed partial class Plugin
         {
             if(!visible) return;
             ImGui.TextColored(Gold,"跨仓整理");
-            Same();if(ImGui.SmallButton("仓库分配")){OpenScope();return;}
+            Same();if(ImGui.SmallButton("整理预览")){OpenScope();return;}
             StartSortButton();
             if(Running || sortChoice.ReviewPending)return;
             if(Button("空间分析")){Open();Navigate(SpacePage);dirty=true;return;}

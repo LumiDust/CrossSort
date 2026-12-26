@@ -31,8 +31,10 @@ public sealed partial class Plugin
         if(spaceBreakdown==null || !ReferenceEquals(spaceBreakdown.Source,projection))
             spaceBreakdown=new(scope,projection);
         var report=spaceBreakdown;
-        int free=scope.Sum(s=>s.Slots.Count(x=>x==null));
-        int saved=scope.Sum(s=>report.FreeChange(s.Key));
+        var displayed=scope.Where(s=>SortsStore(s.Key)).ToList();
+        if(displayed.Count==0){Hint("请先在整理预览勾选雇员或鸟包。");return;}
+        int free=displayed.Sum(s=>s.Slots.Count(x=>x==null));
+        int saved=displayed.Sum(s=>report.FreeChange(s.Key));
         string mode=compareSpacePlan?"当前方案":mergePicks.Count==0?"全部候选":"已选合堆";
         ImGui.TextColored(saved<0?Amber:Aqua,$"{mode}    空位 {free} → {free+saved}    "+
             (saved>=0?$"省 {saved} 格":$"多占 {-saved} 格"));
@@ -46,7 +48,7 @@ public sealed partial class Plugin
             ImGui.TextDisabled(spaceFilter!=""?"没有符合搜索条件的物品":compareSpacePlan?"没有符合条件的物品":"没有可节省格位的同品质物品");
             return;
         }
-        DrawSpaceTable(scope,visible,report);
+        DrawSpaceTable(displayed,visible,report);
     }
 
     private void DrawSpaceHeaders(List<Store> scope,int leading,SpaceRow[] visible)

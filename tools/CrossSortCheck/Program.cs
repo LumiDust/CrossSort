@@ -16,9 +16,13 @@ Test(CabinetDurability.NeedsRepair(10000) && CabinetDurability.NeedsRepair(29999
 Test(CabinetDurability.Percent(29999)==99 && CabinetDurability.Percent(30000)==100 && CabinetDurability.Percent(45600)==152,
     "cabinet durability display never rounds a worn item up to full");
 ApproachTests.Run(Test);
+PresetTests.Run(Test);
+DistributionTests.Run(Test);
 TourTests.Run(Test);
 TransferTests.Run(Test);
 RecoveryTests.Run(Test);
+TransitTests.Run(Test);
+ShuttleTests.Run(Test);
 PreviewReadTests.Run(Test);
 SupplyTests.Run(Test);
 CacheTests.Run(Test);
@@ -412,13 +416,50 @@ if(args.Length==1)
             path.RetainerVisits==2 && !path.Before.ContainsKey("C") && !path.Before.ContainsKey("bird"),
             "CN caramel popcorn x10, two visits, 17 oil taken even with 90 finished products");
     }
-    ItemFacts Facts(uint id)
+    var liveRules=new LiveRules(id=>sheets.GetExcelSheet<Lumina.Excel.Sheets.ItemFood>()!.GetRowOrDefault(id),
+        ()=>sheets.GetExcelSheet<Lumina.Excel.Sheets.Recipe>()!,()=>sheets.GetExcelSheet<Lumina.Excel.Sheets.SpecialShop>()!,
+        e=>throw e);
+    ItemFacts Facts(uint id)=>liveRules.Read(items.GetRow(id),masks);
     {
-        var r=items.GetRow(id);
-        var (nq,hq,sub)=ItemFacts.Lookup(masks,id);
-        return new(id,r.Name.ExtractText(),r.Icon,(int)r.StackSize,r.IsUnique,(int)r.ItemUICategory.RowId,
-            r.LevelEquip,(int)r.LevelItem.RowId,r.EquipSlotCategory.RowId!=0,r.Rarity,r.IsUntradable,nq,hq,sub,
-            (int)r.ItemSortCategory.RowId,(int)r.ClassJobCategory.RowId);
+        ItemFacts New(uint id)=>liveRules.Read(items.GetRow(id),[]);
+        PresetTests.ClassTree(Test,Facts,New);
+        DistributionTests.Profile(Test,Facts,recipes);
+        Test(New(44103).Sub==302 && New(23187).Sub==301 && New(4639).LiveGroup==17 && New(27957).LiveGroup==18 &&
+             New(49234).LiveGroup==17,"empty index identifies CN food and elixirs by actual attributes");
+        Test(New(52299).Ultimate && New(38083).Sub==173 && New(27015).Sub==174 && New(1602).Sub==179 &&
+            New(49504).Sub==207 && New(20819).LiveGroup==2 && New(20819).Sub==0 && New(20819).Review,
+            "empty index identifies shop and recipe gear, leaves unknown dungeon source unclaimed");
+        Test(New(8752).LiveGroup==15 && New(17591).Sub==182 && New(4776).LiveGroup==6 && New(29744).Sub==183 &&
+            New(9511).Sub==191 && New(26532).Sub==194 && New(28765).Sub==196,"empty index recognizes special materials and fish");
+        Test(New(8699).LiveGroup==25 && New(5709).LiveGroup==20 && New(2585).Sub==304 && New(2610).Sub==305 &&
+            New(21197).Sub==310 && New(38384).Sub==312 && New(43541).Sub==313 && New(6688).LiveGroup==21 &&
+            New(30139).GearBox,"empty index handles invitations, materia, bait, tokens, maps and gear coffers");
+        Test(New(5709).Sub==136 && New(5056).Sub==73 && New(5380).Sub==79 && New(26532).Form==75 &&
+             !New(52299).Review && !Facts(20819).Review,"empty index reuses shared native subtype patterns and flags only uncertain sources");
+        var builtin=Options.Defaults();builtin.Normalize();
+        var legacy=new Options{Priority=[..SortingPresets.Order]};legacy.Normalize();
+        int finer=0;
+        var knownSubs=Groups.Subtypes.Select(s=>s.Id).ToHashSet();
+        int total=0,covered=0,simulated=0;
+        foreach(var row in items)
+        {
+            if(row.Name.IsEmpty || row.Name.ToString().Trim().Length==0)continue;
+            total++;
+            var normalRow=liveRules.Read(row,masks);
+            var futureRow=liveRules.Read(row,[]);
+            foreach(var infoRow in new[]{normalRow,futureRow})
+                if((infoRow.Sub!=0 && !knownSubs.Contains(infoRow.Sub)) || (infoRow.LiveGroup!=0 && !Options.Builtin(infoRow.LiveGroup)) ||
+                    (infoRow.GearBox && infoRow.Equippable))throw new Exception("Invalid classification "+infoRow.Id);
+            int group=builtin.Classify(normalRow,false);
+            if(group>0)covered++;
+            if(group>=500)finer++;
+            if((legacy.Classify(normalRow,false)!=0)!=(group!=0))throw new Exception("Initial tree changed coverage "+row.RowId);
+            int futureGroup=builtin.Classify(futureRow,false);
+            if(futureGroup>0)simulated++;
+            if((legacy.Classify(futureRow,false)!=0)!=(futureGroup!=0))throw new Exception("Initial tree fallback "+row.RowId);
+        }
+        Test(covered>40000 && simulated>40000,$"CN full catalogue {total}, grouped {covered}, without bundled IDs {simulated}");
+        Test(finer>10000,$"initial tree matches {finer} CN items to built-in subtypes without manual groups");
     }
     {
         var prefs=new Options();
@@ -998,9 +1039,53 @@ if(args.Length==1)
             TransferPlanner.Build(tight,reranked).Visits.SelectMany(v=>v.Moves).All(m=>m.From.Key==m.To.Key),
             "reordering a full destination should not expel same priority items");
     }
+    {
+        var ruleset=new Options();
+        ruleset.Normalize();
+        int GroupOf(uint id,bool hq=false)=>ruleset.Classify(Facts(id),hq);
+        Stack Piece(uint id)=>new(id,false,1,Facts(id).Limit,GroupOf(id),false,Facts(id).Unique);
+        Test(Facts(8752).Sub==181 && Facts(17591).Sub==182 && GroupOf(8752)==15 && GroupOf(17591,true)==15 &&
+            GroupOf(29744)!=15 && Facts(29744).Sub==183 && Facts(29788).Sub==184 && GroupOf(4776)==6,
+            "CN big fish and living legends separated from ocean fishing and culinary ingredients");
+        Test(GroupOf(6162)==16 && GroupOf(9511,true)==16 && GroupOf(26532)==16 && GroupOf(12925)==16 &&
+            Facts(6162).Sub==190 && Facts(9511).Sub==191 && Facts(12925).Sub==Facts(26532).Sub &&
+            GroupOf(28765)==13 && GroupOf(22616)==13 && GroupOf(5056)==1 && GroupOf(5380)==5 && GroupOf(5124)==11,
+            "CN boss, relic, workshop and quest items leave generic materials without moving common supplies");
+        Test(Facts(52299).Ultimate && !Facts(52321).Ultimate && !Facts(24039).Ultimate && !Facts(12117).Ultimate &&
+            !Facts(30139).Ultimate && Facts(30139).GearBox && Facts(52321).Sub!=172,
+            "CN Kefka weapon via totem, not the totem, relic, replica or coffer");
+        Test(Facts(38083).Sub==173 && Facts(26937).Sub==173 && Facts(27015).Sub==174 &&
+            Facts(2955).Sub==175 && Facts(20819).Sub==176 && Facts(4190).Sub==177 && Facts(1671).Sub==178 &&
+            Facts(1678).Sub==180 && Facts(13790).Sub==179,
+            "CN savage, normal, alliance, dungeon, trials and original vs crafted replica");
+        Test(Facts(49504).Sub==207 && Facts(49581).Sub==207 && Facts(16152).Sub==208 && Facts(12280).Sub==209 &&
+            Facts(11958).Sub==210 && Facts(8460).Sub==211 && Facts(44796).Sub==212 && Facts(2307).Sub==213,
+            "CN virtual currencies, deep dungeon, PvP, scrip, hunt, augmented craft and MGP");
+        var selected=ruleset.AddClass(new(){Name="副本装备",Preset=false,Subs=[173,176]},"A");
+        Test(GroupOf(38083)==selected && GroupOf(38101)==selected && GroupOf(20819)==selected && GroupOf(27015)!=selected,
+            "two selected origins cover weapons and armor while excluding normal raid counterparts");
+        var input=new List<Store>{Make("bag",140,Piece(38101),Piece(20819)),Make("A",20,Piece(20820)),Make("B",20,Piece(38083))};
+        var sortedGear=Planner.Build(input,ruleset,i=>i.ToString(),Facts);
+        Test(sortedGear.Result["A"].OfType<Stack>().Select(x=>Facts(x.Id).Sub).SequenceEqual(new[]{173,173,176,176}),
+            "cross-sort keeps sources adjacent ahead of equipment slot, including multiple head pieces");
+        ruleset.AssignItem(20819,2);
+        ruleset.ExcludeItem(38101,selected);
+        int plate=ruleset.AddClass(new(){Name="原板材",Subs=[75]},"B");
+        ruleset=JsonSerializer.Deserialize<Options>(JsonSerializer.Serialize(ruleset))!;
+        ruleset.Normalize();
+        Test(GroupOf(20819)==2 && GroupOf(38101)!=selected && GroupOf(38083)==selected && GroupOf(26532)==plate &&
+            ruleset.Routes[selected]=="A" && Facts(26532).Sub==194,
+            "saved origins, exception, exclusion, destination and explicit legacy material form survive reload");
+        var keys=Groups.Subtypes.Select(s=>s.Id).ToHashSet();
+        Test(keys.Count==Groups.Subtypes.Length && masks.Length%Groups.RowSize==0 &&
+            Enumerable.Range(0,masks.Length/Groups.RowSize).All(i=>{
+                var entry=ItemFacts.Lookup(masks,(uint)i);
+                return (entry.Sub==0 || keys.Contains(entry.Sub)) && (entry.Form==0 || keys.Contains(entry.Form));
+            }),"all CN index rows have valid primary and secondary subtypes");
+    }
     var o=JsonSerializer.Deserialize<Options>("""{"Priority":[2,1,2],"Routes":{"2":"A"},"Rules":{"4552":{"Amount":99}}}""")!;
     o.Normalize();
-    Test(o.Priority.Count==14 && o.Priority[0]==2 && o.Rules[4552].Amount==99 && o.Routes[2]=="A",
+    Test(o.Priority.Count==Groups.Names.Length-1 && o.Priority[0]==2 && o.Rules[4552].Amount==99 && o.Routes[2]=="A",
         "legacy priority, favorites and routes preserved");
     var normal=Facts(1601);var replica=Facts(12117);var dye=Facts(13114);var shop=Facts(16593);
     Test(replica.Glamour && !normal.Glamour && normal.Weapon && !shop.Weapon,"replica vs starter weapon");

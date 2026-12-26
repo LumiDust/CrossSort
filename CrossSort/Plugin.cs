@@ -34,6 +34,7 @@ public sealed partial class Plugin : IDalamudPlugin
     private readonly IChatGui chat;
     private readonly Config config;
     private readonly byte[] groupMap;
+    private readonly LiveRules liveRules;
     private readonly Dictionary<uint,ItemFacts> metadata = new();
     private readonly Dictionary<string,string> roster = new();
     private readonly Dictionary<string,Store> stores = new();
@@ -44,6 +45,7 @@ public sealed partial class Plugin : IDalamudPlugin
     private void RememberRoster()
     {
         if(retainerCache==null || character!=player.ContentId)return;
+        InitializeLayout();
         try {retainerCache.SaveRoster(roster);}
         catch(Exception e)
         {
@@ -77,6 +79,9 @@ public sealed partial class Plugin : IDalamudPlugin
         using var resource=typeof(Plugin).Assembly.GetManifestResourceStream("CrossSort.preset")!;
         groupMap=new byte[resource.Length];
         resource.ReadExactly(groupMap);
+        liveRules=new(id=>data.GetExcelSheet<ItemFood>().GetRowOrDefault(id),
+            ()=>data.GetExcelSheet<Recipe>(),()=>data.GetExcelSheet<SpecialShop>(),
+            e=>log.Warning(e,"CrossSort 部分用途表不可用，使用游戏原生分类"));
         config=pi.GetPluginConfig() as Config ?? new();
         commands.AddHandler(Command,new CommandInfo((_,args)=>{
             if(native!=null && !args.Trim().Equals("stop",StringComparison.OrdinalIgnoreCase))return;
@@ -132,8 +137,9 @@ public sealed partial class Plugin : IDalamudPlugin
     }
     private void OnMenu(IMenuOpenedArgs args)
     {
-        if(args.Target is not MenuTargetInventory {TargetItem: { } item} || item.IsEmpty ||
-           item.ContainerType is < Inv.Inventory1 or > Inv.Inventory4) return;
+        if(args.Target is not MenuTargetInventory {TargetItem: { } item} || item.IsEmpty)return;
+        bool backpack=Bag.Contains(item.ContainerType);
+        if(!backpack && !RetainerPages.Contains(item.ContainerType) && !Saddle.Contains(item.ContainerType))return;
         uint id=item.BaseItemId;
         if(Running || native!=null || sortDialog || character==0 || character!=player.ContentId)return;
         ulong owner=character;
@@ -147,14 +153,18 @@ public sealed partial class Plugin : IDalamudPlugin
             if(demo)Reset(false);
             return true;
         }
-        if(!demo && !settings.Rules.ContainsKey(id))
+        if(backpack && !demo && !settings.Rules.ContainsKey(id))
             args.AddMenuItem(new MenuItem{UseDefaultPrefix=true,Name="留在背包（常用）",OnClicked=_=>{
                 if(Ready())AddFavorites([id]);
             }});
         args.AddMenuItem(new MenuItem{UseDefaultPrefix=true,Name="跨仓整理",IsSubmenu=true,OnClicked=click=>{
             if(!Ready())return;
+            int group=HomeGroup(settings.Classify(Info(id),hq));
+            List<IMenuItem> choices=[NativeHome(id,0,Ready)];
+            if(settings.Classes.ContainsKey(group))choices.Add(NativeHome(id,group,Ready));
+            if(!backpack){click.OpenSubmenu(choices);return;}
             bool away=settings.NoBag.Contains(id);
-            List<IMenuItem> choices=[
+            choices.AddRange([
                 new MenuItem{Name=away?"不放入背包 · "+NoBagLabel(settings.NoBagTargets.GetValueOrDefault(id)):"不放入背包（长期）",IsSubmenu=true,OnClicked=sub=>{
                     if(!Ready())return;
                     List<IMenuItem> targets=[new MenuItem{Name="自动分配",OnClicked=_=>{if(Ready())MarkNoBag([id],true,"auto");}}];
@@ -163,8 +173,9 @@ public sealed partial class Plugin : IDalamudPlugin
                     if(away)targets.Add(new MenuItem{Name="取消限制，恢复自动",OnClicked=_=>{if(Ready())MarkNoBag([id],false);}});
                     sub.OpenSubmenu("长期首选 · 满仓自动转存",targets);
                 }},
-                new MenuItem{Name="仅本次存入 · 数量与仓库…",OnClicked=_=>{
+                new MenuItem{Name=settings.TransitOnly?"背包仅中转 · 查看整理预览":"仅本次存入 · 数量与仓库…",OnClicked=_=>{
                     if(!Ready())return;
+                    if(settings.TransitOnly){OpenScope();return;}
                     Open();
                     var live=Read(Bag,140);
                     if(live!=null)Remember("bag","背包",live);
@@ -179,7 +190,7 @@ public sealed partial class Plugin : IDalamudPlugin
                 }},
                 new MenuItem{Name="查找库存与配方",OnClicked=_=>{if(Ready()){Open();LookUp(id);}}},
                 new MenuItem{Name="查看整理预览",OnClicked=_=>{if(Ready()){Open();Refresh();FocusBagItem(id,slot);}}}
-            ];
+            ]);
             click.OpenSubmenu(choices);
         }});
     }
@@ -187,11 +198,8 @@ public sealed partial class Plugin : IDalamudPlugin
     {
         if(metadata.TryGetValue(id,out var result)) return result;
         var row=data.GetExcelSheet<Item>().GetRowOrDefault(id);
-        var (nq,hq,sub)=ItemFacts.Lookup(groupMap,id);
-        return metadata[id]=row is {} r ? new ItemFacts(id,r.Name.ExtractText(),(uint)r.Icon,Math.Max(1,(int)r.StackSize),
-            r.IsUnique,(int)r.ItemUICategory.RowId,r.LevelEquip,(int)r.LevelItem.RowId,r.EquipSlotCategory.RowId!=0,
-            r.Rarity,r.IsUntradable,nq,hq,sub,(int)r.ItemSortCategory.RowId,(int)r.ClassJobCategory.RowId)
-            : new(id,$"物品 #{id}",0,1,false,0,0,0,false,0,false,0,0,0);
+        if(row is not {} r)return new(id,$"物品 #{id}",0,1,false,0,0,0,false,0,false,0,0,0);
+        return metadata[id]=liveRules.Read(r,groupMap);
     }
     private string Name(uint id)=>Info(id).Name;
     private Stack Make(uint id,bool hq,int count,bool locked=false)
@@ -202,6 +210,7 @@ public sealed partial class Plugin : IDalamudPlugin
     }
     private void Reset(bool example)
     {
+        ClearSuggestion();
         repairReview=null;checkedBagWear=false;cabinetRepairs.Clear();repairNotice="";repairExpanded=false;repairUntil=0;
         EndTour();ResetCabinet();gearPending=null;leveChoices.Clear();levePreview=null;leveConsent=false;bellFault=false;nextBellPoll=0;
         previewRead=null;
@@ -215,13 +224,13 @@ public sealed partial class Plugin : IDalamudPlugin
         demo=example; stores.Clear(); roster.Clear(); manual.Clear();ClearDeposits();bagList=BagList.Favorites;manualStatus="";previewStores.Clear(); displayOrders.Clear();orderState.Clear();
         movingGroup=0;search=favoriteFilter=groupFilter="";changesOnly=false;sortDialog=false;
         selected.Clear();bagSelection.Clear();dropItems=[];editingDeposits=[];editRequested=false;collapseSlot=-1;
-        focus=0; section=example?0:1; view="bag"; page=0; nextRead=0; dirty=true;
+        focus=0;section=0;view="bag";page=0;nextRead=0;dirty=true;
         dragging=0; saved=""; detail=""; error=""; status="等待角色登录";
-        settings=Options.Defaults();
+        settings=SortingPresets.Automatic();
         if(!example && character!=0 && config.Characters.TryGetValue(character.ToString(),out var current))settings=current;
         settings.Normalize();
         sortChoice.Reset();LoadSpeedDefaults();showWarnings=false;
-        editingGroup=settings.Priority[0];categorySearch=classSearch=classNotice="";classView=0;
+        CollapseClasses();ResetDepotTree();
         LoadCabinetCache();
         retainerCache=null;cacheIssue="";cacheRetry.Clear();
         if(!example && character!=0)
@@ -236,6 +245,10 @@ public sealed partial class Plugin : IDalamudPlugin
             catch(Exception e){cacheIssue="无法读取本地库存缓存";log.Warning(e,cacheIssue);}
         }
         classPicked.Clear();largePreview=false;
+        ResetPresetPage();
+        // Old, never-initialized profiles also use the new default. Existing
+        // named destinations, strict stores and child overrides remain intact.
+        settings.PendingLayout=false;
         if(!example)return;
         var time=DateTime.Now;
         stores["bag"]=new("bag","背包",new Stack?[140],time);
@@ -260,7 +273,6 @@ public sealed partial class Plugin : IDalamudPlugin
         stores["bird"].Slots[2]=Make(5729,false,2);
         stores["A"].Slots[0]=Make(4552,true,32);
         stores["C"].Slots[0]=Make(4552,false,75);
-        for(int g=1;g<Groups.Names.Length;g++) settings.Routes[g]=Groups.Defaults[g];
         settings.Rules[4552]=new(99,Quality.HqFirst,true,true);
         Select(4552,0);
         status="示例库存  /  背包 HQ 40、NQ 80，雇员 A 有 HQ 32，雇员 C 有 NQ 75";

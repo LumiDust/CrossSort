@@ -134,17 +134,20 @@ public sealed partial class Plugin
                 // Resolve game item metadata on the framework thread, just as
                 // in preview. The worker sees only the immutable resulting plan.
                 var scope=job.Path.Before.Keys.Select(k=>new Store(k,Label(k),captured[k],DateTime.Now)).ToList();
+                var transit=job.TransitFor(captured["bag"]);
                 allocation=job.Path.Merge is {} merge
                     ?job.TotalConfirmed==0 && job.Pending==null
                         ?MergePlanner.Build(scope,merge.Targets,settings,
                             settings.Targets.Count==0?new():SupplyTree.Calculate(new StockIndex(scope,_=>true),settings,Recipes),
                             deposits.Keys,Name)
-                        :MergePlanner.Resume(scope,merge,settings,Name)
+                        :MergePlanner.Resume(scope,merge,settings,Name,transit)
                     :job.RestockIds!=null
                     ?Restock.Build(scope,settings,job.Notebook?.DirectNeeds()??
                         SupplyTree.Calculate(new StockIndex(scope,_=>true),settings,Recipes),Name)
                     :job.OnlyRetainer is {} only
                     ?Planner.RetainerOnly(scope.Single(s=>s.Key=="bag"),scope.Single(s=>s.Key==only),settings,Info)
+                    :transit!=null
+                    ?Planner.Build(scope,settings,Name,Info,transit:transit)
                     :CrossPlan(scope,job.TotalConfirmed==0?null:job.OriginalBag??job.Path.Before["bag"],job.Path.HasDeposits,job.Path.Quick);
                 if(allocation.Warnings.FirstOrDefault() is {} warning && warning.StartsWith("预览未应用"))
                 {EndTour(warning);return true;}

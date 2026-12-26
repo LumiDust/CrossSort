@@ -117,9 +117,10 @@ public sealed partial class Plugin
         if(!BagOnlyPreview && !RetainerOnlyPreview){requiresRead=false;section=job.RestockIds!=null?6:job.Path.Merge!=null?SpacePage:0;}
         dirty=true;status=detail="";
         if(RetainerOnlyPreview)ShowRetainerPreview(view);
-        else {page=0;view="bag";}
+        else {page=0;view=job.Path.Transit!=null?FirstSortStore():"bag";}
         noticePage=section;
         tourNotice=(job.Path.Merge!=null?"合堆完成":"整理完成")+$"，已核对 {storesChecked} 个仓库的格位，确认 {job.TotalConfirmed} 步   ·   用时 {(int)elapsed.TotalMinutes} 分 {elapsed.Seconds} 秒"+
+            (job.Path.Transit!=null?"   ·   背包已核对，中转格已归还":"")+
             (job.RetainerOpens>0?$"   ·   打开雇员物品栏 {job.RetainerOpens} 次":"")+
             (job.Recoveries>0?$"   ·   自动恢复 {job.Recoveries} 次":"")+
             (untouched>0?$"   ·   {untouched} 仓未操作，沿用预览":"");
@@ -214,6 +215,7 @@ public sealed partial class Plugin
 
     private unsafe MoveSlots ResolvePair(Transfer move)
     {
+        run?.Path.Transit?.Guard(move);
         var source=move.SplitSource??(move.Pick is {Partial:false}?move.Pick:null);
         if(source is {} pick && (move.From.Key!="bag" || move.From.Slot!=pick.Slot ||
             displayOrders["bag"].PhysicalAt(pick.Slot)!=pick.Physical || !pick.Matches(move.Item)))

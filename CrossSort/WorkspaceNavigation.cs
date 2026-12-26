@@ -13,6 +13,8 @@ public sealed partial class Plugin
     private void Navigate(int id,uint item=0)
     {
         if(Running || sortDialog)return;
+        if(section!=id){ClearDepotSelection();specialDraft=null;routeTrial=null;}
+        if(section==SettingsPage && id!=section){presetReview=null;presetFiles=null;}
         if(id!=section && bellSession.Searching)StopBell();
         if(id!=CabinetPage && repairUntil!=0){repairUntil=0;repairNotice="已取消打开修理。";}
         showWarnings=false;
@@ -26,8 +28,12 @@ public sealed partial class Plugin
             gearSelected=item;gearPageFocus=item!=0;gearSearch="";
             showUnmatched=id==GearPage && item!=0;
         }
-        if(id==1 && !demo){OpenScope();return;}
         section=id;
+        if(id==0 && settings.TransitOnly && !SortsStore(view))
+        {
+            view=FirstSortStore();page=0;focusSlot=-1;focus=dragging=0;
+            selected.Clear();bagSelection.Clear();
+        }
         if(id==2)OpenFavorites();
         if(id==3)largePreview=false;
         if(id==4)
@@ -53,10 +59,12 @@ public sealed partial class Plugin
         }
         void Link(int id,string title,int badge=0)
         {
-            bool current=section==id || id==0 && (BagOnlyPreview || RetainerOnlyPreview);
+            bool current=section==id || id==0 && (BagOnlyPreview || RetainerOnlyPreview || section==1 && boardTab==2) ||
+                id==1 && section is 2 or 3;
+            if(id==1 && boardTab==2 && section==1)current=false;
             float width=ImGui.GetContentRegionAvail().X;
             var pos=ImGui.GetCursorScreenPos();
-            if(ImGui.InvisibleButton("##route"+id,new Vector2(width,row)) && (!current || ReviewingGear || id==0 && section!=0))target=id;
+            if(ImGui.InvisibleButton("##route"+id,new Vector2(width,row)) && (!current || ReviewingGear || id==0 && section!=0 || id==1 && section!=1))target=id;
             var draw=ImGui.GetWindowDrawList();
             if(current || ImGui.IsItemHovered())
                 draw.AddRectFilled(pos,pos+new Vector2(width,row),ImGui.GetColorU32(Rgb(current?colors.Panel:colors.Field)),5*Scale);
@@ -77,17 +85,15 @@ public sealed partial class Plugin
         }
         ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing,new Vector2(0,3)*Scale);
         Group("仓储");
-        Link(0,"整理预览");Link(1,"仓库分配");Link(SpacePage,"空间分析");Link(6,"查找与备料");
+        Link(0,"整理预览");Link(1,"存放偏好");Link(SpacePage,"空间分析");Link(6,"查找与备料");
         ImGui.Dummy(new Vector2(0,6*Scale));
         Group("装备");
         Link(GearPage,"装备用途");Link(LevePage,"制作理符",leveChoices.Count);Link(CabinetPage,"收藏柜",cabinetChoices.Count);
-        ImGui.Dummy(new Vector2(0,6*Scale));
-        Group("规则");
-        Link(3,"分类规则");Link(2,"背包规则",settings.Rules.Count+settings.NoBag.Count);
         ImGui.SetCursorPosY(ImGui.GetCursorPosY()+Math.Max(0,ImGui.GetContentRegionAvail().Y-row-9*Scale));
         ImGui.Separator();
         Link(SettingsPage,"设置");
         ImGui.PopStyleVar();
+        if(target==1)ChangeBoardTab(0);
         if(target>=0)Navigate(target);
     }
 
@@ -127,18 +133,38 @@ public sealed partial class Plugin
         }
         else
         {
-            if(Button("仅排背包")){Navigate(4);return true;}
-            Same();
-            if(demo)
+            if(quickMode)
             {
-                ImGui.SetNextItemWidth(145*Scale);
-                if(ImGui.BeginCombo("##demoMode",SortChoice.Name(quickMode)))
+                ImGui.AlignTextToFramePadding();
+                ImGui.TextColored(Gold,"只存余量 · 保留原仓");
+                if(ImGui.IsItemHovered())ImGui.SetTooltip("当前只存不取。用「开始整理」旁的箭头切回全面整理后可选分配模式。");
+            }
+            else StorageModePicker();
+            var keys=LookupKeys().ToArray();
+            if(keys.Length>0)
+            {
+                bool all=keys.All(Included);
+                Flow("不选雇员");
+                if(Button(all?"不选雇员":"全选雇员"))
                 {
-                    ModeOptions(false);
-                    ImGui.EndCombo();
+                    settings.NoRetainers=all;
+                    if(!all)settings.Exclude.RemoveWhere(k=>k!="bird");
+                    Change();return true;
                 }
             }
-            else ImGui.TextDisabled(quickMode?"只存入多余物品，保留仓内顺序":"按分类分仓并整理各仓格位");
+            Flow("仅排背包");
+            if(Button("仅排背包")){Navigate(4);return true;}
+            if(demo && !settings.TransitOnly)
+            {
+                Flow(145*Scale);ImGui.SetNextItemWidth(145*Scale);
+                if(ImGui.BeginCombo("##demoMode",SortChoice.Name(quickMode)))
+                {ModeOptions(false);ImGui.EndCombo();}
+            }
+        }
+        if(section==0)
+        {
+            Flow("整理建议");
+            if(Button("整理建议")){ChangeBoardTab(2);Navigate(1);return true;}
         }
         if(plan.Warnings.Count>0)
         {

@@ -6,6 +6,13 @@ public sealed class ClassRule
 {
     public string Name {get;set;}="";
     public bool Enabled {get;set;}=true;
+    public int Parent {get;set;}
+    public bool UseChildren {get;set;}=true;
+    public bool FollowParent {get;set;}
+    // A placement preference only. It never changes classification priority.
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ReserveSpace {get;set;}
+    public HashSet<string> Branches {get;set;}=[];
     public bool Preset {get;set;}=true;
     public bool All {get;set;}
     public bool Dyes {get;set;}
@@ -24,13 +31,22 @@ public sealed class ClassRule
     public int MaxItemLevel {get;set;}
     public int Trade {get;set;}
 
-    internal bool Matches(ItemFacts f,bool hq,bool builtin)
+    internal bool FilterParent=>Parent!=0 && !All && !Dyes && !Glamour && !Purple && !Ultimate && !Shop && !Weapons &&
+        Types.Count+Subs.Count+Branches.Count==0 && (Grade!=0 || Trade!=0 || MaxLevel>0 || MaxItemLevel>0 ||
+        !string.IsNullOrWhiteSpace(Contains) || !string.IsNullOrWhiteSpace(Without));
+    internal bool Matches(ItemFacts f,bool hq,bool builtin,bool scopedPreset=false)
     {
         if(!Enabled || Excluded.Contains(f.Id))return false;
         if(!(All || Preset && builtin || Dyes && f.Dye || Glamour && f.Glamour ||
             Purple && f.Purple || Ultimate && f.Ultimate ||
             Shop && f.Shop || Weapons && f.Weapon || Types.Contains(f.Category) ||
-            f.Sub!=0 && Subs.Contains(f.Sub)))return false;
+            f.Sub!=0 && Subs.Contains(f.Sub) || f.Form!=0 && Subs.Contains(f.Form) || !scopedPreset && FilterParent))
+        {
+            bool covered=false;
+            foreach(string key in Branches)
+                if(ClassSource.Branches.TryGetValue(key,out var source) && source.Covers(f)){covered=true;break;}
+            if(!covered)return false;
+        }
         return (Grade==0 || Grade==(hq?1:2)) && (Trade==0 || Trade==(f.Untradable?2:1)) &&
             (MaxLevel<=0 || f.Equippable && f.Level<=MaxLevel) &&
             (MaxItemLevel<=0 || f.ItemLevel<=MaxItemLevel) &&
@@ -41,10 +57,14 @@ public sealed class ClassRule
 
 internal sealed record ItemFacts(uint Id,string Name,uint Icon,int Limit,bool Unique,int Category,
     int Level,int ItemLevel,bool Equippable,int Rarity,bool Untradable,int NqMask,int HqMask,int Sub,
-    int SortCategory=0,int JobCategory=0)
+    int SortCategory=0,int JobCategory=0,int Form=0,int LiveGroup=0,string Evidence="",bool Review=false)
 {
     private static readonly Dictionary<int,string> SubNames=Groups.Subtypes.ToDictionary(s=>s.Id,s=>s.Name);
+    private static readonly Dictionary<int,int> SharedFamilies=Groups.Subtypes.Where(s=>s.Parent<0).ToDictionary(s=>s.Id,s=>s.Parent);
     private static readonly Dictionary<int,string> CategoryNames=Groups.Categories.ToDictionary(c=>c.Id,c=>c.Name);
+    // A helmet and a sword from the same source share a storage family.
+    // Native category filters still use the real game category.
+    public int FamilyCategory=>SharedFamilies.GetValueOrDefault(Sub,Category);
     public string FamilyName=>SubNames.GetValueOrDefault(Sub)??CategoryNames.GetValueOrDefault(Category)??"未识别类别";
     public bool Dye=>Category==55 && Name.EndsWith("染剂",StringComparison.Ordinal);
     public bool GearBox=>Sub==Groups.GearBoxSub;
@@ -63,16 +83,15 @@ internal sealed record ItemFacts(uint Id,string Name,uint Icon,int Limit,bool Un
     }
     public bool Weapon=>Equippable && Groups.Weapons.Contains(Category);
     public bool Purple=>Weapon && Rarity==4;
-    public bool Ultimate=>Weapon && (Name.StartsWith("绝境",StringComparison.Ordinal)
-        || Name.EndsWith("·究极",StringComparison.Ordinal));
+    public bool Ultimate=>Weapon && Sub==Groups.UltimateSub;
     public bool Glamour=>Weapon && (Name.Contains("复制品") || Name.EndsWith("之幻梦",StringComparison.Ordinal)
         || ItemLevel==1 && Rarity>=2);
     public bool Shop=>Equippable && Category is >=34 and <=38 && Groups.ShopClothes.Contains(Id);
-    public static (int Nq,int Hq,int Sub) Lookup(byte[] index,uint id)
+    public static (int Nq,int Hq,int Sub,int Form) Lookup(byte[] index,uint id)
     {
-        if(id>=index.Length/5)return default;
-        var row=index.AsSpan((int)id*5,5);
-        return (BinaryPrimitives.ReadUInt16LittleEndian(row),BinaryPrimitives.ReadUInt16LittleEndian(row[2..]),row[4]);
+        if(id>=index.Length/Groups.RowSize)return default;
+        var row=index.AsSpan((int)id*Groups.RowSize,Groups.RowSize);
+        return (BinaryPrimitives.ReadUInt16LittleEndian(row),BinaryPrimitives.ReadUInt16LittleEndian(row[2..]),row[4],row[5]);
     }
 }
 
@@ -94,26 +113,35 @@ public sealed partial class Options
             if(NotebookPosition is NotePosition.Auto or NotePosition.Summary)NotebookPosition=NotePosition.Inline;
             InlineNoteMigrated=true;
         }
-        Priority=Priority.Concat(Enumerable.Range(1,Groups.Names.Length-1)).Concat(Classes.Keys)
-            .Where(i=>Builtin(i) || i>=1000 && Classes.ContainsKey(i)).Distinct().ToList();
-        foreach(int id in Priority)Classes.TryAdd(id,new());
+        bool tree=InitialGroups.HasTree(this);
+        IEnumerable<int> builtins=tree?InitialGroups.Nodes.Keys:Enumerable.Range(1,Groups.Names.Length-1);
+        Priority=Priority.Concat(builtins).Concat(Classes.Keys)
+            .Where(i=>Builtin(i) || tree && InitialGroups.Known(i) || i>=1000 && Classes.ContainsKey(i)).Distinct().ToList();
+        foreach(int id in Priority)
+            if(!Classes.ContainsKey(id))Classes[id]=new(){FollowParent=tree && InitialGroups.Nodes[id].Parent!=0};
+        NormalizeTree();
         NormalizeRouting();
         foreach(var id in ItemGroups.Keys.Where(id=>!Priority.Contains(ItemGroups[id])).ToArray())ItemGroups.Remove(id);
     }
     internal string GroupName(int group)=>
         Classes.TryGetValue(group,out var rule) && !string.IsNullOrWhiteSpace(rule.Name)
-            ?rule.Name.Trim():Builtin(group)?Groups.Names[group]:group==0?"未分组":"自定义组 "+group;
+            ?rule.Name.Trim():InitialGroups.Nodes.TryGetValue(group,out var node)?node.Name:group==0?"未分组":"自定义组 "+group;
     internal int AddClass(ClassRule rule,string destination)
     {
+        if(Depth(rule.Parent)>=MaxDepth)throw new InvalidOperationException("上级分类不存在或层级过深。");
+        if(rule.Parent==0)rule.FollowParent=false;
         int id=1000;
         while(Classes.ContainsKey(id))id++;
         Classes.Add(id,rule);Priority.Insert(0,id);Routes[id]=destination;
+        OrderTree();
         return id;
     }
     internal void RemoveClass(int group)
     {
-        if(Builtin(group))Classes[group]=new();
+        if(!InitialGroups.Known(group) && Priority.Any(id=>ParentOf(id)==group))return;
+        if(InitialGroups.Known(group))Classes[group]=new(){Parent=ParentOf(group),FollowParent=Classes[group].FollowParent};
         else {Priority.Remove(group);Classes.Remove(group);Routes.Remove(group);Overflow.Remove(group);RouteModes.Remove(group);}
+        OrderTree();
         foreach(var id in ItemGroups.Keys.Where(id=>ItemGroups[id]==group).ToArray())ItemGroups.Remove(id);
     }
     internal void AssignItem(uint id,int group)
@@ -129,15 +157,31 @@ public sealed partial class Options
     }
     internal bool MatchesGroup(int id,ItemFacts item,bool hq)
     {
-        int mask=hq?item.HqMask:item.NqMask;
-        bool builtin=Builtin(id) && (mask & (1<<(id-1)))!=0;
-        return Classes.TryGetValue(id,out var rule)?rule.Matches(item,hq,builtin):builtin;
+        bool builtin=InitialGroups.Nodes.TryGetValue(id,out var node) && node.Match(item,hq);
+        if(!Classes.TryGetValue(id,out var rule))return builtin;
+        return rule.Matches(item,hq,builtin,rule.Preset && node!=null) && (rule.Parent==0 ||
+            Classes[rule.Parent].UseChildren && MatchesGroup(rule.Parent,item,hq));
     }
     internal int Classify(ItemFacts item,bool hq)
     {
         if(ItemGroups.TryGetValue(item.Id,out int forced) && Classes.TryGetValue(forced,out var r)
-           && r.Enabled && !r.Excluded.Contains(item.Id))return forced;
+           && Active(forced) && !r.Excluded.Contains(item.Id))return forced;
+        if(childIndex!=null)return MatchBranch(0,item,hq);
         foreach(int id in Priority)if(MatchesGroup(id,item,hq))return id;
+        return 0;
+    }
+    // Check a parent once. Unrelated branches never scan their hundreds of leaves.
+    private int MatchBranch(int parent,ItemFacts item,bool hq)
+    {
+        if(!childIndex!.TryGetValue(parent,out var children))return 0;
+        foreach(int id in children)
+        {
+            var rule=Classes[id];
+            var node=rule.Preset?InitialGroups.Nodes.GetValueOrDefault(id):null;
+            if(!rule.Matches(item,hq,node!=null && node.Match(item,hq),node!=null))continue;
+            int child=rule.UseChildren?MatchBranch(id,item,hq):0;
+            return child!=0?child:id;
+        }
         return 0;
     }
 }

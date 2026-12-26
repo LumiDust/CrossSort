@@ -62,6 +62,8 @@ internal static class QuickStorage
             int left=amounts[i];
             bool away=rules.NoBag.Contains(item.Id);
             var targets=routing.For(item).ToList();
+            var home=rules.ItemHomes.GetValueOrDefault(item.Id);
+            if(!away && home!=null)targets.Insert(0,home);
             bool surplus=rules.Rules.ContainsKey(item.Id) || supplies.Needs.ContainsKey(item.Id);
             bool stopAtBag=!away && !surplus && targets.Contains("bag");
             if(stopAtBag)
@@ -70,13 +72,13 @@ internal static class QuickStorage
                 if(targets.Count==0)return;
             }
             if(away && rules.NoBagTargets.TryGetValue(item.Id,out var specific))targets.Insert(0,specific);
-            bool automatic=!rules.Destinations(item.Group).Any() && !away && !surplus;
+            bool automatic=home==null && !rules.Destinations(item.Group).Any() && !away && !surplus;
             if(!away && rules.Destinations(item.Group).Any() && !targets.Any(state.ContainsKey))
             {
                 notes.Add($"{name(item.Id)} 指定仓库未参与，留在背包。");return;
             }
             bool Same(Stack? x)=>x is {Locked:false,Unique:false} && Transfer.SameKind(item,x);
-            var candidates=scope.Where(s=>s.Key!="bag" && (!rules.Strict.Contains(s.Key) || rules.Assigned(item.Group,s.Key)) &&
+            var candidates=scope.Where(s=>s.Key!="bag" && rules.Accepts(item,s.Key) &&
                     (!item.Unique || !state[s.Key].Any(x=>x?.Id==item.Id)))
                 .Where(s=>!stopAtBag || targets.Contains(s.Key))
                 .Where(s=>!automatic || state[s.Key].Any(Same))
@@ -168,8 +170,9 @@ internal static class SpaceAnalysis
 {
     internal static SpaceRow[] Analyze(List<Store> scope,Plan plan)
     {
-        var after=plan.Result.Values.SelectMany(s=>s).OfType<Stack>().CountBy(x=>(x.Id,x.Hq)).ToDictionary();
-        return scope.SelectMany(s=>s.Slots.OfType<Stack>().Select(x=>(s.Key,Item:x)))
+        bool CountStore(string key)=>key!="bag" || plan.Transit==null;
+        var after=plan.Result.Where(p=>CountStore(p.Key)).SelectMany(p=>p.Value).OfType<Stack>().CountBy(x=>(x.Id,x.Hq)).ToDictionary();
+        return scope.Where(s=>CountStore(s.Key)).SelectMany(s=>s.Slots.OfType<Stack>().Select(x=>(s.Key,Item:x)))
             .GroupBy(p=>(p.Item.Id,p.Item.Hq)).Select(g=>{
                 var first=g.First().Item;
                 int total=g.Count();

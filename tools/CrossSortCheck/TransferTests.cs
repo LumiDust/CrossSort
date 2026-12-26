@@ -4,7 +4,7 @@ internal static class TransferTests
 {
     // Virtual clock: inventory updates are immediately available. Excludes bell
     // navigation, native row loading, frame scheduling and network latency.
-    private static long ReplayTime(Schedule path,bool fast,int width=1)
+    internal static long ReplayTime(Schedule path,bool fast,int width=1)
     {
         path=path with{Visits=path.Visits.Select(v=>new Batch(v.Key,[..v.Moves])).ToList()};
         var job=new TransferRun(path,123,456){Fast=fast,Executing=true,Width=width};

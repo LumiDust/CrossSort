@@ -67,6 +67,8 @@ internal sealed record Schedule(Dictionary<string,Stack?[]> Before,Dictionary<st
 {
     public int Count=>Visits.Sum(b=>b.Moves.Count);
     public bool OnDemand {get;init;}
+    public bool WarehouseSort {get;init;}
+    public TransitBag? Transit {get;init;}
     public HashSet<uint>? GearIds {get;init;}
     public bool HasDeposits {get;init;}
     public bool Quick {get;init;}
@@ -76,6 +78,7 @@ internal sealed record Schedule(Dictionary<string,Stack?[]> Before,Dictionary<st
     public int PreviousRetainerVisits {get;init;}
     public int PreviousSteps {get;init;}
     public int RetainerVisits=>Visits.Count(v=>v.Key is not ("bag" or "bird"));
+    public int PickupVisits=>Visits.Count(v=>v.Moves.Any(m=>m.From.Key!="bag" && m.To.Key=="bag"));
     public string? FirstRetainer=>Visits.FirstOrDefault()?.Key is {} key && key is not ("bag" or "bird")?key:null;
     public string? ReuseAfterCheck(bool bellOpen)=>Before.ContainsKey("bird") && bellOpen?null:FirstRetainer;
     public int ExpectedOpens(bool fromPreview,bool bellOpen)=>RetainerVisits+(fromPreview?0:
@@ -324,6 +327,67 @@ internal sealed partial class TransferPlanner
 
     private static Schedule BuildCore(List<Store> scope,Plan plan)
     {
+        if(plan.Transit is not {} transit)return RehearsePlan(scope,plan);
+        if(plan.Deposits!=null || plan.Inbound!=null)
+            throw new InvalidOperationException("背包仅供中转，不能执行背包入库。");
+        var bag=scope.Single(s=>s.Key==Bag);
+        transit.Check(bag.Slots);
+        if(!plan.Result[Bag].SequenceEqual(transit.Restored()))
+            throw new InvalidOperationException("中转预览改变了背包布局。");
+        if(plan.Merge!=null)return transit.Verify(RehearsePlan(scope,plan));
+        var masked=scope.Select(s=>s with{Slots=s.Key==Bag?transit.Mask(s.Slots):s.Slots.ToArray()}).ToList();
+        var target=new Dictionary<string,Stack?[]>(plan.Result){[Bag]=transit.Mask(plan.Result[Bag])};
+        var local=LocalMerges(masked,target);
+        var path=RehearsePlan(masked,plan with{Result=target});
+        int extraOpens=0;
+        foreach(var batch in local)
+        {
+            // Until its first visit a warehouse cannot have been touched.
+            if(path.Visits.FirstOrDefault(v=>v.Key==batch.Key) is {} first)
+                first.Moves.InsertRange(0,batch.Moves);
+            else
+            {
+                if(batch.Key!="bird")extraOpens++;
+                path.Visits.Add(batch);
+            }
+        }
+        foreach(var s in scope)path.Before[s.Key]=s.Slots.ToArray();
+        path.Goal[Bag]=transit.Restored();
+        return transit.Verify(path with{PreviousSteps=path.PreviousSteps+local.Sum(v=>v.Moves.Count),
+            PreviousRetainerVisits=path.PreviousRetainerVisits+extraOpens});
+    }
+
+    // Whole stacks already at their destination need no bag space. Only take
+    // unmatched inputs that together make an exact, unmatched target stack.
+    private static List<Batch> LocalMerges(List<Store> copies,Dictionary<string,Stack?[]> target)
+    {
+        var state=copies.ToDictionary(s=>s.Key,s=>s.Slots);
+        var batches=new List<Batch>();
+        foreach(var s in copies.Where(s=>s.Key!=Bag))
+        {
+            var slots=s.Slots;
+            var work=new Work(s.Key,slots,target[s.Key]);
+            var moves=new List<Transfer>();
+            foreach(var group in work.Out.Where(i=>slots[i] is {Unique:false,Limit:>1} x && x.Count<x.Limit)
+                .GroupBy(i=>slots[i]! with{Count=1}))
+            {
+                if(group.Count()<2)continue;
+                int total=group.Sum(i=>slots[i]!.Count);
+                if(total>group.Key.Limit || !work.In.Contains(group.Key with{Count=total}))continue;
+                int at=group.FirstOrDefault(i=>target[s.Key][i]==(group.Key with{Count=total}),group.First());
+                foreach(int i in group.Where(i=>i!=at))
+                {
+                    var move=new Transfer(new(s.Key,i),new(s.Key,at),slots[i]!,slots[at]);
+                    move.Apply(state);moves.Add(move);
+                }
+            }
+            if(moves.Count!=0)batches.Add(new(s.Key,moves));
+        }
+        return batches;
+    }
+
+    private static Schedule RehearsePlan(List<Store> scope,Plan plan)
+    {
         if(plan.Deposits is {} stage)return BuildDeposits(scope,plan,stage);
         var original=scope.ToDictionary(s=>s.Key,s=>s.Slots);
         if(!original.ContainsKey(Bag) || !original.Keys.ToHashSet().SetEquals(plan.Result.Keys))
@@ -362,13 +426,29 @@ internal sealed partial class TransferPlanner
             best=candidate;bestSteps=steps;
             if(steps==0 || seed==0 && visits<=1)break;
         }
-        if(best==null)throw failure!;
-        int previousRetainers=best.visits.Count(b=>b.Key is not ("bag" or "bird"));
+        int previousRetainers=best?.VisitCost().Retainers??0;
         int previousSteps=bestSteps;
-        best=PreferFewerVisits(original,plan.Result,best);
+        if(best!=null)best=PreferFewerVisits(original,plan.Result,best);
+        if(plan.WarehouseSort || plan.Transit!=null)
+        {
+            previousRetainers=best?.VisitCost().Retainers??0;
+            previousSteps=best?.visits.Sum(b=>b.Moves.Count)??0;
+            best=TryShuttles(original,plan.Result,best);
+        }
+        if(best==null)
+        {
+            if((plan.WarehouseSort || plan.Transit!=null) && failure?.Message==Space)
+                throw new InvalidOperationException($"已尝试分批中转，当前剩余 {original[Bag].Count(x=>x==null)} 个背包空格，仍无法安全完成。两边都满时互换至少需要 2 格，拆堆可能需要额外空格。");
+            throw failure!;
+        }
         bestSteps=best.visits.Sum(v=>v.Moves.Count);
+        if(baseVisits==0 && best.visits.Count>0)
+        {
+            previousRetainers=best.VisitCost().Retainers;
+            previousSteps=baseSteps=bestSteps;baseVisits=best.visits.Count;
+        }
         return new(Schedule.Copy(original),Schedule.Copy(plan.Result),best.visits,best.minFree)
-            {SavedSteps=baseSteps-bestSteps,SavedVisits=baseVisits-best.visits.Count,
+            {WarehouseSort=plan.WarehouseSort,SavedSteps=baseSteps-bestSteps,SavedVisits=baseVisits-best.visits.Count,
                 PreviousRetainerVisits=previousRetainers,PreviousSteps=previousSteps};
     }
 }

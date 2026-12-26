@@ -43,6 +43,8 @@ public sealed partial class Plugin
                 if(run.Pending!=null && run.PendingCount==1)failedStep=run.Pending;
                 log.Warning($"CrossSort 停止，已确认 {run.TotalConfirmed} 步。{reason} {run.Trace} 返回 {run.Result} 同期提示 {run.ErrorToast}");
                 reason=$"已停止，已确认 {run.TotalConfirmed} 步。{reason}  已移动的物品不会自动撤回，请重新读取。";
+                if(run.Path.Transit!=null)
+                    reason+="\n请先核对背包里的中转物品。重新开始会保护当时背包中的所有物品。";
                 if(run.PendingCount>1)reason+=$"\n当前批次 {run.PendingCount} 步尚未全部核实，部分物品可能已经移动。";
                 if(failedStep!=null)reason+=$"\n第 {run.TotalConfirmed+1} 步未确认    {failedStep.Describe(Name,Label)}";
                 if(run.ErrorToast!="")reason+=$"\n同期游戏提示    {run.ErrorToast}";
@@ -57,7 +59,7 @@ public sealed partial class Plugin
         StopBell();nextRead=nextBellPoll=0;
         tourFailed=reason!="";
         tourNotice=reason;noticePage=-1;
-        if(tourFailed && !localSort) section=1;
+        if(tourFailed && !localSort) section=0;
         if(tourFailed && native!=null)StopNative(reason);
     }
 
@@ -167,7 +169,7 @@ public sealed partial class Plugin
             foreach(var (key,store) in staged)note.Verified[key]=store;
         }
         EndTour();requiresRead=false;
-        dirty=true;if(section!=6 && section!=SpacePage && !EquipmentPage)section=0;page=0;view="bag";status=detail="";
+        dirty=true;if(section!=6 && section!=SpacePage && !EquipmentPage)section=0;page=0;view=section==0?FirstSortStore():"bag";status=detail="";
         noticePage=section;
         tourNotice=$"读取完成   ·   已更新 {readSummary}   ·   {DateTime.Now:HH:mm:ss}";
         log.Information("CrossSort "+tourNotice);

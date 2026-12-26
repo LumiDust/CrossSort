@@ -25,6 +25,7 @@ internal static class Deposits
     {
         var before=scope.ToDictionary(s=>s.Key,s=>s.Slots);
         Plan Abort(string reason)=>new(before,["预览未应用，"+reason]);
+        if(settings.TransitOnly)return Abort("背包只作中转，指定入库与仅存余量已暂停。");
         var state=Schedule.Copy(before);
         var bag=state["bag"];
         var held=new HashSet<Cell>();
@@ -49,14 +50,15 @@ internal static class Deposits
             var source=bag[pick.Slot]!;
             var x=source with{Count=pick.Amount};
             var targets=settings.Destinations(x.Group).ToList();
+            if(settings.HomeFor(x.Id) is {} home)targets.Insert(0,home);
             if(pick.Target is {} chosen)
             {
                 if(chosen=="bag" || !state.ContainsKey(chosen))return Abort($"「{name(x.Id)}」指定的仓库未参与整理。");
-                if(!targets.Contains(chosen) && settings.Strict.Contains(chosen))return Abort($"指定仓库只收指定分类，无法存入「{name(x.Id)}」。");
+                if(!settings.Accepts(x,chosen))return Abort($"指定仓库只收指定分类，无法存入「{name(x.Id)}」。");
                 if(x.Unique && state[chosen].Any(y=>y?.Id==x.Id))return Abort($"指定仓库已有唯一物品「{name(x.Id)}」。");
             }
             var options=scope.Where(s=>s.Key!="bag" && (pick.Target==null || pick.Target==s.Key) &&
-                    (targets.Contains(s.Key) || !settings.Strict.Contains(s.Key)) &&
+                    settings.Accepts(x,s.Key) &&
                     (!x.Unique || !state[s.Key].Any(y=>y?.Id==x.Id)))
                 .OrderBy(s=>targets.Contains(s.Key)?targets.IndexOf(s.Key):int.MaxValue).ThenBy(s=>s.Key=="bird")
                 .ThenByDescending(s=>state[s.Key].Any(y=>y?.Id==x.Id && y.Hq==x.Hq)).ToArray();

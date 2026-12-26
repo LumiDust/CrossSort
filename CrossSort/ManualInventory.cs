@@ -1,6 +1,7 @@
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.Inventory.InventoryEventArgTypes;
 using Dalamud.Plugin.Services;
+using Dalamud.Bindings.ImGui;
 using FFXIVClientStructs.FFXIV.Client.Game;
 
 namespace CrossSort;
@@ -12,6 +13,33 @@ public sealed partial class Plugin
     private long lastInventoryChange;
     private long manualRetry;
     private string manualStatus="";
+    private Stack?[]? priorManualBag;
+    private sealed record DepositSuggestion(ulong Owner,uint Id,bool Hq,string Key,long Until);
+    private DepositSuggestion? suggestion;
+    private void ClearSuggestion(){suggestion=null;priorManualBag=null;}
+    private bool HasSuggestion=>suggestion is {} s && settings.SuggestPreferences && !demo &&
+        s.Owner==character && character==player.ContentId && Environment.TickCount64<s.Until;
+
+    private void DrawSuggestion()
+    {
+        if(suggestion is not {} s)return;
+        int group=HomeGroup(settings.Classify(Info(s.Id),s.Hq));
+        bool show=ImGui.Begin("跨仓整理 · 记住去向###CrossSortRemember",ImGuiWindowFlags.AlwaysAutoResize |
+            ImGuiWindowFlags.NoFocusOnAppearing | ImGuiWindowFlags.NoCollapse);
+        try
+        {
+            if(!show)return;
+            ImGui.TextColored(Gold,Name(s.Id)+"  →  "+SpaceLabel(s.Key));
+            ImGui.TextDisabled("以后优先存到这里？");
+            if(Button("仅此物品"))SaveHome([s.Id],s.Key);
+            if(settings.HomeFor(s.Id)==null && settings.Classes.ContainsKey(group) && settings.PrimaryOf(group)!=s.Key)
+            {
+                Same();if(Button("同类 · "+settings.GroupName(group)))SaveGroupHome(group,s.Key);
+            }
+            Same();if(Button("忽略"))suggestion=null;
+        }
+        finally{ImGui.End();}
+    }
 
     private void OnInventoryChange(IReadOnlyCollection<InventoryEventArgs> events)
     {
@@ -26,7 +54,7 @@ public sealed partial class Plugin
         if(Running || demo || character==0 || !client.IsLoggedIn || character!=player.ContentId ||
             condition.Any(ConditionFlag.BetweenAreas,ConditionFlag.BetweenAreas51,ConditionFlag.LoggingOut))
         {
-            manual.Clear();manualStatus="";
+            manual.Clear();manualStatus="";ClearSuggestion();
             return;
         }
         long now=Environment.TickCount64;
@@ -83,6 +111,20 @@ public sealed partial class Plugin
             RememberRoster();dirty=true;
         }
         bool update=!stores.TryGetValue(key,out var old) || !old.Slots.SequenceEqual(slots) || old.Name!=name;
+        if(!settings.SuggestPreferences || native!=null || sortDialog || !bird && !employee)
+            priorManualBag=null;
+        else if(manual.First || update || priorManualBag==null)
+        {
+            var bag=Read(Bag,140);
+            if(manual.First || update)suggestion=null;
+            if(!manual.First && update && old!=null && priorManualBag!=null && bag!=null &&
+               ManualWatch.Deposited(priorManualBag,bag,old.Slots,slots) is {} item &&
+               !settings.NoBag.Contains(item.Id) && !settings.Rules.ContainsKey(item.Id) &&
+               settings.HomeFor(item.Id)!=key && (settings.HomeFor(item.Id)!=null ||
+               !settings.Assigned(settings.Classify(Info(item.Id),item.Hq),key)))
+                suggestion=new(character,item.Id,item.Hq,key,now+15000);
+            priorManualBag=bag;
+        }
         if(update){previewRead=null;nextRead=0;}
         Remember(key,name,slots,manual.First?DateTime.Now:null);
         if(update || manual.First || manualStatus.StartsWith("正在核对"))

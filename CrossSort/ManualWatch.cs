@@ -46,4 +46,30 @@ internal sealed class ManualWatch
     }
 
     public void Published()=>First=false;
+
+    // Never learn from the first snapshot, an unload, a swap, or a one-sided
+    // update. Slot indices can change during sorting, so compare quantities.
+    internal static (uint Id,bool Hq)? Deposited(Stack?[] oldBag,Stack?[] bag,Stack?[] oldStore,Stack?[] store)
+    {
+        if(oldBag.Length!=bag.Length || oldStore.Length!=store.Length)return null;
+        static Dictionary<(uint Id,bool Hq),long> Delta(Stack?[] before,Stack?[] after)
+        {
+            Dictionary<(uint,bool),long> changes=[];
+            void Add(Stack x,long count)
+            {
+                var key=(x.Id,x.Hq);
+                long diff=changes.GetValueOrDefault(key)+count;
+                if(diff==0)changes.Remove(key);else changes[key]=diff;
+            }
+            foreach(var x in before.OfType<Stack>())Add(x,-x.Count);
+            foreach(var x in after.OfType<Stack>())Add(x,x.Count);
+            return changes;
+        }
+        var added=Delta(oldStore,store);
+        if(added.Count!=1)return null;
+        var (key,qty)=added.First();
+        if(qty<=0 || oldBag.Concat(store).Any(x=>x is {Locked:true} && x.Id==key.Id))return null;
+        var removed=Delta(oldBag,bag);
+        return removed.Count==1 && removed.GetValueOrDefault(key)==-qty?key:null;
+    }
 }

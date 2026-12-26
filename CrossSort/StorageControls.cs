@@ -7,8 +7,8 @@ public sealed partial class Plugin
 {
     private bool plannedQuick;
     private bool IsCrossMode=>section is 0 or 1 or 2 or 3 or SpacePage;
-    private string DestinationLabel(int id)=>Label(settings.Routes.GetValueOrDefault(id,"auto"))+
-        (settings.Overflow.TryGetValue(id,out var extra)?$" +{extra.Count}":"");
+    private string DestinationLabel(int id)=>Label(settings.PrimaryOf(id))+
+        (settings.Overflow.TryGetValue(settings.RouteOwner(id),out var extra)?$" +{extra.Count}":"");
 
     private void ToggleDestination(int group,string key)
     {
@@ -19,7 +19,27 @@ public sealed partial class Plugin
     }
     private void DestinationMenu(int group)
     {
+        if(settings.ParentOf(group)!=0)
+        {
+            bool follow=settings.Classes[group].FollowParent;
+            if(ImGui.Checkbox("跟随上级仓库",ref follow))
+            {
+                if(follow)settings.FollowRoute(group);else settings.DetachRoute(group);
+                Change();
+            }
+            ImGui.Separator();
+        }
         var ordered=settings.Destinations(group).ToList();
+        if(settings.Classes[group].FollowParent)
+        {
+            ImGui.TextDisabled(ordered.Count==0?"上级自动分配":"上级 · "+string.Join(" → ",ordered.Select(Label)));
+            ImGui.Separator();
+            ImGui.TextDisabled("单独存到");
+            foreach(var key in LookupKeys().Prepend("bag").Append("bird"))
+                if(ImGui.MenuItem(Label(key)+"###only"+key))
+                {settings.SetDestinations(group,[key]);Change();return;}
+            return;
+        }
         if(ordered.Count>1 && !ordered.Contains("bag"))
         {
             string[] labels=["按顺序","同类集中","少搬动"];
@@ -27,10 +47,17 @@ public sealed partial class Plugin
             for(int n=0;n<labels.Length;n++)
             {
                 if(n>0)Same();
-                if(Button(labels[n],settings.RouteModes.GetValueOrDefault(group)==(RouteMode)n))
-                {settings.RouteModes[group]=(RouteMode)n;Change();}
+                if(Button(labels[n],settings.ModeOf(group)==(RouteMode)n))
+                {settings.DetachRoute(group);settings.RouteModes[group]=(RouteMode)n;Change();}
                 if(ImGui.IsItemHovered())ImGui.SetTooltip(help[n]);
             }
+        }
+        if(ordered.Count>0)
+        {
+            bool reserve=settings.Classes[group].ReserveSpace;
+            if(ImGui.Checkbox("优先为本组留位",ref reserve))
+            {settings.Classes[group].ReserveSpace=reserve;Change();}
+            if(ImGui.IsItemHovered())ImGui.SetTooltip("同一仓库内先收这组，仍遵守常用、备料和单品保护。");
         }
         ImGui.TextDisabled("满仓或未参与时顺延");
         for(int i=0;i<ordered.Count;i++)
@@ -41,7 +68,7 @@ public sealed partial class Plugin
             Same();
             bool up=i>0 && ImGui.SmallButton("上移");
             if(i>0)Same();
-            Text($"{i+1}  {Label(key)}"+(Included(key)?"":"（未参与）"));
+            Text($"{i+1}  {Label(key)}"+(SortsStore(key)?"":"（未参与）"));
             ImGui.PopID();
             if(removed || up)
             {
@@ -78,14 +105,25 @@ public sealed partial class Plugin
     }
 
     private int preferenceTab;
-    private static readonly string[] PreferenceTabs=["整理","寻路与装备","制作备料","窗口与快捷操作"];
+    private static readonly string[] PreferenceTabs=["整理","寻路与装备","制作备料","窗口与快捷操作","整理预设","高级分类"];
+    private bool classicView,advancedRoutes;
+    private bool InRoutes=>section==SettingsPage && preferenceTab==5 && advancedRoutes;
+    private void OpenAdvancedRoutes()
+    {
+        Navigate(SettingsPage);preferenceTab=5;classicView=false;advancedRoutes=true;ChangeBoardTab(1);
+    }
+    private bool InClassic=>section==SettingsPage && preferenceTab==5 && classicView;
 
     private void DefaultsPage()
     {
         for(int i=0;i<PreferenceTabs.Length;i++)
         {
             if(i>0)Flow(PreferenceTabs[i]);
-            if(ViewTab(PreferenceTabs[i],preferenceTab==i))preferenceTab=i;
+            if(ViewTab(PreferenceTabs[i],preferenceTab==i))
+            {
+                if(i!=preferenceTab){presetReview=null;presetFiles=null;}
+                preferenceTab=i;
+            }
         }
         ImGui.Separator();
         ImGui.Spacing();
@@ -118,7 +156,20 @@ public sealed partial class Plugin
         }
         switch(preferenceTab)
         {
+            case 5:
+                if(!stores.ContainsKey("bag")){Hint("请先登录角色。");return;}
+                if(ViewTab("多级分类",!classicView && !advancedRoutes))classicView=advancedRoutes=false;
+                Same();if(ViewTab("分类去向",advancedRoutes))OpenAdvancedRoutes();
+                Same();if(ViewTab("传统仓库视图",classicView)){advancedRoutes=false;classicView=true;}
+                Flow("返回整理预览");if(Button("返回整理预览")){Navigate(0);return;}
+                if(advancedRoutes){if(boardTab==2)ChangeBoardTab(1);Board();}
+                else if(classicView)ClassicBoard();else Assignments();
+                return;
             case 0:
+                Row("自动分配模式","只影响没有指定去处的物品。切换后保留你的单品、分类、背包保护和下方自定义设置。",StorageModePicker);
+                Row("自定义 · 同类集中","空间不足时，是否允许为了集中同类而挪动其他物品。优先留位和明确指定的去向优先。",ExchangePreference);
+                Toggle("手动存入后提示","确认后才记住去向。仅在背包和已打开仓库的数量变化一致时提示。",settings.SuggestPreferences,
+                    v=>{settings.SuggestPreferences=v;ClearSuggestion();SavePreferences();});
                 Row("默认整理方式",ModeHint(settings.QuickByDefault),()=>
                 {
                     ImGui.SetNextItemWidth(208*Scale);
@@ -137,20 +188,9 @@ public sealed partial class Plugin
                 });
                 Toggle("中断后自动续排",$"重新读取库存并规划剩余步骤，最多 {TransferRun.RecoveryLimit} 次。手动停止后不会继续。",
                     settings.AutoRecover,v=>{settings.AutoRecover=v;SavePreferences();});
-                Row("雇员分配预设","按当前选中顺序分配给前四名雇员。覆盖内置分类的仓库和备用去向。",()=>
-                {
-                    ImGui.BeginDisabled(!LookupKeys().Any(Included));
-                    if(Button("套用四雇员预设…"))ImGui.OpenPopup("preset");
-                    ImGui.EndDisabled();
-                    if(ImGui.BeginPopup("preset"))
-                    {
-                        ImGui.Text("将覆盖内置分类的仓库设置");
-                        ImGui.TextDisabled(string.Join("、",LookupKeys().Where(Included).Take(4).Select(Label)));
-                        if(Button("取消"))ImGui.CloseCurrentPopup();
-                        Same();if(Primary("确认套用")){ApplyPreset();ImGui.CloseCurrentPopup();}
-                        ImGui.EndPopup();
-                    }
-                });
+                break;
+            case 4:
+                DrawPresetPage();
                 break;
             case 1:
                 Row("自动寻路","雇员铃、修理工、理符和收藏柜共用。",GearPathSettings);
@@ -215,8 +255,8 @@ public sealed partial class Plugin
     {
         if(ViewTab("合并物品",!compareSpacePlan))compareSpacePlan=false;
         Same();if(ViewTab("整理前后对比",compareSpacePlan))compareSpacePlan=true;
-        Same();ImGui.TextDisabled(compareSpacePlan?("当前方案 · "+SortChoice.Name(quickMode)):
-            "点数量指定目标，右键表头批量指定");
+        Same();ImGui.TextDisabled(compareSpacePlan?("当前方案 · "+SortModeLabel):
+            (settings.TransitOnly?"背包仅中转 · ":"")+"点数量指定目标，右键表头批量指定");
         ImGui.Separator();
         if(MissingScope || requiresRead || scope.Count==0){Hint("所选库存尚未读全，刷新库存后可分析。");return;}
         DrawSpaceReport(scope);

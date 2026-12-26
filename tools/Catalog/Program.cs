@@ -9,14 +9,43 @@ if(args.Length!=2 && !(args.Length==4 && args[2]=="--coffers")) throw new Argume
 var version=File.ReadAllText(Path.Combine(args[0],"ffxivgame.ver")).Trim();
 using var game=new GameData(Path.Combine(args[0],"sqpack"),new LuminaOptions{DefaultExcelLanguage=Language.ChineseSimplified});
 if(args.Length==4){CofferHints.Export(game,args[3],args[1]);return;}
+var duties=game.GetExcelSheet<ContentFinderCondition>()
+    .Where(d=>!d.Name.IsEmpty && d.ContentType.RowId is 2 or 4 or 5 or 28)
+    .Select(d=>new {id=d.RowId,name=d.Name.ToString(),type=d.ContentType.RowId,
+        players=d.ContentMemberType.Value.MembersPerParty,parties=d.ContentMemberType.Value.PartyCount}).ToArray();
+// Separate virtual tomestone and scrip slots from normal item IDs.
+var tomestones=new SortedSet<uint>();
+var scrips=new SortedSet<uint>();
+var payments=new Dictionary<uint,HashSet<uint>>();
+foreach(var shop in game.GetExcelSheet<SpecialShop>())
+    foreach(var listing in shop.Item)
+        foreach(var reward in listing.ReceiveItems){
+            var id=reward.Item.RowId;
+            if(id==0 || reward.Item.Value.EquipSlotCategory.RowId==0)continue;
+            foreach(var cost in listing.ItemCosts){
+                if(cost.CurrencyCost==0)continue;
+                if(cost.CostType==2){tomestones.Add(id);continue;}
+                if(cost.CostType==3){
+                    if(cost.ItemCost.RowId is 2 or 4 or 6 or 7)scrips.Add(id);
+                    continue;
+                }
+                if(cost.ItemCost.RowId==0)continue;
+                if(!payments.TryGetValue(id,out var costs))payments[id]=costs=[];
+                costs.Add(cost.ItemCost.RowId);
+            }
+        }
+var emperors=game.GetExcelSheet<Item>().Where(i=>i.ItemUICategory.RowId==47 && i.ItemSortCategory.RowId==14 &&
+    i.Description.ToString().Contains("之皇")).Select(i=>i.RowId).ToArray();
 var ui=game.GetExcelSheet<ItemUICategory>().OrderBy(x=>x.OrderMajor).ThenBy(x=>x.OrderMinor)
     .Select(x=>new {id=x.RowId,name=x.Name.ExtractText(),major=x.OrderMajor,minor=x.OrderMinor}).ToArray();
 var search=game.GetExcelSheet<ItemSearchCategory>().OrderBy(x=>x.Category).ThenBy(x=>x.Order)
     .Select(x=>new {id=x.RowId,name=x.Name.ExtractText(),category=x.Category,order=x.Order}).ToArray();
 var sort=game.GetExcelSheet<ItemSortCategory>().Select(x=>new {id=x.RowId,param=x.Param}).ToArray();
 var recipes=new Dictionary<uint,int>();
+var craftedGear=new SortedSet<uint>();
 foreach(var recipe in game.GetExcelSheet<Recipe>()){
     if(recipe.ItemResult.RowId==0)continue;
+    if(recipe.ItemResult.Value.EquipSlotCategory.RowId!=0)craftedGear.Add(recipe.ItemResult.RowId);
     foreach(var ingredient in recipe.Ingredient){
         if(ingredient.RowId>0)recipes[ingredient.RowId]=recipes.GetValueOrDefault(ingredient.RowId)|(1<<(int)recipe.CraftType.RowId);
     }
@@ -29,7 +58,8 @@ var crafts=game.GetExcelSheet<CraftType>().Select(c=>new {id=c.RowId,name=c.Name
 var items=game.GetExcelSheet<Item>().Where(i=>!string.IsNullOrWhiteSpace(i.Name.ExtractText()))
     .Select(i=>new object[]{i.RowId,i.Name.ExtractText(),i.ItemUICategory.RowId,i.ItemSearchCategory.RowId,i.ItemSortCategory.RowId,
         i.StackSize,i.CanBeHq,i.LevelItem.RowId,i.LevelEquip,i.EquipSlotCategory.RowId,i.IsUntradable,i.IsUnique,i.Rarity,i.ClassJobCategory.RowId,recipes.GetValueOrDefault(i.RowId),i.ItemAction.Value.Action.RowId}).ToArray();
-var data=new {version,ui,search,sort,jobs,crafts,fields="id,name,ui,search,sort,stack,hq,itemLevel,equipLevel,equipSlot,untradable,unique,rarity,jobCategory,craftMask,action".Split(','),items};
+var data=new {version,ui,search,sort,jobs,crafts,duties,payments,tomestones,scrips,emperors,craftedGear,
+    fields="id,name,ui,search,sort,stack,hq,itemLevel,equipLevel,equipSlot,untradable,unique,rarity,jobCategory,craftMask,action".Split(','),items};
 Directory.CreateDirectory(args[1]);
 var json=JsonSerializer.Serialize(data,new JsonSerializerOptions{Encoder=JavaScriptEncoder.UnsafeRelaxedJsonEscaping});
 File.WriteAllText(Path.Combine(args[1],"catalog-data.js"),"const catalog="+json+";\n");

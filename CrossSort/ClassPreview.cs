@@ -28,15 +28,25 @@ public sealed partial class Plugin
         var known=previewStores.Values.SelectMany(s=>s.Slots).OfType<Stack>().ToLookup(x=>x.Id);
         var forced=settings.ItemGroups.Where(p=>p.Value==group).Select(p=>p.Key).ToHashSet();
         var active=known.Where(g=>g.Any(x=>x.Group==group)).Select(g=>g.Key).ToHashSet();
-        var dest=settings.Routes.GetValueOrDefault(group,"auto");
+        bool nested=settings.Priority.Any(i=>settings.ParentOf(i)==group);
+        if(!nested && classView==8)classView=0;
+        var dest=settings.PrimaryOf(group);
         bool routed=dest!="auto";
         var restored=settings.Assigned(group,"bird")?birdList.Where(id=>known.Contains(id) && Info(id).Weapon).ToArray():[];
         var elsewhere=new HashSet<uint>();
-        ImGui.TextColored(Gold,$"物品预览   {settings.GroupName(group)}   ·   {active.Count} 种");
+        var family=classView==8?known.Where(g=>g.Any(x=>settings.Within(x.Group,group))).Select(g=>g.Key).ToHashSet():null;
+        string count=family==null?$"本组 {active.Count} 种":$"含子组 {family.Count} 种";
+        ImGui.TextColored(Gold,$"物品预览   {settings.GroupName(group)}   ·   {count}");
         Flow(200*Scale);
         if(MissingScope)ImGui.TextColored(Amber,"未读全，暂不预测去向");
+        else if(family!=null)
+        {
+            var distribution=plan.Result.Select(p=>(p.Key,Count:p.Value.Count(x=>x!=null && settings.Within(x.Group,group))))
+                .Where(p=>p.Count!=0).Select(p=>$"{Label(p.Key)} {p.Count} 格").ToArray();
+            if(distribution.Length!=0)ImGui.TextWrapped("预计   "+string.Join("   ·   ",distribution));
+        }
         else if(!routed)Hint("同类集中");
-        else if(settings.Overflow.ContainsKey(group))
+        else if(settings.HasOverflow(group))
         {
             foreach(var (key,slots) in plan.Result)
                 if(!settings.Assigned(group,key))foreach(var x in slots)if(x?.Group==group)elsewhere.Add(x.Id);
@@ -60,8 +70,12 @@ public sealed partial class Plugin
             if(index!=0)Flow(label);
             if(ViewTab(label,classView==index)){classView=index;classPicked.Clear();classSearch="";}
         }
-        Tab("本组",0);Tab("全部已读",1);Tab("武器和盾",4);Tab($"指定 {forced.Count}",2);Tab($"排除 {rule.Excluded.Count}",3);
+        Tab("本组",0);if(nested)Tab("含子组",8);
+        Tab("全部已读",1);Tab("武器和盾",4);Tab($"指定 {forced.Count}",2);Tab($"排除 {rule.Excluded.Count}",3);
         Tab("其他组优先",5);
+        var review=known.Where(g=>Info(g.Key).Review && !settings.ItemGroups.ContainsKey(g.Key)).Select(g=>g.Key).ToArray();
+        if(review.Length>0 || classView==7)Tab($"待核对 {review.Length}",7);
+        if(classView==7)ImGui.TextWrapped("用途或装备来源不明确。可右键指定分类，已指定的物品会从此处移除。");
         if(restored.Length>0)Tab($"原鸟包 {restored.Length}",6);
         if(classView==6)
         {
@@ -76,9 +90,9 @@ public sealed partial class Plugin
             ImGui.TextDisabled("本地收藏清单与已读武器的交集，保留已有指定和排除。");
         }
         ImGui.SetNextItemWidth(193*Scale);
-        ImGui.InputTextWithHint("##find","搜名称或物品编号",ref classSearch,60);
+        ImGui.InputTextWithHint("##find","搜物品名、编号或细分",ref classSearch,60);
         Same();if(ImGui.SmallButton("清空")){classSearch="";classPicked.Clear();}
-        if(uint.TryParse(classSearch,out var extra) && extra>0 && extra<groupMap.Length/5 && Info(extra).Icon>0)
+        if(uint.TryParse(classSearch,out var extra) && extra>0 && Info(extra).Icon>0)
         {
             Flow("指定 "+Name(extra));if(ImGui.SmallButton("指定 "+Name(extra))){settings.AssignItem(extra,group);classView=2;Change();}
         }
@@ -93,8 +107,9 @@ public sealed partial class Plugin
         IEnumerable<uint> all=known.Select(g=>g.Key);
         IEnumerable<uint> ids=classView switch
         {
-            0=>active,1=>all,2=>forced,3=>rule.Excluded,4=>all.Where(i=>Info(i).Weapon),6=>restored,
-            _=>all.Where(i=>known[i].Any(x=>x.Group!=group && settings.MatchesGroup(group,Info(i),x.Hq)))
+            0=>active,1=>all,2=>forced,3=>rule.Excluded,4=>all.Where(i=>Info(i).Weapon),6=>restored,7=>review,
+            8=>family??all.Where(i=>known[i].Any(x=>settings.Within(x.Group,group))),
+            _=>all.Where(i=>known[i].Any(x=>!settings.Within(x.Group,group) && settings.MatchesGroup(group,Info(i),x.Hq)))
         };
         if(Panel($"##icons{classView}",0,0))
         {
@@ -104,8 +119,9 @@ public sealed partial class Plugin
             int shown=0;
             ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing,new Vector2(gap));
             foreach(uint id in ids.Where(i=>classSearch=="" || Name(i).Contains(classSearch,StringComparison.OrdinalIgnoreCase)
-                || i.ToString().Contains(classSearch)).OrderBy(i=>classView==6?Array.IndexOf(restored,i):Info(i).Weapon?0:Info(i).Dye?1:2)
-                .ThenBy(i=>Info(i).Category).ThenBy(i=>i).ToArray())
+                || Info(i).FamilyName.Contains(classSearch,StringComparison.OrdinalIgnoreCase)
+                || i.ToString().Contains(classSearch)).OrderBy(i=>classView==6?Array.IndexOf(restored,i):Info(i).FamilyCategory)
+                .ThenBy(i=>Info(i).Sub).ThenBy(i=>Info(i).Category).ThenBy(i=>i).ToArray())
             {
                 if(shown++%cols!=0)ImGui.SameLine(0,gap);
                 ImGui.PushID((int)id);
@@ -115,7 +131,7 @@ public sealed partial class Plugin
                 if(ImGui.IsItemVisible())
                 {
                     var info=Info(id);
-                    var rows=known[id].Where(x=>classView!=0 || x.Group==group);
+                    var rows=known[id].Where(x=>classView switch {0=>x.Group==group,8=>settings.Within(x.Group,group),_=>true});
                     int total=rows.Sum(x=>x.Count),hq=rows.Where(x=>x.Hq).Sum(x=>x.Count);
                     list.AddRectFilled(pos,end,0xff51483f,5);
                     if(info.Icon>0)
@@ -141,8 +157,10 @@ public sealed partial class Plugin
                         ImGui.BeginTooltip();
                         ImGui.TextColored(Gold,$"{info.Name}    #{id}    NQ ×{total-hq}   HQ ×{hq}");
                         Text($"{Groups.Categories.FirstOrDefault(c=>c.Id==info.Category).Name}   {SourceLabel(info)}");
+                        if(info.Sub!=0)ImGui.TextColored(Aqua,info.FamilyName);
+                        if(info.Evidence!="")ImGui.TextDisabled("识别依据 · "+info.Evidence);
                         foreach(var x in known[id].DistinctBy(x=>x.Hq))
-                            Text($"{x.Grade}   {settings.GroupName(x.Group)}"+(x.Locked?"    受保护":""));
+                            Text($"{x.Grade}   {settings.GroupPath(x.Group)}"+(x.Locked?"    受保护":""));
                         if(forced.Contains(id))Hint("单品指定到本组");
                         if(rule.Excluded.Contains(id))ImGui.TextColored(Amber,"已从本组排除");
                         if(!MissingScope)Movement(id);

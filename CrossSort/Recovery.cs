@@ -151,11 +151,22 @@ internal sealed partial class TransferRun
                     throw new InvalidOperationException("受保护的物品或格位已改变。");
     }
 
+    internal TransitBag? TransitFor(Stack?[] actual)
+    {
+        if(Path.Transit is not {} transit)return null;
+        if(Refreshing && Pending==null)
+            return transit.Refresh(Expected["bag"],actual,TotalConfirmed!=0);
+        transit.Check(actual);
+        return transit;
+    }
+
     // A fresh layout is allowed only at a clean visit boundary. Never use
     // this to explain away an in-flight transfer or a partial batch.
     public bool NeedsAllocation(Dictionary<string,Stack?[]> actual)
     {
         CheckScope(actual);
+        if(TransitFor(actual["bag"])!=null && Refreshing && Pending==null &&
+           !Expected["bag"].SequenceEqual(actual["bag"]))return true;
         if(Path.Quick || Path.Merge!=null || RestockIds!=null && Drift!=PreviewDrift.None)
         {
             if(Path.Merge!=null && TotalConfirmed>0 && Drift!=PreviewDrift.None &&
@@ -187,7 +198,11 @@ internal sealed partial class TransferRun
                 throw new InvalidOperationException("实读后已无法按确认方案合堆。"+allocation.Warnings[0]);
         }
         var stores=Path.Before.Keys.Select(k=>new Store(k,k,actual[k],default)).ToList();
-        var next=TransferPlanner.Build(stores,allocation??new(Path.Goal,[]));
+        var transit=TransitFor(actual["bag"]);
+        var proposal=allocation??new Plan(Path.Goal,[]){Transit=transit,WarehouseSort=Path.WarehouseSort};
+        if(transit!=null && (proposal.Transit==null || !transit.SameAs(proposal.Transit)))
+            throw new InvalidOperationException("续排改变了背包中转保护范围。");
+        var next=TransferPlanner.Build(stores,proposal);
         if(Path.Merge is {} request && (next.Merge==null ||
            next.Merge.Targets.Any(p=>request.Targets.GetValueOrDefault(p.Key)!=p.Value)))
             throw new InvalidOperationException("合堆续排超出已确认的物品或仓库范围。");

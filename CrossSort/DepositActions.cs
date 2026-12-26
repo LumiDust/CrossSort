@@ -38,6 +38,7 @@ public sealed partial class Plugin
     }
     private string? DepositIssue(DepositPick[] rows)
     {
+        if(settings.TransitOnly)return "背包仅中转。请在「整理预览」勾选背包后再指定入库。";
         if(rows.Length==0 || Running)return "请先选择背包格位。";
         foreach(var p in rows)
         {
@@ -47,9 +48,9 @@ public sealed partial class Plugin
                 return $"「{Name(p.Item.Id)}」已设为不放入背包。请全部存入，或先取消该规则。";
             if(p.Target is not {} key)continue;
             if(!Included(key) || key!="bird" && !LookupKeys().Contains(key))
-                return $"请先在仓库分配中勾选「{Label(key)}」。";
+                return $"请先在整理预览中勾选「{Label(key)}」。";
             var live=stores["bag"].Slots[p.Slot]!;
-            if(settings.Strict.Contains(key) && !settings.Assigned(live.Group,key))
+            if(!settings.Accepts(live,key))
                 return $"「{Label(key)}」只收指定分类，无法存入「{Name(live.Id)}」。";
         }
         return null;
@@ -177,7 +178,7 @@ public sealed partial class Plugin
                 else MarkDeposits(chosen.Select(p=>p with{Target=key}).ToArray());
             }
             DropTarget(key);
-            if(ImGui.IsItemHovered())ImGui.SetTooltip(!Included(key)?"未参与整理，请先在仓库分配中勾选":"把左侧物品拖到这里，或选中后点击指定去向");
+            if(ImGui.IsItemHovered())ImGui.SetTooltip(!Included(key)?"未参与整理，请先在整理预览中勾选":"把左侧物品拖到这里，或选中后点击指定去向");
             Same();
         }
         ImGui.NewLine();

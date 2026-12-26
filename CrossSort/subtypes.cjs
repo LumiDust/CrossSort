@@ -2,9 +2,9 @@
 // including when adding a new rule to a category that already has entries.
 // Tests within a category run in declaration order, before its fallback.
 const rules=[]
-const add=(parent,name,match)=>rules.push({parent,name,match})
+const add=(parent,name,match,pattern)=>rules.push({parent,name,match,pattern})
 const byName=(parent,entries)=>{
-  for(const [name,re] of entries)add(parent,name,([,n])=>re.test(n))
+  for(const [name,re] of entries)add(parent,name,([,n])=>re.test(n),re.source)
 }
 const rest=[]
 const fallback=(parent,name)=>rest.push({parent,name,match:()=>true})
@@ -62,7 +62,7 @@ byName(57,[['座椅',/椅|沙发|坐垫|长凳/],['床铺',/床|睡榻/],['柜�
   ['屏风与隔断',/屏风|隔断|隔板|间墙/],['盆栽',/盆栽|花盆|盆景/],['灯具',/灯|烛台|照明/]])
 fallback(57,'其他家具')
 for(const stat of '刚力 耐力 巧力 智力 意力 信力 创火 创冰 创风 创土 创雷 创水 神眼 武略 雄略 刚柔 达识 博识 器识 名匠 魔匠 巨匠 战技 咏唱 惰性 奋起 明目 抗体 强心 兴奋 不屈 昂扬'.split(' '))
-  add(58,stat+'魔晶石',([,n])=>n.startsWith(stat+'魔晶石'))
+  add(58,stat+'魔晶石',([,n])=>n.startsWith(stat+'魔晶石'),'^'+stat+'魔晶石')
 byName(59,[['碎晶',/碎晶/],['水晶',/水晶/],['晶簇',/晶簇/]])
 byName(60,[['暗物质',/暗物质/],['幻象棱晶',/幻象棱晶/],['星光变石',/星光变石/]])
 fallback(60,'其他触媒')

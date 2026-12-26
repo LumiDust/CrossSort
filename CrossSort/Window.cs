@@ -68,7 +68,7 @@ public sealed partial class Plugin
     private void MarkNoBag(IEnumerable<uint> ids,bool enabled,string? target=null)
     {
         var items=ids.ToHashSet();
-        foreach(var id in items)settings.SetNoBag(id,enabled,target??settings.NoBagTargets.GetValueOrDefault(id));
+        foreach(var id in items)settings.SetNoBag(id,enabled,target??settings.HomeFor(id));
         if(enabled)ClearConflictingPicks(items,true);
         Change();
     }
@@ -118,6 +118,7 @@ public sealed partial class Plugin
         {
             ulong who=client.IsLoggedIn?player.ContentId:0;
             if(who!=character) {character=who;Reset(false);opened=who!=0 && settings.OpenOnLogin;}
+            if((!opened || !InRoutes && !InClassic) && depotSelection.Count!=0)ClearDepotSelection();
             if(!opened && !Visible("RetainerList"))sortChoice.Reset();
             if(gearJob is {} gear){Style();DrawGearRun(gear);return;}
             if(native!=null && !Running)
@@ -135,11 +136,12 @@ public sealed partial class Plugin
                 if(production!=null)return;
                 Unstyle();
             }
-            if(!notebook && !opened && (demo || character==0 || !Visible("RetainerList")))
+            if(!notebook && !opened && !HasSuggestion && (demo || character==0 || !Visible("RetainerList")))
             {
                 dragging=0;sortDialog=false;return;
             }
             Style();
+            if(HasSuggestion && !Running && !sortDialog && !gui.GameUiHidden)DrawSuggestion();
             if(!opened && !notebook) {dragging=0;DrawListButtons();return;}
             if(run is {} active && error==""){DrawExecution(active);return;}
             if((tour is {Running:true} || gate!=null) && error==""){DrawTour(tour);return;}
@@ -206,7 +208,7 @@ public sealed partial class Plugin
             var pos=ImGui.GetCursorScreenPos();
             var end=pos+new Vector2(size);
             var x=slots[slot];
-            bool source=view=="bag" && !after && !BagOnlyPreview;
+            bool source=view=="bag" && !after && !BagOnlyPreview && !settings.TransitOnly;
             bool marked=source && deposits.TryGetValue(slot,out var pick) && ValidPick(pick);
             ImGui.InvisibleButton("slot",new Vector2(size));
             bool hover=ImGui.IsItemHovered();
@@ -268,7 +270,12 @@ public sealed partial class Plugin
                     ImGui.TextColored(Gold,$"{Name(x.Id)}   {x.Grade} × {x.Count}   ·   #{x.Id}");
                     Text($"{settings.GroupName(x.Group)}  ›  {Info(x.Id).FamilyName}    {Label(view)} {DepositPick.Position(slot)}");
                     var reason=SourceLabel(Info(x.Id));
+                    if(Info(x.Id).Evidence is {Length:>0} evidence)ImGui.TextDisabled("识别依据 · "+evidence);
                     if(reason!="")ImGui.TextColored(Aqua,reason);
+                    if(settings.ItemHomes.TryGetValue(x.Id,out var home))Hint("单品首选 · "+DestinationLabel(home));
+                    else if(settings.HomeFor(x.Id)==null && settings.PrimaryOf(x.Group) is var destination && destination!="auto")
+                        Hint("分类首选 · "+settings.GroupName(settings.RouteOwner(x.Group))+" → "+DestinationLabel(destination));
+                    else if(section==0 && !quickMode && settings.HomeFor(x.Id)==null && !x.Locked)Hint(ModeLabel(settings.StorageMode));
                     if(settings.NoBag.Contains(x.Id))Hint("不放入背包 · 长期 · "+NoBagLabel(settings.NoBagTargets.GetValueOrDefault(x.Id)));
                     else if(settings.Rules.ContainsKey(x.Id))Hint("留在背包 · 常用");
                     else if(view=="bag")Hint("Shift + 左键加入常用");
@@ -322,6 +329,7 @@ public sealed partial class Plugin
             if(ImGui.BeginPopup("keep"))
             {
                 ImGui.TextColored(Gold,selected.Count>1?$"已选 {selected.Count} 种":Name(focus));
+                if(x!=null)PreferenceMenu(x);
                 bool kept=selected.All(settings.Rules.ContainsKey);
                 bool excluded=selected.All(settings.NoBag.Contains);
                 if(ImGui.MenuItem("留在背包（常用）",view=="bag" && selected.Count==1?"Shift+左键":"",kept,!kept))
@@ -336,34 +344,7 @@ public sealed partial class Plugin
                 ImGui.Separator();
                 if(source && x is {Locked:false} && Ordered("bag"))DepositMenu(slot,x);
                 if(selected.Count==1 && ImGui.MenuItem("查找库存与配方"))LookUp(focus);
-                if(ImGui.BeginMenu("分类组"))
-                {
-                    if(selected.Count==1 && x is {Group:>0})
-                    {
-                        if(ImGui.MenuItem("编辑「"+settings.GroupName(x.Group)+"」"))OpenClass(x.Group);
-                        ImGui.Separator();
-                    }
-                    ImGui.TextDisabled("指定到");
-                    foreach(int id in settings.Priority)
-                    {
-                        if(!settings.Classes[id].Enabled)continue;
-                        ImGui.PushID(id);
-                        if(ImGui.MenuItem(settings.GroupName(id),"",settings.ItemGroups.GetValueOrDefault(focus)==id))
-                        {foreach(var item in selected)settings.AssignItem(item,id);Change();}
-                        ImGui.PopID();
-                    }
-                    ImGui.Separator();
-                    if(ImGui.MenuItem("恢复自动分类"))
-                    {
-                        foreach(var item in selected)
-                        {
-                            settings.AssignItem(item,0);
-                            foreach(var rule in settings.Classes.Values)rule.Excluded.Remove(item);
-                        }
-                        Change();
-                    }
-                    ImGui.EndMenu();
-                }
+                if(selected.Count==1 && x is {Group:>0} && ImGui.MenuItem("高级分类…"))OpenClass(x.Group);
                 ImGui.EndPopup();
             }
             ImGui.PopID();
@@ -385,7 +366,7 @@ public sealed partial class Plugin
             ImGui.TextWrapped("只在该雇员仓内换位。右键可调整分类组。");
             return;
         }
-        if(!BagOnlyPreview && view=="bag" && focusSlot>=0 && stores["bag"].Slots[focusSlot] is {Locked:false} current &&
+        if(!BagOnlyPreview && !settings.TransitOnly && view=="bag" && focusSlot>=0 && stores["bag"].Slots[focusSlot] is {Locked:false} current &&
            current.Id==focus && Ordered("bag"))
         {
             bool marked=deposits.TryGetValue(focusSlot,out var pick) && ValidPick(pick);
@@ -398,11 +379,16 @@ public sealed partial class Plugin
             }
             ImGui.Separator();
         }
-        ImGui.TextDisabled("长期规则 · 同一物品的 HQ 和 NQ");
+        if(selected.Count==1 && settings.ItemHomes.TryGetValue(focus,out var home))
+        {
+            ImGui.TextColored(Gold,"余量优先存到 "+DestinationLabel(home));
+            Flow("取消首选");if(ImGui.SmallButton("取消首选")){SaveHome(selected,null);return;}
+        }
+        ImGui.TextDisabled("背包留存 · 同一物品的 HQ 和 NQ");
         bool excluded=selected.All(settings.NoBag.Contains);
         bool enabled=selected.All(settings.Rules.ContainsKey);
         bool automatic=selected.All(id=>!settings.NoBag.Contains(id) && !settings.Rules.ContainsKey(id));
-        if(ViewTab("自动分配",automatic))
+        if(ViewTab("不限制",automatic))
         {
             foreach(var id in selected){settings.SetNoBag(id,false);settings.Rules.Remove(id);}
             Change();return;
@@ -413,8 +399,8 @@ public sealed partial class Plugin
         if(!enabled)
         {
             if(excluded)NoBagCombo(selected,"首选仓库");
-            ImGui.TextWrapped(excluded?"首选仓满了或不可用时，自动转存到其他参与仓库。选上方「自动分配」取消规则。":
-                automatic?"按分类和仓库空间分配。选择「留在背包」可设置数量、品质和位置。":"已选物品的规则不同，点击上方按钮统一设置。");
+            ImGui.TextWrapped(excluded?"首选仓满了或不可用时，自动转存到其他参与仓库。选「不限制」取消禁放规则。":
+                automatic?"可右键记住优先仓库。选择「留在背包」可设置数量、品质和位置。":"已选物品的规则不同，点击上方按钮统一设置。");
             return;
         }
         var rule=settings.Rules.GetValueOrDefault(focus)??new();

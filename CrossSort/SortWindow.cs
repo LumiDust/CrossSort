@@ -51,7 +51,9 @@ public sealed partial class Plugin
         if(snapshot.Warnings.FirstOrDefault()?.StartsWith("预览未应用")==true){sortIssue=snapshot.Warnings[0];return;}
         List<Store> scope=BagOnlyPreview?[stores["bag"]]:RetainerOnlyPreview?[stores["bag"],stores[view]]:section==6?Scope():PreviewScope();
         bool forecast=!BagOnlyPreview && !RetainerOnlyPreview && section!=6 && (scope.Count>1 || mergeOnly!=null);
-        if(mergeOnly==null && forecast && deposits.Values.Any(p=>!ValidPick(p))){sortIssue="入库格位已变化，请在「本次入库」重新选择。";return;}
+        if(IsCrossMode && settings.TransitOnly && snapshot.Transit==null)
+        {sortIssue="背包仅供中转，请核对所选仓库并更新预览。";return;}
+        if(mergeOnly==null && forecast && !settings.TransitOnly && deposits.Values.Any(p=>!ValidPick(p))){sortIssue="入库格位已变化，请在「本次入库」重新选择。";return;}
         if(scope.Any(s=>(!forecast || s.Key=="bag") && !Ordered(s.Key))){sortIssue="部分仓库尚未取得有效显示顺序，请重新读取。";sortReadFirst=true;return;}
         // Records and the submitted plan are immutable snapshots. No game services run in this worker.
         var allowed=restockIds;
@@ -117,10 +119,22 @@ public sealed partial class Plugin
             else
             {
                 ImGui.TextColored(Gold,restockIds!=null?"只补材料 · 按全部已启用目标取缺口，拆堆余量放回原仓。":
+                    path.Transit!=null?"只整理所选仓库 · 按分类分配并排好仓内顺序。":
                     path.Quick?"仅存背包余量 · 不取出物品，不重排仓库。":
                     BagOnlyPreview?"只移动背包内的整堆物品，不访问雇员或鸟包。":
                     RetainerOnlyPreview?$"只在「{Label(view)}」仓内换位，背包只读。":"全面整理 · 按规则跨仓存取并排列各仓格位。");
                 var steps=path.Visits.SelectMany(x=>x.Moves).ToArray();
+                if(path.Transit!=null)
+                {
+                    int free=path.Before["bag"].Count(x=>x==null);
+                    int trips=path.PickupVisits;
+                    ImGui.TextColored(Aqua,trips==0?"只在仓内移动，无需借用背包空格。":
+                        $"预计分 {trips} 趟取货，最多借用 {free-path.MinimumFree} / {free} 个背包空格，原物品不动。");
+                    if(trips>0 && ImGui.IsItemHovered())ImGui.SetTooltip("每次打开仓库尽量同时存取。满仓或拆堆时会预留必要空格，完成后归还。");
+                    if(deposits.Count>0)Hint($"已暂停 {deposits.Count} 格指定入库，重新勾选背包后生效。");
+                }
+                else if(path.WarehouseSort && path.PickupVisits>1)
+                    Hint($"预计分 {path.PickupVisits} 趟取货，按可用空格安排每趟存取。");
                 if(path.HasDeposits)
                 {
                     var marked=steps.Where(s=>s.Pick!=null).ToArray();
@@ -132,6 +146,12 @@ public sealed partial class Plugin
                     ImGui.EndChild();
                 }
                 int cross=steps.Count(x=>x.From.Key!=x.To.Key);
+                if(path.WarehouseSort && !path.Quick && restockIds==null)
+                {
+                    int saved=path.Before.Sum(k=>k.Value.Count(x=>x!=null))-path.Goal.Sum(k=>k.Value.Count(x=>x!=null));
+                    string gain=saved>0?$"预计腾出 {saved} 格":saved<0?$"预计多占 {-saved} 格":"总占用不变";
+                    Hint($"{ModeLabel(settings.StorageMode)}    {gain}    单品首选 {settings.ItemHomes.Count+settings.NoBagTargets.Count} 种");
+                }
                 Text($"共 {path.Count} 步     跨仓 {cross}     仓内 {steps.Length-cross}     背包最少空 {path.MinimumFree} 格");
                 bool fromPreview=CanUsePreview(path);
                 bool bellOpen=BellOpen();
@@ -172,7 +192,7 @@ public sealed partial class Plugin
                     int put=steps.Count(m=>m.To.Key==key && m.From.Key!=key);
                     int times=path.Visits.Count(v=>v.Key==key);
                     ImGui.SameLine(285*Scale);
-                    if(key=="bag")ImGui.TextDisabled("随身");
+                    if(key=="bag")ImGui.TextDisabled(path.Transit!=null?"仅中转":"随身");
                     else ImGui.TextColored(times>1?Amber:Aqua,times==0?"无需打开":$"打开 {times} 次");
                     ImGui.SameLine(386*Scale);
                     if(RetainerOnlyPreview && key=="bag")ImGui.TextDisabled("只读核对");
@@ -195,10 +215,10 @@ public sealed partial class Plugin
                 if(path.Count>100) ImGui.TextColored(Amber,"本次步骤较多，可能需要数分钟或更长时间。");
                 if(restockIds==null && !path.Quick && path.Before.ContainsKey("bird"))
                 {
-                    foreach(var id in settings.Priority.Where(i=>settings.Assigned(i,"bird") && !settings.Overflow.ContainsKey(i) && settings.Classes[i].Enabled))
+                    foreach(var id in settings.Priority.Where(i=>settings.RouteOwner(i)==i && settings.Assigned(i,"bird") && !settings.HasOverflow(i) && settings.Active(i)))
                     {
-                        int total=path.Goal.Values.Sum(a=>a.Count(x=>x?.Group==id));
-                        int placed=path.Goal["bird"].Count(x=>x?.Group==id);
+                        int total=path.Goal.Where(p=>path.Transit==null || p.Key!="bag").Sum(p=>p.Value.Count(x=>x!=null && settings.RouteOwner(x.Group)==id));
+                        int placed=path.Goal["bird"].Count(x=>x!=null && settings.RouteOwner(x.Group)==id);
                         ImGui.TextColored(total==0 || placed<total?Amber:Aqua,
                             $"{settings.GroupName(id)}    鸟包 {placed} 格   其他仓库 {total-placed} 格"+(total==0?"   未命中，请检查规则":""));
                     }
@@ -260,11 +280,21 @@ public sealed partial class Plugin
             {
                 var visits=job.Path.Visits;
                 string next=job.Visit+1<visits.Count?$"    下一站  {Label(visits[job.Visit+1].Key)}":"    最后一段";
+                if(job.Path.Transit!=null)
+                {
+                    int take=job.Current.Moves.Count(m=>m.From.Key!="bag" && m.To.Key=="bag");
+                    int store=job.Current.Moves.Count(m=>m.From.Key=="bag" && m.To.Key!="bag");
+                    next=$"    取 {take} · 存 {store}"+next;
+                }
                 ImGui.TextColored(Gold,$"第 {job.Visit+1} / {visits.Count} 段    {Label(job.Current.Key)}    {job.Index} / {job.Current.Moves.Count} 步"+next);
             }
             if(job.Recovering)ImGui.TextDisabled(job.Path.Merge!=null?"仅按已确认的物品、品质与目标重算合堆步骤。":job.Drift==PreviewDrift.None?
                 "按原范围和目标续排，恢复后逐步核对。点击停止可取消。":"发现库存变化，按原范围与分类规则重新规划。点击停止可取消。");
-            else ImGui.Checkbox("批量移动",ref job.Fast);
+            else
+            {
+                ImGui.Checkbox("批量移动",ref job.Fast);
+                if(ImGui.IsItemHovered())ImGui.SetTooltip("仅控制一次发送几步独立操作。按背包空格分批中转始终自动执行。");
+            }
             if(!job.Recovering && job.Fast)
             {
                 BatchSize(ref job.Width);
@@ -276,7 +306,9 @@ public sealed partial class Plugin
                 Text(t.Current!=null?$"{t.Current.Name}    {step}    {t.ReadCount} / {t.Queue.Count}":t.WaitingForList?step:bellSession.Message);
             }
             if(gate==null && tour?.WaitingForList!=true)ImGui.TextWrapped(job.Description);
-            ImGui.TextDisabled("请勿操作游戏库存。设置从下一批生效，停止时已发送的操作仍可能完成。");
+            ImGui.TextDisabled(job.Path.Transit!=null?
+                "背包仅中转。请勿操作库存，中途停止可能有物品暂留背包。":
+                "请勿操作游戏库存。设置从下一批生效，停止时已发送的操作仍可能完成。");
         }
         finally { ImGui.End(); }
     }

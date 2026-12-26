@@ -40,6 +40,12 @@ public sealed partial class Plugin
     }
     private void DepositList(Stack?[] bag)
     {
+        if(settings.TransitOnly)
+        {
+            ImGui.TextWrapped($"已暂停 {deposits.Count} 格入库。请在「整理预览」重新勾选背包后继续。");
+            if(deposits.Count>0 && Button("清除本次入库"))ClearDeposits();
+            return;
+        }
         ImGui.TextWrapped("勾选格位，点击「数量与仓库」批量修改。也可按住 Ctrl 多选左侧物品，拖到下方仓库。");
         DepositTargets();
         if(deposits.Count==0)onlyMarked=false;
