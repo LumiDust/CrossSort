@@ -5,6 +5,67 @@ namespace CrossSort;
 public sealed partial class Plugin
 {
     private readonly HashSet<int> foldedGroups=[];
+    private int deleteGroup;
+    private bool openGroupDelete;
+    private static string KindLabel(int id,ClassRule rule)=>id<1000?"固定预设":rule.AfterPreset?"自定义 · 满仓补位":"自定义 · 优先";
+
+    private bool PickPrecedence(ClassRule rule)
+    {
+        int mode=rule.AfterPreset?1:0;
+        Flow(217*Scale);Text("匹配顺序");Same();ImGui.SetNextItemWidth(148*Scale);
+        bool changed=ImGui.Combo("##precedence",ref mode,["优先于固定预设","固定预设满仓补位"],2);
+        if(changed)rule.AfterPreset=mode==1;
+        if(ImGui.IsItemHovered())ImGui.SetTooltip("优先：同时命中时使用本组。\n补位：先按固定预设存放，剩余再进本组。\n只命中本组时直接使用本组。");
+        return changed;
+    }
+    private void GroupMenu(int id,ShelfProposal? draft=null)
+    {
+        var o=draft?.Rules??settings;
+        ImGui.TextDisabled(KindLabel(id,o.Classes[id]));
+        if(id>=1000)
+        {
+            bool after=o.Classes[id].AfterPreset;
+            if(draft==null && ImGui.MenuItem(after?"改为优先于预设":"改为满仓补位"))
+            {settings.Classes[id].AfterPreset=!after;Change();}
+            if(ImGui.MenuItem("删除自定义组…")){deleteGroup=id;openGroupDelete=true;}
+        }
+        else if(ImGui.BeginMenu("从仓库移出"))
+        {
+            foreach(string key in LookupKeys().Prepend("bag").Append("bird"))
+            {
+                bool removed=o.Avoids(id,key);
+                if(ImGui.MenuItem(SpaceLabel(key)+(removed?" · 已排除":"")+"###remove"+key,"",false,!removed))
+                {
+                    if(draft!=null)draft.Remove(id,key);
+                    else ToggleShelfExclusion(id,key,true);
+                }
+            }
+            ImGui.EndMenu();
+        }
+        ImGui.Separator();
+    }
+    private void ConfirmDeleteGroup()
+    {
+        if(deleteGroup<1000 || !settings.Classes.ContainsKey(deleteGroup))return;
+        const string title="删除自定义组###deleteCustom";
+        if(openGroupDelete){ImGui.OpenPopup(title);openGroupDelete=false;}
+        if(!ImGui.BeginPopupModal(title,ImGuiWindowFlags.AlwaysAutoResize))return;
+        bool blocked=settings.Priority.Any(i=>settings.ParentOf(i)==deleteGroup);
+        ImGui.TextColored(Gold,settings.GroupName(deleteGroup));
+        Text(blocked?"请先移走或删除此组的子组。":"从所有仓库删除此组及其单品指定，物品将按其余规则重新分类。");
+        Text("立即保存分类更改，游戏物品不会移动。");
+        ImGui.BeginDisabled(blocked);bool confirm=Button("确认删除");ImGui.EndDisabled();Same();
+        bool cancel=Button("取消");
+        if(confirm && !blocked)
+        {
+            shelfProposal?.Forget(deleteGroup);
+            settings.RemoveClass(deleteGroup);ClearDepotSelection();ClearSuggestion();
+            if(editingGroup==deleteGroup)editingGroup=settings.Priority.First(i=>settings.ParentOf(i)==0);
+            Change();ShelfNotice("已删除自定义组，物品已重新分类。");
+        }
+        if(confirm || cancel){deleteGroup=0;ImGui.CloseCurrentPopup();}
+        ImGui.EndPopup();
+    }
     private readonly HashSet<ClassSource> expandedSources=[];
     private void CollapseClasses()
     {
@@ -107,7 +168,7 @@ public sealed partial class Plugin
             }
             else
             {
-                bool on=node.Selected(edit!);
+                bool on=node.Checked(edit!);
                 if(ImGui.Checkbox(node.Name+"###source",ref on))
                 {node.Select(edit!,on);if(draftChanged==null)Change();else draftChanged();}
             }
@@ -152,7 +213,7 @@ public sealed partial class Plugin
         void Render(int parent,int depth)
         {
             int i=0;
-            foreach(int id in children[parent])
+            foreach(int id in children[parent].OrderByDescending(i=>i>=1000))
             {
                 i++;
                 if(!visible.Contains(id))continue;
@@ -173,16 +234,20 @@ public sealed partial class Plugin
                 }
                 else ImGui.SetCursorPosX(left+ImGui.GetFrameHeight()+ImGui.GetStyle().ItemSpacing.X);
                 string title=$"{i}   {settings.GroupName(id)}";
+                if(id>=1000)ImGui.PushStyleColor(ImGuiCol.Text,Aqua);
                 if(ImGui.Selectable(title+"###class",id==editingGroup))OpenClass(id);
-                if(ImGui.IsItemHovered())ImGui.SetTooltip(settings.GroupPath(id)+"   ·   "+used.GetValueOrDefault(id)+" 格（含子组）\n右键可直接指定仓库");
-                if(ImGui.BeginPopupContextItem("##destinations"))
-                {
-                    ImGui.TextColored(Gold,settings.GroupPath(id));DestinationMenu(id);ImGui.EndPopup();
-                }
+                if(id>=1000)ImGui.PopStyleColor();
+                if(ImGui.IsItemHovered())ImGui.SetTooltip(settings.GroupPath(id)+"   ·   "+used.GetValueOrDefault(id)+" 格（含子组）\n"+
+                    (id>=1000?"右键管理优先度或删除自定义组":"右键调整去向或从仓库移出"));
+                if(ImGui.IsItemClicked(ImGuiMouseButton.Right))ImGui.OpenPopup("##destinations");
                 ImGui.SetCursorPosX(left+ImGui.GetFrameHeight()+ImGui.GetStyle().ItemSpacing.X);
                 string dest=!rule.Enabled?"已停用":!settings.Active(id)?"上级未启用细分":
                     (rule.FollowParent?"随上级 · ":"")+DestinationLabel(id);
-                ImGui.TextDisabled($"{dest}   ·   {used.GetValueOrDefault(id)} 格");
+                ImGui.TextDisabled($"{KindLabel(id,rule)} · {dest} · {used.GetValueOrDefault(id)} 格");
+                if(ImGui.BeginPopupContextItem("##destinations"))
+                {
+                    ImGui.TextColored(Gold,settings.GroupPath(id));GroupMenu(id);DestinationMenu(id);ImGui.EndPopup();
+                }
                 ImGui.PopID();
                 if(open && hasChildren)Render(id,depth+1);
             }

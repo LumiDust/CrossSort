@@ -25,8 +25,14 @@ internal sealed class ClassSource
         subs.Contains(f.Sub) || f.Form!=0 && subs.Contains(f.Form);
     public bool Selected(ClassRule r)=>Type!=0?r.Types.Contains(Type):Sub!=0?
         r.Subs.Contains(Sub) || Sub==Groups.UltimateSub && r.Ultimate:r.Branches.Contains(Branch);
+    internal bool Checked(ClassRule r)=>Selected(r) ||
+        RelicWeapons.Branch(Sub) is {} owner && r.Branches.Contains(owner);
     public void Select(ClassRule r,bool on)
     {
+        if(Branch is RelicWeapons.Originals or RelicWeapons.Replicas)
+            r.Subs.ExceptWith(subs);
+        if(RelicWeapons.Branch(Sub) is {} owner && r.Branches.Remove(owner))
+            r.Subs.UnionWith(Branches[owner].subs);
         if(Type!=0){if(on)r.Types.Add(Type);else r.Types.Remove(Type);}
         else if(Sub==Groups.UltimateSub)
         {
@@ -58,6 +64,8 @@ internal sealed class ClassSource
         static bool Duty(int id)=>id is >=172 and <=178 or 180 or 208;
         return [
             new("装备","gear",children:[
+                new("肝武本体（含盾）",RelicWeapons.Originals,children:Subs(-3)),
+                new("肝武复制品（含哑光）",RelicWeapons.Replicas,children:Subs(-4)),
                 new("副本装备","duty",children:Subs(-1,Duty)),
                 new("制作与兑换装备","exchange",children:Subs(-1,i=>!Duty(i))),
                 new("武器与盾","weapons",children:Types(Groups.Weapons.Contains)),
@@ -142,9 +150,11 @@ public sealed partial class Options
     // Postorder keeps each family contiguous for the planner. Top-level and
     // sibling order are the user's priorities. A parent only takes the remainder.
     private Dictionary<int,int[]>? childIndex;
+    private int[]? customIndex;
     internal void OrderTree()
     {
         childIndex=null;
+        customIndex=Priority.Where(i=>i>=1000).ToArray();
         if(!Priority.Any(i=>ParentOf(i)!=0))return;
         var children=Priority.ToLookup(ParentOf);
         childIndex=children.ToDictionary(c=>c.Key,c=>c.ToArray());
@@ -155,6 +165,7 @@ public sealed partial class Options
         }
         Visit(0);
         Priority=ordered;
+        customIndex=ordered.Where(i=>i>=1000).ToArray();
     }
     internal void NormalizeTree()
     {

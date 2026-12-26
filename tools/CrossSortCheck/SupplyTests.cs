@@ -83,7 +83,8 @@ internal static class SupplyTests
             var one=new Store("A","A",[M(302)],default);
             prefs.Routes[6]="A";
             var swapped=Planner.Build([S("bag",M(300,5)),one],prefs,N);
-            test(Sum(swapped,"A",300)==5 && Sum(swapped,"bag",302)==1,"no-bag reserves space in full flexible store");
+            test(swapped.Warnings.Any(w=>w.StartsWith("预览未应用") && w.Contains("背包只留原有余量")) &&
+                Sum(swapped,"A",302)==1 && Sum(swapped,"bag",300)==5,"no-bag cannot evict unrelated stock into the bag");
             prefs.Strict.Add("A");prefs.Routes[6]="bag";
             var restricted=Planner.Build([S("bag",M(300,5)),one],prefs,N);
             test(restricted.Warnings[0].StartsWith("预览未应用") && Sum(restricted,"bag",300)==5 &&
@@ -478,9 +479,12 @@ internal static class SupplyTests
         var cold=M(661);var handy=M(660,10);var fixedBird=M(662) with {Group=7};
         var full=new Store("A","A",[handy],default);
         var flexible=new Options{Routes=new(){{6,"A"},{7,"bird"}},Handy=[660]};
-        var q=Planner.Build([S("bag",cold),full,S("bird",fixedBird)],flexible,N);
-        test(q.Result["A"][0]==cold && q.Result["bag"][0]==handy && q.Result["bird"][0]==fixedBird,
-            "marked overflow kept handy while bird assignment survives");
+        var q=Planner.Build([S("bag",cold),full,new Store("bird","bird",[fixedBird],default)],flexible,N);
+        test(q.Result["A"][0]==handy && q.Result["bag"][0]==cold && q.Result["bird"][0]==fixedBird && q.WarehouseSort,
+            "handy overflow does not withdraw extra stock or displace the bird assignment");
+        var availableBird=Planner.Build([S("bag",cold),full,S("bird")],new Options{Routes=new(){{6,"A"}}},N);
+        test(availableBird.Result["bag"].All(x=>x==null) && availableBird.Result["bird"].Contains(cold) &&
+            availableBird.Result["A"][0]==handy,"bag fallback tries free unassigned bird slots first");
         flexible.Strict.Add("A");
         test(Planner.Build([S("bag",cold),full],flexible,N).Result["A"][0]==handy,"strict destination never used for fallback exchange");
         var cleared=Planner.Build([S("bag",cold),S("A"),S("bird",handy)],new(),N);

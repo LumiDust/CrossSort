@@ -40,7 +40,10 @@
     <Compile Include="../../CrossSort/DepotTree.cs" Link="DepotTree.cs"/>
     <Compile Include="../../CrossSort/DepotSelection.cs" Link="DepotSelection.cs"/>
     <Compile Include="../../CrossSort/Distribution.cs" Link="Distribution.cs"/>
+    <Compile Include="../../CrossSort/ShelfAnalysis.cs" Link="ShelfAnalysis.cs"/>
+    <Compile Include="../../CrossSort/ShelfProposal.cs" Link="ShelfProposal.cs"/>
     <Compile Include="../../CrossSort/LiveRules.cs" Link="LiveRules.cs"/>
+    <Compile Include="../../CrossSort/RelicWeapons.cs" Link="RelicWeapons.cs"/>
     <Compile Include="../../CrossSort/SortingPresets.cs" Link="SortingPresets.cs"/>
     <Compile Include="../../CrossSort/BellScan.cs" Link="BellScan.cs"/>
     <Compile Include="../../CrossSort/ManualWatch.cs" Link="ManualWatch.cs"/>

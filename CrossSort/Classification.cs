@@ -9,6 +9,8 @@ public sealed class ClassRule
     public int Parent {get;set;}
     public bool UseChildren {get;set;}=true;
     public bool FollowParent {get;set;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AfterPreset {get;set;}
     // A placement preference only. It never changes classification priority.
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool ReserveSpace {get;set;}
@@ -114,6 +116,13 @@ public sealed partial class Options
             InlineNoteMigrated=true;
         }
         bool tree=InitialGroups.HasTree(this);
+        // Older trees already have sword, shield etc. Add the new series
+        // ahead of those general matches, retaining all existing sibling order.
+        if(tree && !Classes.ContainsKey(RelicWeapons.OriginalGroup))
+        {
+            int first=Priority.FindIndex(i=>ParentOf(i)==152 && i<1000);
+            if(first>=0)Priority.InsertRange(first,[RelicWeapons.OriginalGroup,RelicWeapons.ReplicaGroup]);
+        }
         IEnumerable<int> builtins=tree?InitialGroups.Nodes.Keys:Enumerable.Range(1,Groups.Names.Length-1);
         Priority=Priority.Concat(builtins).Concat(Classes.Keys)
             .Where(i=>Builtin(i) || tree && InitialGroups.Known(i) || i>=1000 && Classes.ContainsKey(i)).Distinct().ToList();
@@ -139,8 +148,9 @@ public sealed partial class Options
     internal void RemoveClass(int group)
     {
         if(!InitialGroups.Known(group) && Priority.Any(id=>ParentOf(id)==group))return;
+        RecommendedRoutes.Remove(group);
         if(InitialGroups.Known(group))Classes[group]=new(){Parent=ParentOf(group),FollowParent=Classes[group].FollowParent};
-        else {Priority.Remove(group);Classes.Remove(group);Routes.Remove(group);Overflow.Remove(group);RouteModes.Remove(group);}
+        else {Priority.Remove(group);Classes.Remove(group);Routes.Remove(group);Overflow.Remove(group);RouteModes.Remove(group);AvoidStores.Remove(group);}
         OrderTree();
         foreach(var id in ItemGroups.Keys.Where(id=>ItemGroups[id]==group).ToArray())ItemGroups.Remove(id);
     }
@@ -149,6 +159,22 @@ public sealed partial class Options
         if(group==0){ItemGroups.Remove(id);return;}
         if(!Classes.TryGetValue(group,out var r))return;
         r.Excluded.Remove(id);ItemGroups[id]=group;
+    }
+    // One explicit item binding, shared by both grades and all stores.
+    // A supplementary group still observes the normal preset-first policy.
+    internal IEnumerable<int> CustomGroups()=>Priority.Where(g=>g>=1000 && Classes.ContainsKey(g));
+    internal int BindCustomItems(IEnumerable<uint> ids,int group)
+    {
+        if(group!=0 && (group<1000 || !Classes.ContainsKey(group) || !Active(group)))return 0;
+        int changed=0;
+        foreach(uint id in ids.Distinct().ToArray())
+        {
+            int prior=ItemGroups.GetValueOrDefault(id);
+            if(id==0 || (group==0?prior<1000:prior==group && !Classes[group].Excluded.Contains(id)))continue;
+            AssignItem(id,group);
+            changed++;
+        }
+        return changed;
     }
     internal void ExcludeItem(uint id,int group)
     {
@@ -165,10 +191,56 @@ public sealed partial class Options
     internal int Classify(ItemFacts item,bool hq)
     {
         if(ItemGroups.TryGetValue(item.Id,out int forced) && Classes.TryGetValue(forced,out var r)
-           && Active(forced) && !r.Excluded.Contains(item.Id))return forced;
+           && Active(forced) && !r.Excluded.Contains(item.Id))
+        {
+            if(forced>=1000 && r.AfterPreset)
+            {
+                int original=PresetMatch(item,hq);
+                if(original!=0)return original;
+            }
+            return forced;
+        }
+        // Give a user-defined exception precedence even if its parent is
+        // below a matching preset in the tree. Parent filters still apply.
+        int later=0;
+        foreach(int id in customIndex??Priority.Where(i=>i>=1000))
+        {
+            if(!MatchesGroup(id,item,hq))continue;
+            if(!Classes[id].AfterPreset)return id;
+            if(later==0)later=id;
+        }
+        int preset=PresetMatch(item,hq);
+        return preset==0?later:preset;
+    }
+    private int PresetMatch(ItemFacts item,bool hq)
+    {
         if(childIndex!=null)return MatchBranch(0,item,hq);
-        foreach(int id in Priority)if(MatchesGroup(id,item,hq))return id;
+        foreach(int id in Priority)if(id<1000 && MatchesGroup(id,item,hq))return id;
         return 0;
+    }
+
+    // Supplementary groups are per item and quality, not extra warehouses
+    // for every member of a preset. A forced item classification wins.
+    internal IEnumerable<string> Supplements(Stack item,ItemFacts? facts)
+    {
+        foreach(int id in SupplementGroups(item,facts))
+            foreach(var key in Destinations(id))
+                if(!Avoids(item.Group,key) && !Assigned(item.Group,key))yield return key;
+    }
+    internal IEnumerable<int> SupplementGroups(Stack item,ItemFacts? facts)
+    {
+        if(facts==null || item.Group>=1000 && Classes.GetValueOrDefault(item.Group)?.AfterPreset!=true)yield break;
+        if(ItemGroups.TryGetValue(item.Id,out int forced) && Classes.TryGetValue(forced,out var rule) &&
+            Active(forced) && !rule.Excluded.Contains(item.Id))
+        {
+            if(forced!=item.Group && forced>=1000 && rule.AfterPreset)yield return forced;
+            yield break;
+        }
+        foreach(int id in customIndex??Priority.Where(i=>i>=1000))
+        {
+            if(id==item.Group || !Classes[id].AfterPreset || !MatchesGroup(id,facts,item.Hq))continue;
+            yield return id;
+        }
     }
     // Check a parent once. Unrelated branches never scan their hundreds of leaves.
     private int MatchBranch(int parent,ItemFacts item,bool hq)
@@ -176,6 +248,7 @@ public sealed partial class Options
         if(!childIndex!.TryGetValue(parent,out var children))return 0;
         foreach(int id in children)
         {
+            if(id>=1000)continue;
             var rule=Classes[id];
             var node=rule.Preset?InitialGroups.Nodes.GetValueOrDefault(id):null;
             if(!rule.Matches(item,hq,node!=null && node.Match(item,hq),node!=null))continue;

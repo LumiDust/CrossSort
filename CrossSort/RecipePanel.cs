@@ -364,11 +364,12 @@ public sealed partial class Plugin
             (g.First().Included?"":" (范围外)"));
         ImGui.TableNextRow();ImGui.TableNextColumn();
         ImGui.PushID((int)id);
-        StockIcon(id);
+        StockIcon(id,"note");
         if(ImGui.Selectable(Name(id)+"###part")){Open();LookUp(id);}
         if(ImGui.IsItemHovered())ImGui.SetTooltip($"{Name(id)}    点击查找库存\n"+
             $"{(rule==null?"不限品质":Grades[(int)rule.Quality])}    预计取 HQ {d.Hq} / NQ {d.Nq}"+
             (rule?.Refill==false?"    禁止补充":""));
+        ItemGroupPopup(id,"note");
         ImGui.PopID();
         ImGui.TableNextColumn();Text(need.ToString());
         ImGui.TableNextColumn();ImGui.TextColored(d.Bag>=need?Aqua:Gold,d.Bag.ToString());

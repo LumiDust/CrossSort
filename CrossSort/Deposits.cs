@@ -49,16 +49,16 @@ internal static class Deposits
             if(!pick.ValidAmount)return Abort($"「{name(pick.Item.Id)}」的入库数量无效。");
             var source=bag[pick.Slot]!;
             var x=source with{Count=pick.Amount};
-            var targets=settings.Destinations(x.Group).ToList();
+            var targets=settings.Destinations(x.Group).Concat(settings.Supplements(x,facts?.Invoke(x.Id))).Distinct().ToList();
             if(settings.HomeFor(x.Id) is {} home)targets.Insert(0,home);
             if(pick.Target is {} chosen)
             {
                 if(chosen=="bag" || !state.ContainsKey(chosen))return Abort($"「{name(x.Id)}」指定的仓库未参与整理。");
-                if(!settings.Accepts(x,chosen))return Abort($"指定仓库只收指定分类，无法存入「{name(x.Id)}」。");
+                if(!settings.Accepts(x,chosen,facts?.Invoke(x.Id)))return Abort($"指定仓库不接收「{name(x.Id)}」，请检查不放入规则和只收指定组。");
                 if(x.Unique && state[chosen].Any(y=>y?.Id==x.Id))return Abort($"指定仓库已有唯一物品「{name(x.Id)}」。");
             }
             var options=scope.Where(s=>s.Key!="bag" && (pick.Target==null || pick.Target==s.Key) &&
-                    settings.Accepts(x,s.Key) &&
+                    settings.Accepts(x,s.Key,facts?.Invoke(x.Id)) &&
                     (!x.Unique || !state[s.Key].Any(y=>y?.Id==x.Id)))
                 .OrderBy(s=>targets.Contains(s.Key)?targets.IndexOf(s.Key):int.MaxValue).ThenBy(s=>s.Key=="bird")
                 .ThenByDescending(s=>state[s.Key].Any(y=>y?.Id==x.Id && y.Hq==x.Hq)).ToArray();
@@ -103,7 +103,7 @@ internal static class Deposits
         if(quick)return QuickStorage.Build(scope,settings,name,state,start,held,recipes,facts);
         foreach(var c in held)state[c.Key][c.Slot]=state[c.Key][c.Slot]! with{Locked=true};
         var kept=held.Where(c=>c.Key=="bag").Select(c=>c.Slot).ToHashSet();
-        var body=Planner.Build(scope.Select(s=>s with{Slots=state[s.Key]}).ToList(),settings,name,facts,original,recipes,kept);
+        var body=Planner.Build(scope.Select(s=>s with{Slots=state[s.Key]}).ToList(),settings,name,facts,original??before["bag"],recipes,kept);
         if(body.Warnings.Any(w=>w.StartsWith("预览未应用")))return new(before,body.Warnings);
         var final=Schedule.Copy(body.Result);
         foreach(var c in held)final[c.Key][c.Slot]=final[c.Key][c.Slot]! with{Locked=false};
@@ -114,7 +114,7 @@ internal static class Deposits
             if(packed.Warnings.Count!=0)return new(before,packed.Warnings);
             final[key]=packed.Result[key];
         }
-        return new(final,body.Warnings){Deposits=new(start,held,body.Result)};
+        return new(final,body.Warnings){Deposits=new(start,held,body.Result),BagKeeps=body.BagKeeps};
     }
 }
 

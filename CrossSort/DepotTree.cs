@@ -58,15 +58,16 @@ internal sealed class DepotTree
 
     // A parent summarizes the space reserved by its own routing policy.
     // Children with another destination have their own counters.
-    internal Dictionary<int,int> Counts(Stack?[]? slots)
+    internal Dictionary<int,int> Counts(Stack?[]? slots,Func<Stack,int>? placed=null)
     {
         Dictionary<int,int> counts=[];
         if(slots==null)return counts;
         foreach(var item in slots)
         {
             if(item==null)continue;
-            int owner=rules.RouteOwner(item.Group);
-            for(int id=item.Group;id!=0;id=rules.ParentOf(id))
+            int group=placed?.Invoke(item)??item.Group;
+            int owner=rules.RouteOwner(group);
+            for(int id=group;id!=0;id=rules.ParentOf(id))
             {
                 counts[id]=counts.GetValueOrDefault(id)+1;
                 if(id==owner)break;

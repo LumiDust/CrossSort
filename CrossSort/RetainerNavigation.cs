@@ -169,7 +169,7 @@ public sealed partial class Plugin
             foreach(var (key,store) in staged)note.Verified[key]=store;
         }
         EndTour();requiresRead=false;
-        dirty=true;if(section!=6 && section!=SpacePage && !EquipmentPage)section=0;page=0;view=section==0?FirstSortStore():"bag";status=detail="";
+        dirty=true;if(section!=1 && section!=6 && section!=SpacePage && !EquipmentPage)section=0;page=0;view=section==0?FirstSortStore():"bag";status=detail="";
         noticePage=section;
         tourNotice=$"读取完成   ·   已更新 {readSummary}   ·   {DateTime.Now:HH:mm:ss}";
         log.Information("CrossSort "+tourNotice);

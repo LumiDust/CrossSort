@@ -103,7 +103,7 @@ public sealed partial class Plugin
             Flow("排除");if(ImGui.SmallButton("排除"))ApplySelection(group,1);
             Flow("取消指定");if(ImGui.SmallButton("取消指定"))ApplySelection(group,2);
         }
-        else {Flow(290*Scale);ImGui.TextDisabled("悬停看去向   Ctrl 多选   右键调整   橙框为另放");}
+        else {Flow(290*Scale);ImGui.TextDisabled("悬停看去向   Ctrl 多选   右键分组   橙框为另放");}
         IEnumerable<uint> all=known.Select(g=>g.Key);
         IEnumerable<uint> ids=classView switch
         {
@@ -178,6 +178,7 @@ public sealed partial class Plugin
                 if(ImGui.BeginPopupContextItem("actions"))
                 {
                     Text(classPicked.Count>1?$"已选 {classPicked.Count} 种":Name(id));
+                    ItemGroupMenu(classPicked);
                     if(ImGui.MenuItem("指定到本组"))ApplySelection(group,0);
                     if(ImGui.MenuItem("从本组排除"))ApplySelection(group,1);
                     if(ImGui.MenuItem("取消本组指定"))ApplySelection(group,2);

@@ -31,7 +31,7 @@ internal sealed class LiveRules(Func<uint,ItemFood?> food,Func<IEnumerable<Recip
         (350,45,"烹饪用水与饮品"),(351,45,"食用油与酱料"),(352,63,"活动票券"),
         (353,61,"友好部族委托"),(354,61,"古武任务物品"),(355,61,"特殊战场道具"),
         (356,56,"装备改良部件"),(357,61,"传送优惠券"),(358,56,"工房船体骨架"),
-        (359,-1,"图腾兑换装备（难度待核对）")];
+        (359,-1,"图腾兑换装备（难度待核对）"),..RelicWeapons.Sources];
 
     // Share the generator's material/food/furniture rules with the live path.
     // Only run them for items missing from the bundled index, once per ID.
@@ -159,6 +159,10 @@ internal sealed class LiveRules(Func<uint,ItemFood?> food,Func<IEnumerable<Recip
         };
         if(equip)
         {
+            int relic=RelicWeapons.Identify(row,n);
+            if(relic!=0)
+                return f with {LiveGroup=2,Sub=relic,Evidence=RelicWeapons.Replica(relic)?
+                    "国服肝武复制品系列":"国服武器说明与任务阶段编号"};
             if(indexed || row.ClassJobCategory.ValueNullable is not {} job || row.ClassJobCategory.RowId==0)return f;
             bool crafter=job.CRP||job.BSM||job.ARM||job.GSM||job.LTW||job.WVR||job.ALC||job.CUL||job.MIN||job.BTN||job.FSH;
             int group=job.ADV || crafter && (job.GLA||job.PLD||job.MRD||job.WHM)?4:crafter?3:2;

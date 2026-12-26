@@ -14,6 +14,9 @@ public sealed partial class Plugin
     private void ResetDistribution()
     {
         distribution=null;autoImpact=null;boardQuery=boardStore="";boardDetail=boardTab=trialGroup=0;
+        shelfReport=previousAnalysis=null;shelfSaved=moreOffers=shelfRequested=false;showOffers=true;
+        shelfQuery=shelfMessage=analysisResult="";analysisSerial=0;shelfEdits.Clear();
+        shelfProposal=null;proposalSource=null;openGroupDelete=false;deleteGroup=0;
         specialDraft=null;routeTrial=null;classicView=advancedRoutes=false;placementId=0;showEmptyPins=false;
     }
     private Distribution BoardData()

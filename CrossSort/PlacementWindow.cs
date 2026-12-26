@@ -201,6 +201,7 @@ public sealed partial class Plugin
             entry.Before.Any(p=>entry.After.GetValueOrDefault(p.Key)!=p.Value));
         var text=changed?Locations(entry.Before)+" → "+Locations(entry.After):Locations(entry.After);
         pen.AddText(start+new Vector2(0,line+4*Scale),ImGui.GetColorU32(changed?Aqua:Rgb(colors.Muted)),FitDepotLabel(text,room));
-        if(hover)ImGui.SetTooltip(title+"\n"+text+"\n点击查找库存和配方");
+        if(hover)ImGui.SetTooltip(title+"\n"+text+"\n点击查找库存和配方，右键加入自定义分组");
+        ItemGroupPopup(entry.Id,entry.Hq?"placementHQ":"placementNQ");
     }
 }

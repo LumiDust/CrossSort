@@ -14,7 +14,10 @@ internal static class QuickStorage
             SupplyTree.Calculate(new StockIndex(scope,_=>true),rules,recipes??new());
         if(supplies.Error!="")return new(scope.ToDictionary(s=>s.Key,s=>s.Slots),["预览未应用，"+supplies.Error]);
         var amounts=Movable(bag,rules,held,supplies);
-        return DepositAll(scope,rules,name,state,moves,held,facts,notes,supplies,amounts);
+        var keeps=bag.Select((x,i)=>(x,i)).Where(p=>p.x is {Locked:false} item && amounts[p.i]<item.Count &&
+            (rules.Rules.ContainsKey(item.Id) || supplies.Needs.ContainsKey(item.Id)))
+            .Select(p=>(p.x!.Id,p.x.Hq)).ToHashSet();
+        return DepositAll(scope,rules,name,state,moves,held,facts,notes,supplies,amounts) with {BagKeeps=keeps};
     }
 
     internal static int[] Movable(Stack?[] bag,Options rules,HashSet<Cell> held,SupplyTree supplies)
@@ -72,13 +75,13 @@ internal static class QuickStorage
                 if(targets.Count==0)return;
             }
             if(away && rules.NoBagTargets.TryGetValue(item.Id,out var specific))targets.Insert(0,specific);
-            bool automatic=home==null && !rules.Destinations(item.Group).Any() && !away && !surplus;
+            bool automatic=home==null && targets.Count==0 && !away && !surplus;
             if(!away && rules.Destinations(item.Group).Any() && !targets.Any(state.ContainsKey))
             {
                 notes.Add($"{name(item.Id)} 指定仓库未参与，留在背包。");return;
             }
             bool Same(Stack? x)=>x is {Locked:false,Unique:false} && Transfer.SameKind(item,x);
-            var candidates=scope.Where(s=>s.Key!="bag" && rules.Accepts(item,s.Key) &&
+            var candidates=scope.Where(s=>s.Key!="bag" && rules.Accepts(item,s.Key,facts?.Invoke(item.Id)) &&
                     (!item.Unique || !state[s.Key].Any(x=>x?.Id==item.Id)))
                 .Where(s=>!stopAtBag || targets.Contains(s.Key))
                 .Where(s=>!automatic || state[s.Key].Any(Same))

@@ -105,7 +105,7 @@ internal sealed class Distribution
     internal string Best(int id)
     {
         var primary=rules.PrimaryOf(id);
-        return primary!="auto"?primary:Counts(id).Where(p=>p.Key!="bag" && !rules.Strict.Contains(p.Key))
+        return primary!="auto"?primary:Counts(id).Where(p=>p.Key!="bag" && !rules.Strict.Contains(p.Key) && !rules.Avoids(id,p.Key))
             .OrderByDescending(p=>p.Value).Select(p=>p.Key).FirstOrDefault()??"";
     }
 }
@@ -127,7 +127,7 @@ internal sealed record RouteTrial(Plan Source,int Group,string Target,int Before
     {
         RouteTrial Fail(string issue)=>new(source,group,target,0,0,0,0,0,0,0,0,0,0,0,issue);
         if(!source.WarehouseSort || source.Deposits!=null || source.Inbound!=null ||
-           !source.Result.ContainsKey(target) || target=="bag" || opts.Strict.Contains(target) && !opts.Assigned(group,target))
+           !source.Result.ContainsKey(target) || target=="bag" || opts.Avoids(group,target) || opts.Strict.Contains(target) && !opts.Assigned(group,target))
             return Fail("当前模式或收纳限制不允许试算。");
         if(opts.Reserves(group) && opts.PrimaryOf(group)==target)
             return Fail("已优先留位。请检查受保护的物品或选择另一仓库。");
@@ -216,7 +216,7 @@ internal sealed class SpecialDraft
         for(int i=2;taken.Contains(result);i++)result=label+" "+i;
         return result;
     }
-    internal void Commit(Options current)
+    internal void Commit(Options current,bool saveRoute=true)
     {
         if(New)
         {
@@ -224,8 +224,13 @@ internal sealed class SpecialDraft
             current.Priority.Insert(0,Id);
         }
         current.Classes[Id]=Rule;
-        current.SetDestinations(Id,Rules.Destinations(Id),false);
-        if(Rules.HasOverflow(Id))current.RouteModes[Id]=Rules.ModeOf(Id);
+        if(saveRoute)
+        {
+            if(!Rules.RecommendedRoutes.ContainsKey(Id))current.RecommendedRoutes.Remove(Id);
+            current.SetDestinations(Id,Rules.Destinations(Id),false);
+            if(Rules.HasOverflow(Id))current.RouteModes[Id]=Rules.ModeOf(Id);
+        }
+        else if(New)current.SetDestinations(Id,[]);
         current.ItemGroups=Rules.ItemGroups;
         current.OrderTree();
     }

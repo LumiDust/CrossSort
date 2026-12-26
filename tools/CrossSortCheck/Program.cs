@@ -441,6 +441,7 @@ if(args.Length==1)
         int finer=0;
         var knownSubs=Groups.Subtypes.Select(s=>s.Id).ToHashSet();
         int total=0,covered=0,simulated=0;
+        var relicCounts=new int[12];
         foreach(var row in items)
         {
             if(row.Name.IsEmpty || row.Name.ToString().Trim().Length==0)continue;
@@ -451,6 +452,13 @@ if(args.Length==1)
                 if((infoRow.Sub!=0 && !knownSubs.Contains(infoRow.Sub)) || (infoRow.LiveGroup!=0 && !Options.Builtin(infoRow.LiveGroup)) ||
                     (infoRow.GearBox && infoRow.Equippable))throw new Exception("Invalid classification "+infoRow.Id);
             int group=builtin.Classify(normalRow,false);
+            if(RelicWeapons.Branch(normalRow.Sub)!=null)
+            {
+                if(normalRow.Sub!=futureRow.Sub || group!=500+normalRow.Sub || !normalRow.Weapon ||
+                    normalRow.Ultimate || RelicWeapons.Replica(normalRow.Sub)!=normalRow.Name.Contains("复制品"))
+                    throw new Exception($"Relic series mismatch {row.RowId} {normalRow.Name} g{group} sub{normalRow.Sub}");
+                relicCounts[normalRow.Sub-360]++;
+            }
             if(group>0)covered++;
             if(group>=500)finer++;
             if((legacy.Classify(normalRow,false)!=0)!=(group!=0))throw new Exception("Initial tree changed coverage "+row.RowId);
@@ -460,6 +468,8 @@ if(args.Length==1)
         }
         Test(covered>40000 && simulated>40000,$"CN full catalogue {total}, grouped {covered}, without bundled IDs {simulated}");
         Test(finer>10000,$"initial tree matches {finer} CN items to built-in subtypes without manual groups");
+        Test(relicCounts.Zip(new[]{98,112,256,108,80,110,98,98,80,108,100,132}).All(x=>x.First>=x.Second),
+            $"CN relic series originals and replicas {string.Join(",",relicCounts)}");
     }
     {
         var prefs=new Options();

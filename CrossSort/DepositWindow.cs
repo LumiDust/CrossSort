@@ -72,8 +72,9 @@ public sealed partial class Plugin
             ImGui.PushID(i);
             ImGui.BeginDisabled(!Ordered("bag"));
             if(ImGui.Checkbox("##deposit",ref active))ToggleDeposit(i,x);
-            Same();StockIcon(x.Id);
+            Same();StockIcon(x.Id,"deposit");
             if(Button($"{name}  {x.Grade} ×{x.Count}")){page=i/35;SelectSource(i,x,ImGui.GetIO().KeyCtrl);}
+            ItemGroupPopup(x.Id);
             Same();ImGui.TextDisabled(DepositPick.Position(i));
             Same();if(ImGui.SmallButton("设置"))EditDeposits([WithMark(Snapshot(i,x))]);
             ImGui.EndDisabled();

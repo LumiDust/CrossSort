@@ -21,8 +21,9 @@ public sealed partial class Plugin
     private uint[] stockMatches=[];
     private uint[]? productNames;
     private int indexedNames;
-    private Plan CrossPlan(List<Store> source,Stack?[]? original=null,bool applyingPicks=true,bool quick=false)
+    private Plan CrossPlan(List<Store> source,Stack?[]? original=null,bool applyingPicks=true,bool quick=false,Options? proposal=null)
     {
+        var settings=proposal??this.settings;
         if(settings.TransitOnly)return Planner.Build(source,settings,Name,Info);
         Plan Allocate(List<Store> input)=>Planner.Build(input,settings,Name,Info,original,
             settings.Targets.Count==0?null:Recipes);
@@ -69,7 +70,7 @@ public sealed partial class Plugin
         if(Button($"成品不足  {low.Length} 种",true))LookUp(low[0]);
         if(low.Length>0 && ImGui.IsItemHovered())ImGui.SetTooltip("整理范围内库存不足\n"+string.Join("、",low.Select(Name)));
     }
-    private void StockIcon(uint id)
+    private void StockIcon(uint id,string? groupScope=null)
     {
         var at=ImGui.GetCursorScreenPos();
         var size=new Vector2(ImGui.GetFrameHeight());
@@ -79,6 +80,7 @@ public sealed partial class Plugin
             var icon=textures.GetFromGameIcon(new GameIconLookup(Info(id).Icon,false,true)).GetWrapOrEmpty();
             ImGui.GetWindowDrawList().AddImage(icon.Handle,at,at+size);
         }
+        if(groupScope!=null)ItemGroupPopup(id,"icon"+groupScope);
         Same();
     }
     private void SupplyWindow()
@@ -166,20 +168,22 @@ public sealed partial class Plugin
         foreach(uint id in stockMatches.Skip(stockPage*perPage).Take(perPage))
         {
             ImGui.PushID((int)id);
-            StockIcon(id);
+            StockIcon(id,"stock");
             string suffix=LowStock(id) && !MissingScope && !requiresRead?"  · 不足":"";
             int total=stockIndex.Find(id).Sum(x=>x.Item.Count);
             if(ImGui.Selectable($"{Name(id)}   ×{total}{suffix}###result",!showAllSupplies && stockItem==id,ImGuiSelectableFlags.None,
                 new Vector2(0,ImGui.GetFrameHeight())))
             {backProduct=0;PickProduct(id);}
-            if(ImGui.IsItemHovered())ImGui.SetTooltip($"{Name(id)}  #{id}    已读共 {total} 个");
+            if(ImGui.IsItemHovered())ImGui.SetTooltip($"{Name(id)}  #{id}    已读共 {total} 个\n右键加入自定义分组");
+            ItemGroupPopup(id,"stock");
             ImGui.PopID();
         }
     }
     private void SupplyDetail(uint id)
     {
         if(backProduct!=0 && Button("返回  "+Name(backProduct))){PickProduct(backProduct);backProduct=0;return;}
-        StockIcon(id);ImGui.TextColored(Gold,$"{Name(id)}   #{id}");
+        StockIcon(id,"detail");ImGui.TextColored(Gold,$"{Name(id)}   #{id}");
+        ItemGroupPopup(id,"detail");
         Same();
         bool handy=settings.Handy.Contains(id);
         ImGui.BeginDisabled(settings.NoBag.Contains(id));
@@ -188,7 +192,7 @@ public sealed partial class Plugin
             settings.SetHandy(id,handy);
             Change();
         }
-        if(ImGui.IsItemHovered())ImGui.SetTooltip("雇员还有空位时仍入库。满仓时优先用它替换挤到身边的杂物。\n固定、单品指定、常用和只收指定组优先。");
+        if(ImGui.IsItemHovered())ImGui.SetTooltip("雇员还有空位时仍入库。满仓时优先保留原本在背包的数量，不主动取回。\n固定、单品指定、常用和只收指定组优先。");
         ImGui.EndDisabled();
         var rule=settings.Rules.GetValueOrDefault(id);
         Same();if(Button(rule==null?"设为常用":"常用设置"))
@@ -297,7 +301,8 @@ public sealed partial class Plugin
         foreach(var (id,goal) in settings.Targets)
         {
             ImGui.PushID((int)id);
-            StockIcon(id);if(Button(Name(id))){backProduct=0;PickProduct(id);}
+            StockIcon(id,"goal");if(Button(Name(id))){backProduct=0;PickProduct(id);}
+            ItemGroupPopup(id,"goal");
             Same();Text($"库存 {stockIndex.Stock(id,settings.Rules.GetValueOrDefault(id))} / {goal.Amount}");
             Same();Hint($"制作 {supplyTree.Crafts.GetValueOrDefault(id)} 次");
             ImGui.PopID();
@@ -335,10 +340,11 @@ public sealed partial class Plugin
                 if(ImGui.SmallButton(folded.Contains(id)?"+":"-") && !folded.Remove(id))folded.Add(id);
             }
             else ImGui.Dummy(new Vector2(17*Scale,1));
-            Same();StockIcon(id);
+            Same();StockIcon(id,"branch");
             if(Button(Name(id))){backProduct=product;PickProduct(id);}
             if(ImGui.IsItemHovered())ImGui.SetTooltip($"上级每次需 {each} 个，所有分支合计 {total} 个。"+
                 (branch?$"\n配方 #{tree.Formulas[id].Id}，每次产出 {tree.Formulas[id].Yield} 个。":""));
+            ItemGroupPopup(id,"branch");
             Same();Text($"×{each}   合需 {total}   包内 {bag}");
             int make=tree.Crafts.GetValueOrDefault(id);
             int take=Math.Max(0,Math.Min(total,canUse)-bag);
@@ -385,10 +391,11 @@ public sealed partial class Plugin
             int take=!settings.CanRefill(id)?0:Math.Min(Math.Max(quantity-bag,0),bird+other);
             int shortage=Math.Max(0,quantity-bag-take);
             ImGui.TableNextRow();ImGui.TableNextColumn();
-            ImGui.PushID((int)id);StockIcon(id);
+            ImGui.PushID((int)id);StockIcon(id,"need");
             if(ImGui.Selectable(Name(id)+"###material")){backProduct=showAllSupplies?0:stockItem;PickProduct(id);}
             if(ImGui.IsItemHovered())ImGui.SetTooltip(Name(id)+"\n"+string.Join("\n",remote.GroupBy(x=>x.Store.Key)
                 .Select(g=>$"{Label(g.Key)}  ×{g.Sum(x=>x.Item.Count)}"))+(!settings.CanRefill(id)?"\n禁止补充":""));
+            ItemGroupPopup(id,"need");
             ImGui.PopID();
             ImGui.TableNextColumn();Text(quantity.ToString());
             ImGui.TableNextColumn();Text(bag.ToString());

@@ -135,11 +135,14 @@ public sealed partial class Plugin
             }
         }
         ImGui.EndGroup();
+        if(!Running)ConfirmDeleteGroup();
         if(!Running)SortConfirmation();
     }
 
     private void ActionBar()
     {
+        if(section==1 && boardTab==0 && shelfProposal!=null && !MissingScope && !requiresRead && error=="")
+        {ProposalActions(shelfProposal);return;}
         if(demo)
         {
             ImGui.AlignTextToFramePadding();ImGui.TextColored(Gold,"示例模式 · 仅预览，不移动物品");
@@ -441,8 +444,8 @@ public sealed partial class Plugin
                     Hint($"最后占用格    {Last(before)} → {Last(after)}");
                 }
                 ImGui.TextWrapped(section==0 && view=="bag"?
-                    settings.TransitOnly?"原物品和位置保持不变。只借空格中转，完成后归还。":"右键记住去向，Ctrl 多选。拖到仓库仅本次存入。":
-                    "悬停查看去向，右键记住存放偏好。");
+                    settings.TransitOnly?"原物品和位置保持不变。只借空格中转，完成后归还。":"Ctrl 多选，右键加入自定义分组或指定去向。拖到仓库仅本次存入。":
+                    "悬停查看去向。Ctrl 多选，右键加入自定义分组或指定去向。");
                 if(included && ImGui.CollapsingHeader("查看仓内分类"))FamilyPreview(before,after);
             }
         }

@@ -132,7 +132,7 @@ public sealed partial class Plugin
             ImGui.BeginDisabled(routeTrial is {IsCompleted:false});
             if(ImGui.BeginCombo("##for",trialTarget==""?"选择仓库":SpaceLabel(trialTarget)))
             {
-                foreach(var s in scope.Where(s=>s.Key!="bag" && (!settings.Strict.Contains(s.Key) || settings.Assigned(id,s.Key))))
+                foreach(var s in scope.Where(s=>s.Key!="bag" && !settings.Avoids(id,s.Key) && (!settings.Strict.Contains(s.Key) || settings.Assigned(id,s.Key))))
                     if(ImGui.Selectable(SpaceLabel(s.Key)+"###"+s.Key,trialTarget==s.Key))
                     {trialTarget=s.Key;routeTrial=StartRouteTrial(scope,id,s.Key);}
                 ImGui.EndCombo();

@@ -60,7 +60,7 @@ public sealed partial class Plugin : IDalamudPlugin
     private ulong character;
     private long nextRead;
     private string status = "等待读取角色背包", detail="", error="";
-    private bool opened, demo, dirty=true;
+    private bool opened, revealMain, demo, dirty=true;
     private int pagesRead, slotsRead;
     private Options settings=new();
     private Plan plan=new(new(),new());
@@ -111,6 +111,7 @@ public sealed partial class Plugin : IDalamudPlugin
 
     public void Dispose()
     {
+        shelfItemReader?.Dispose();
         StopBell();
         EndGear("插件已卸载。");
         UnregisterNative();
@@ -133,17 +134,20 @@ public sealed partial class Plugin : IDalamudPlugin
             dirty=true;
             if(EquipmentPage && ReviewingGear)Navigate(section,gearSelected);
         }
-        opened=true;nextRead=0;error="";
+        opened=true;revealMain=true;nextRead=0;error="";
     }
     private void OnMenu(IMenuOpenedArgs args)
     {
         if(args.Target is not MenuTargetInventory {TargetItem: { } item} || item.IsEmpty)return;
         bool backpack=Bag.Contains(item.ContainerType);
-        if(!backpack && !RetainerPages.Contains(item.ContainerType) && !Saddle.Contains(item.ContainerType))return;
+        bool storage=backpack || RetainerPages.Contains(item.ContainerType) || Saddle.Contains(item.ContainerType);
         uint id=item.BaseItemId;
-        if(Running || native!=null || sortDialog || character==0 || character!=player.ContentId)return;
+        if(id==0 || Running || native!=null || sortDialog || character==0 || character!=player.ContentId)return;
+        // Other inventory menus (including the armoury) may classify an item
+        // without becoming a storage source. Never infer an ID from a hover.
+        if(data.GetExcelSheet<Item>().GetRowOrDefault(id) is not {} row || row.Name.IsEmpty)return;
         ulong owner=character;
-        int slot=((int)item.ContainerType-(int)Inv.Inventory1)*35+(int)item.InventorySlot;
+        int slot=backpack?((int)item.ContainerType-(int)Inv.Inventory1)*35+(int)item.InventorySlot:0;
         var source=new SourceSlot(slot/35,slot%35);
         var qty=item.Quantity;
         bool hq=item.IsHq;
@@ -159,9 +163,14 @@ public sealed partial class Plugin : IDalamudPlugin
             }});
         args.AddMenuItem(new MenuItem{UseDefaultPrefix=true,Name="跨仓整理",IsSubmenu=true,OnClicked=click=>{
             if(!Ready())return;
-            int group=HomeGroup(settings.Classify(Info(id),hq));
-            List<IMenuItem> choices=[NativeHome(id,0,Ready)];
-            if(settings.Classes.ContainsKey(group))choices.Add(NativeHome(id,group,Ready));
+            List<IMenuItem> choices=[NativeCustomGroups(id,Ready)];
+            if(storage)
+            {
+                int group=HomeGroup(settings.Classify(Info(id),hq));
+                choices.Add(NativeHome(id,0,Ready));
+                if(settings.Classes.ContainsKey(group))choices.Add(NativeHome(id,group,Ready));
+            }
+            choices.Add(new MenuItem{Name="查找库存与配方",OnClicked=_=>{if(Ready()){Open();LookUp(id);}}});
             if(!backpack){click.OpenSubmenu(choices);return;}
             bool away=settings.NoBag.Contains(id);
             choices.AddRange([
@@ -188,7 +197,6 @@ public sealed partial class Plugin : IDalamudPlugin
                     }
                     else {OpenDepositList(id);tourNotice="背包物品已变化或受保护，请重新选择。";}
                 }},
-                new MenuItem{Name="查找库存与配方",OnClicked=_=>{if(Ready()){Open();LookUp(id);}}},
                 new MenuItem{Name="查看整理预览",OnClicked=_=>{if(Ready()){Open();Refresh();FocusBagItem(id,slot);}}}
             ]);
             click.OpenSubmenu(choices);

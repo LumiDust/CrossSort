@@ -52,7 +52,7 @@ public sealed partial class Plugin
         Change();
     }
 
-    private void ClassicBoard()
+    private void ClassicBoard(ShelfAnalysis? report=null)
     {
         ImGui.Separator();
         ImGui.AlignTextToFramePadding();
@@ -76,7 +76,12 @@ public sealed partial class Plugin
         {
             Flow("收起全部");if(Button("收起全部"))openDepotGroups.Clear();
         }
-        SupplyShortcut();
+        if(report==null)SupplyShortcut();
+        else
+        {
+            Flow("拖动改去向 · 点击编辑");
+            ImGui.TextDisabled("拖动改去向 · 点击编辑");
+        }
         DepotSelectionBar();
         var tree=new DepotTree(settings);
         dropHint="";
@@ -88,23 +93,24 @@ public sealed partial class Plugin
         if(cacheIssue!="")ImGui.TextColored(Amber,cacheIssue);
         var boxes=LookupKeys().ToList();
         float w=ImGui.GetContentRegionAvail().X;
-        int cols=WorkspaceLayout.Columns(w/Scale,boxes.Count,210,8);
+        int cols=WorkspaceLayout.Columns(w/Scale,boxes.Count,report==null?210:233,8);
         float width=(w-(cols-1)*7*Scale)/cols;
         float room=ImGui.GetContentRegionAvail().Y;
-        float height=Math.Clamp((room-6*Scale)*0.563f,244*Scale,364*Scale);
+        float height=report==null?Math.Clamp((room-6*Scale)*0.563f,244*Scale,364*Scale):
+            Math.Max(232*Scale,(room-8*Scale)*0.54f/Math.Max(1,MathF.Ceiling((float)boxes.Count/cols)));
         for(int i=0;i<boxes.Count;i++)
         {
             if(i%cols>0)Same();
-            Depot(boxes[i],width,height,tree);
+            Depot(boxes[i],width,height,tree,report);
         }
         string[] rest=["bag","bird","auto"];
         cols=WorkspaceLayout.Columns(w/Scale,rest.Length,210,3);
         width=(w-(cols-1)*7*Scale)/cols;
-        float lower=Math.Max(171*Scale,(ImGui.GetContentRegionAvail().Y-2*Scale)/MathF.Ceiling((float)rest.Length/cols));
+        float lower=Math.Max((report==null?171:213)*Scale,(ImGui.GetContentRegionAvail().Y-2*Scale)/MathF.Ceiling((float)rest.Length/cols));
         for(int i=0;i<rest.Length;i++)
         {
             if(i%cols>0)Same();
-            Depot(rest[i],width,lower,tree);
+            Depot(rest[i],width,lower,tree,report);
         }
         if(depotBatch is {} batch)
         {
@@ -119,11 +125,13 @@ public sealed partial class Plugin
         if(ImGui.IsMouseReleased(ImGuiMouseButton.Left)){movingGroup=0;draggingGroup=false;}
     }
 
-    private void Depot(string key,float width,float height,DepotTree tree)
+    private void Depot(string key,float width,float height,DepotTree tree,ShelfAnalysis? report)
     {
         bool auto=key=="auto", bag=key=="bag";
         bool included=!auto && SortsStore(key);
         var rows=tree.Rows(key,openDepotGroups);
+        var shelf=report?.Shelves.FirstOrDefault(s=>s.Key==key);
+        bool offerPanel=auto && report!=null;
         int near=0;
         var start=ImGui.GetCursorScreenPos();
         if(Panel("##warehouse"+key,width,height))
@@ -131,7 +139,12 @@ public sealed partial class Plugin
             var slots=plan.Result.GetValueOrDefault(key);
             var original=previewStores.GetValueOrDefault(key);
             bool ready=included && slots!=null && original!=null;
-            if(auto)ImGui.TextColored(Gold,"自动分配");
+            if(offerPanel)
+            {
+                if(ViewTab("自动分配",!showOffers))showOffers=false;
+                Same();if(ViewTab("推荐 "+report!.Offers.Length,showOffers))showOffers=true;
+            }
+            else if(auto)ImGui.TextColored(Gold,"自动分配");
             else
             {
                 ImGui.PushStyleColor(ImGuiCol.Text,included?Gold:Rgb(colors.Muted));
@@ -146,16 +159,24 @@ public sealed partial class Plugin
                 $"{original!.Slots.Count(x=>x!=null)} → {slots!.Count(x=>x!=null)} / {slots!.Length}";
             if(original?.Cached==true && ready)tag="缓存 "+tag;
             float right=ImGui.GetCursorPosX()+ImGui.GetContentRegionAvail().X-ImGui.CalcTextSize(tag).X;
-            if(ImGui.GetItemRectMax().X-ImGui.GetWindowPos().X+5*Scale<right){Same();ImGui.SetCursorPosX(right);}
-            ImGui.TextColored(ready && slots!.All(x=>x!=null)?Amber:Rgb(colors.Muted),tag);
-            if(original?.Cached==true && ImGui.IsItemHovered())ImGui.SetTooltip($"本机缓存 {original.Time:yyyy-MM-dd HH:mm}，访问时核对");
+            if(!offerPanel)
+            {
+                if(ImGui.GetItemRectMax().X-ImGui.GetWindowPos().X+5*Scale<right){Same();ImGui.SetCursorPosX(right);}
+                ImGui.TextColored(ready && slots!.All(x=>x!=null)?Amber:Rgb(colors.Muted),tag);
+                if(original?.Cached==true && ImGui.IsItemHovered())ImGui.SetTooltip($"本机缓存 {original.Time:yyyy-MM-dd HH:mm}，访问时核对");
+            }
             if(ready)Capacity(slots!);
             else ImGui.Separator();
-            if(Button("选分类"))ImGui.OpenPopup("choose");
+            if(!auto)
+            {
+                if(Button("选分类")){shelfQuery="";shelfExpanded.Clear();ImGui.OpenPopup("choose");}
+                Same();if(Button("新建组"))EditSpecial(0,key);
+            }
+            else if(!offerPanel && Button("选分类"))ImGui.OpenPopup("choose");
             if(!bag && !auto)
             {
                 bool strict=settings.Strict.Contains(key);
-                Flow(111*Scale);
+                Flow(ImGui.GetFrameHeight()+ImGui.CalcTextSize("只收指定组").X+ImGui.GetStyle().ItemInnerSpacing.X);
                 if(ImGui.Checkbox("只收指定组",ref strict))
                 {
                     if(strict)settings.Strict.Add(key);else settings.Strict.Remove(key);
@@ -170,64 +191,49 @@ public sealed partial class Plugin
             }
             else if(bag)
             {
-                Same();if(Button($"背包规则 {settings.Rules.Count+settings.NoBag.Count}"))OpenFavorites();
+                Flow("背包规则 99");if(Button($"背包规则 {settings.Rules.Count+settings.NoBag.Count}"))OpenFavorites();
                 if(!included)Hint("原物品不动，入库与补充暂停");
                 else if(deposits.Count>0){Flow(DepositPick.SelectionLabel(deposits.Count));if(Button(DepositPick.SelectionLabel(deposits.Count)))OpenDepositList();}
             }
-            else {Same();ImGui.TextDisabled("同类尽量集中");}
+            else if(!offerPanel){Same();ImGui.TextDisabled("同类尽量集中");}
             if(ImGui.BeginPopup("choose"))
             {
-                if(!auto && !InitialGroups.HasTree(settings) && ImGui.BeginMenu("直接分配大类"))
+                if(!auto)ShelfPicker(key);
+                else ClassMenu((group,label)=>
                 {
-                    ImGui.TextDisabled("新规则置顶，已分配的大类可直接更换首选仓");
-                    foreach(var source in ClassSource.Roots.Where(s=>s.Children.Length!=0))
-                    {
-                        int id=settings.Priority.FirstOrDefault(i=>!Options.Builtin(i) &&
-                            settings.ParentOf(i)==0 && settings.Classes[i].Name==source.Name && source.Selected(settings.Classes[i]));
-                        if(ImGui.MenuItem(source.Name,"",id!=0 && settings.PrimaryOf(id)==key))
-                        {
-                            if(id==0)
-                            {
-                                var rule=new ClassRule{Name=source.Name,Preset=false};
-                                source.Select(rule,true);
-                                settings.AddClass(rule,key);Change();
-                            }
-                            else Route(id,key);
-                        }
-                        if(id!=0 && ImGui.IsItemHovered())
-                            ImGui.SetTooltip("沿用现有规则和子组 · "+(settings.Active(id)?DestinationLabel(id):"规则已停用"));
-                    }
-                    ImGui.EndMenu();
-                }
-                if(!auto && !InitialGroups.HasTree(settings))ImGui.Separator();
-                ClassMenu((group,label)=>
-                {
-                    bool here=auto?settings.PrimaryOf(group)=="auto":settings.Assigned(group,key);
-                    if(ImGui.MenuItem(label,"",here))
-                    {
-                        if(auto)Route(group,"auto");
-                        else if(!here && settings.Classes[group].FollowParent){settings.SetDestinations(group,[key]);Change();}
-                        else ToggleDestination(group,key);
-                    }
-                    if(!auto && ImGui.IsItemHovered())ImGui.SetTooltip(settings.Classes[group].FollowParent && !here?
-                        "单独指定本子组，其他子组继续跟随上级":here?"从本组移除该仓库":"已有首选时追加为备用仓。拖入分类可更换首选。");
+                    if(ImGui.MenuItem(label,"",settings.PrimaryOf(group)=="auto"))Route(group,"auto");
                 });
                 ImGui.EndPopup();
             }
-            if(rows.Count==0)ImGui.TextDisabled("拖入分类组或点击「选分类」");
-            var before=tree.Counts(original?.Slots);
-            var after=tree.Counts(slots);
-            for(int i=0;i<rows.Count;i++)
+            bool visible=ImGui.BeginChild(offerPanel && showOffers?"##recommendations":"##groups",Vector2.Zero,false);
+            if(visible && offerPanel && showOffers)DrawShelfOffers(report!);
+            else if(visible)
             {
-                var row=rows[i];
-                string amount="";
-                if(ready && !row.Summary && tree.Here(row.Id,key))
+                if(!auto && report!=null)ShelfRestrictions(key);
+                if(bag && included)
+                    ImGui.TextDisabled(rows.Count==0?"未指定整组 · 临时持有不记偏好":"手动指定 · 整组入包");
+                else if(rows.Count==0 && (shelf==null || shelf.Rows.Length==0))ImGui.TextDisabled("拖入分类组或点击「选分类」");
+                else if(shelf!=null && rows.Count>0)ImGui.TextDisabled("首选分类 · 可拖动调整");
+                var before=shelf?.BeforeGroups??tree.Counts(original?.Slots);
+                var after=shelf?.AfterGroups??tree.Counts(slots);
+                for(int i=0;i<rows.Count;i++)
                 {
-                    int old=before.GetValueOrDefault(row.Id),used=after.GetValueOrDefault(row.Id);
-                    amount=old==used?$"{used} 格":$"{old}→{used} 格";
+                    var row=rows[i];
+                    string amount="";
+                    if(ready && !row.Summary && tree.Here(row.Id,key))
+                    {
+                        int old=before.GetValueOrDefault(row.Id),used=after.GetValueOrDefault(row.Id);
+                        amount=old==used?$"{used} 格":$"{old}→{used} 格";
+                    }
+                    if(DepotGroup(key,rows,i,amount,tree,shelf?.Rows.FirstOrDefault(x=>x.Group==row.Id)))near=row.Id;
                 }
-                if(DepotGroup(key,rows,i,amount,tree))near=row.Id;
+                if(shelf!=null)
+                {
+                    if(bag)DrawBagUsage(shelf,report!.Forecast);
+                    else DrawAutomaticRows(shelf,rows,tree,report!.Forecast);
+                }
             }
+            ImGui.EndChild();
         }
         EndPanel();
         if(movingGroup==0 || !draggingGroup || !ImGui.IsMouseHoveringRect(start,start+new Vector2(width,height)))return;
@@ -239,7 +245,7 @@ public sealed partial class Plugin
         {
             DepotAction.Reorder=>"调整同级优先级",
             DepotAction.Follow=>"恢复跟随「"+settings.GroupName(settings.ParentOf(movingGroup))+"」",
-            _=>key=="auto"?"改为自动分配":"首选仓库 → "+Label(key)
+            _=>key=="auto"?"改为自动分配":bag?"整组优先放入背包 · 持续生效":"首选仓库 → "+Label(key)
         };
         if(!auto && !included && action!=DepotAction.Reorder)dropHint+="（未参与，勾选后生效）";
         ImGui.GetWindowDrawList().AddRect(start,start+new Vector2(width,height),ImGui.GetColorU32(Aqua),6*Scale,ImDrawFlags.None,2*Scale);

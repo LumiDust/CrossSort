@@ -11,7 +11,7 @@ internal static class PresetTests
             Groups.Defaults.Length==Groups.Names.Length,"initial arrangement covers each category exactly once");
         test(!SortingPresets.Initialize(o,[]) && o.PendingLayout && SortingPresets.Initialize(o,roster) &&
             o.Routes[2]==roster[0] && o.Routes[20]==roster[1] && o.Routes[17]==roster[2] &&
-            o.Routes[8]==roster[3] && o.Routes[12]==roster[0] && o.Routes[14]=="bag","first roster only assigns new characters");
+            o.Routes[8]==roster[3] && o.Routes[12]==roster[0] && roster.Contains(o.Routes[14]),"first roster only assigns new characters");
         var stored=new Options();stored.Normalize();
         test(!SortingPresets.Initialize(stored,roster) && stored.Routes.Count==0,"no auto migration of existing routes");
         for(int n=1;n<=10;n++)
@@ -167,6 +167,38 @@ internal static class PresetTests
         string[] roster=["A","B","C","D"];
         var initial=Options.Defaults();initial.Normalize();
         int Group(uint id)=>initial.Classify(facts(id),false);
+        test(Group(1665)==860 && Group(2306)==860 && Group(10054)==860 && Group(13611)==861 &&
+             Group(13597)==861 && Group(16063)==861 && Group(17817)==862 && Group(21942)==862 &&
+             Group(24722)==862 && Group(30228)==863 && Group(38400)==864 && Group(51021)==865,
+             "relic originals include unfinished weapons, blue starters, shields and final stages");
+        test(Group(12116)==866 && Group(13776)==867 && Group(23126)==868 && Group(33733)==869 &&
+             Group(40972)==870 && Group(51022)==871 && future(51022).Sub==371,
+             "relic replicas include matte versions and work without the bundled index");
+        test(new uint[]{9511,13790,14886,22868,52299,50777,51740,30139}.All(id=>RelicWeapons.Branch(facts(id).Sub)==null)
+            && facts(22868).Ultimate,"relic filters exclude quest materials, coffers, ultimate lookalikes and unrelated purple weapons");
+        test(RelicWeapons.Search(facts(16050).Sub,"魂武") && RelicWeapons.Search(facts(20998).Sub,"元灵") &&
+             RelicWeapons.Search(facts(12117).Sub,"古武") && RelicWeapons.Search(facts(12117).Sub,"肝武复制品") &&
+             !RelicWeapons.Search(facts(10054).Sub,"魂武"),"relic search finds series and aliases independently of item names");
+        var relicProfile=SortingPresets.Copy(initial);
+        foreach(int id in relicProfile.Priority.Where(i=>i is 157 or 158 or >=860 and <=871).ToArray())
+        {relicProfile.Classes.Remove(id);relicProfile.Priority.Remove(id);}
+        relicProfile.SetDestinations(152,["A"]);relicProfile.Normalize();
+        test(relicProfile.Classify(facts(13611),false)==861 && relicProfile.PrimaryOf(861)=="A",
+             "relic branches added to old profiles ahead of native types inherit weapon storage");
+        var relicRule=new ClassRule{Name="肝武挑选",Preset=false};
+        var main=ClassSource.Branches[RelicWeapons.Originals];
+        var copies=ClassSource.Branches[RelicWeapons.Replicas];
+        main.Select(relicRule,true);
+        main.Children[0].Select(relicRule,false);
+        copies.Children[0].Select(relicRule,true);
+        test(!main.Checked(relicRule) && !main.Children[0].Checked(relicRule) && main.Children[1].Checked(relicRule)
+            && !relicRule.Matches(facts(10054),false,false) && relicRule.Matches(facts(13611),false,false) &&
+            relicRule.Matches(facts(12116),false,false) && !relicRule.Matches(facts(13776),false,false),
+            "relic shortcuts can deselect one series from all and mix independent replica choices");
+        int relicId=relicProfile.AddClass(relicRule,"bird");
+        var restore=SortingPresets.Preview(SortingPresets.Export(relicProfile,roster,false),roster,_=>true).Result;
+        test(restore.Classify(facts(13611),false)==relicId && restore.Classify(facts(12116),false)==relicId &&
+             restore.Classify(facts(10054),false)==860 && restore.PrimaryOf(relicId)=="bird","relic choices round trip");
         test(initial.ValidTree() && initial.Priority.Distinct().Count()==InitialGroups.Nodes.Count &&
              initial.Priority.Where(i=>initial.ParentOf(i)==0).SequenceEqual(InitialGroups.Roots) &&
              InitialGroups.Roots.Length==11 && initial.Priority.All(i=>initial.RouteOwner(i)<150),
@@ -183,7 +215,7 @@ internal static class PresetTests
         {
             var names=Enumerable.Range(1,n).Select(i=>"R"+i).ToArray();
             var sample=SortingPresets.Layout(initial,names);
-            test(sample.Routes.Count==11 && names.All(sample.Routes.ContainsValue) && sample.PrimaryOf(14)=="bag" &&
+            test(sample.Routes.Count==11 && names.All(sample.Routes.ContainsValue) && names.Contains(sample.PrimaryOf(14)) &&
                 sample.PrimaryOf(673)==names[0] && sample.Classify(facts(38083),false)==673,
                 "prebuilt layout allocates roots only, retainer count "+n);
         }

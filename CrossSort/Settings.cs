@@ -65,7 +65,7 @@ public sealed partial class Plugin
                         ImGui.PushID((int)id);
                         if(ImGui.SmallButton("恢复自动"))MarkNoBag([id],false);
                         Same();NoBagCombo([id],"##preferred");
-                        Same();StockIcon(id);
+                        Same();StockIcon(id,"noBag");
                         int total=bag.OfType<Stack>().Where(x=>x.Id==id).Sum(x=>x.Count);
                         if(ImGui.Selectable($"{name}    背包 ×{total}###noBag",selected.Contains(id)))
                         {
@@ -73,6 +73,7 @@ public sealed partial class Plugin
                             Select(id,slot,ImGui.GetIO().KeyCtrl);
                             if(slot>=0)page=slot/35;
                         }
+                        ItemGroupPopup(id,useSelection:true);
                         ImGui.PopID();
                     }
                 }
@@ -91,6 +92,7 @@ public sealed partial class Plugin
                         Select(id,slot,ImGui.GetIO().KeyCtrl);
                         if(slot>=0)page=slot/35;
                     }
+                    ItemGroupPopup(id,useSelection:true);
                     ImGui.TextDisabled($"{position}    ·    {amount}");
                     Same();if(ImGui.SmallButton("取消常用")){settings.Rules.Remove(id);Change();}
                     ImGui.PopID();

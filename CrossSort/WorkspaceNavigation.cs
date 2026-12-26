@@ -93,7 +93,7 @@ public sealed partial class Plugin
         ImGui.Separator();
         Link(SettingsPage,"设置");
         ImGui.PopStyleVar();
-        if(target==1)ChangeBoardTab(0);
+        if(target==1){ChangeBoardTab(0);shelfSaved=false;}
         if(target>=0)Navigate(target);
     }
 
@@ -163,6 +163,9 @@ public sealed partial class Plugin
         }
         if(section==0)
         {
+            Flow("主动分析");
+            if(Button("主动分析")){RunShelfAnalysis();return true;}
+            if(ImGui.IsItemHovered())ImGui.SetTooltip("用现有库存和细分预设重算分工，查看可加入的特殊分类。不会存取物品。");
             Flow("整理建议");
             if(Button("整理建议")){ChangeBoardTab(2);Navigate(1);return true;}
         }

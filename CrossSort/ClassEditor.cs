@@ -8,7 +8,8 @@ public sealed partial class Plugin
     private string groupFilter="";
     private string classSearch="",categorySearch="",classNotice="";
     private const string GlamTitle="染剂与幻化武器", ShopTitle="商城服装候选";
-    private static string SourceLabel(ItemFacts f)=>f.Dye?"成品染剂":f.Glamour?"幻化武器候选":
+    private static string SourceLabel(ItemFacts f)=>RelicWeapons.Original(f.Sub)?"肝武本体":RelicWeapons.Replica(f.Sub)?"肝武复制品":
+        f.Dye?"成品染剂":f.Glamour?"幻化武器候选":
         f.Shop?"商城服装候选 · 国际服清单":f.Purple?"紫色武器或盾":
         f.Weapon && f.Sub==0?"武器或盾 · 可手动指定":"";
 
@@ -43,7 +44,7 @@ public sealed partial class Plugin
             SourcePicker(null);
             ImGui.EndPopup();
         }
-        const string orderHint="点箭头展开，右键指定仓库。单品优先，同级从上往下匹配。";
+        const string orderHint="单品指定 → 优先自定义组 → 固定预设 → 满仓补位。同级同类型从上往下匹配。";
         Flow(orderHint);ImGui.TextDisabled(orderHint);
         if(!settings.Classes.ContainsKey(editingGroup))OpenClass(settings.Priority[0]);
         if(classView==6 && !settings.Assigned(editingGroup,"bird"))classView=0;
@@ -77,7 +78,7 @@ public sealed partial class Plugin
 
     private void EditClass(int id,ClassRule rule)
     {
-        var siblings=settings.Priority.Where(i=>settings.ParentOf(i)==rule.Parent).ToList();
+        var siblings=settings.Priority.Where(i=>settings.ParentOf(i)==rule.Parent && (id>=1000)==(i>=1000)).ToList();
         int order=siblings.IndexOf(id);
         string title=settings.GroupName(id);
         ImGui.SetNextItemWidth(173*Scale);
@@ -85,6 +86,7 @@ public sealed partial class Plugin
         Same();
         bool enabled=rule.Enabled;
         if(ImGui.Checkbox("启用",ref enabled)){rule.Enabled=enabled;Change();}
+        if(id>=1000 && PickPrecedence(rule))Change();
         Flow("上移");ImGui.BeginDisabled(order<=0);
         if(Button("上移") && order>0){settings.MoveNear(id,siblings[order-1]);Change();}
         ImGui.EndDisabled();
@@ -92,7 +94,7 @@ public sealed partial class Plugin
         if(Button("下移") && order+1<siblings.Count){settings.MoveNear(id,siblings[order+1]);Change();}
         ImGui.EndDisabled();
         bool builtin=InitialGroups.Known(id);
-        string reset=builtin?"重置规则":"删除组";
+        string reset=builtin?"重置规则":"删除自定义组";
         Flow(reset);if(Button(reset))ImGui.OpenPopup("remove");
         if(ImGui.BeginPopup("remove"))
         {
@@ -101,6 +103,7 @@ public sealed partial class Plugin
             ImGui.BeginDisabled(blocked);
             if(Button("确认"+reset))
             {
+                if(!builtin)shelfProposal?.Forget(id);
                 settings.RemoveClass(id);Change();OpenClass(builtin?id:settings.Priority[0]);
                 ImGui.EndDisabled();ImGui.CloseCurrentPopup();ImGui.EndPopup();return;
             }
@@ -139,6 +142,7 @@ public sealed partial class Plugin
         if(rule.Weapons)sources.Add("全部武器和盾");
         if(rule.Purple)sources.Add("紫色武器和盾");
         if(rule.Ultimate)sources.Add("绝武");
+        if(UsesRelicSource(rule))sources.Add("肝武");
         ImGui.AlignTextToFramePadding();ImGui.TextColored(Gold,"快捷来源");Same();
         ImGui.SetNextItemWidth(Math.Min(300*Scale,ImGui.GetContentRegionAvail().X));
         string summary=sources.Count switch {0=>"选择预设或物品类型…",1=>sources[0],_=>sources[0]+$" 等 {sources.Count} 项"};
@@ -157,10 +161,15 @@ public sealed partial class Plugin
             Option("全部武器和盾",rule.Weapons,x=>rule.Weapons=x);
             Option("紫色武器和盾",rule.Purple,x=>rule.Purple=x);
             Option("绝武（含盾）",rule.Ultimate,x=>rule.Ultimate=x);
+            if(ImGui.BeginMenu("肝武"))
+            {
+                RelicPicker(rule,()=>Change());
+                ImGui.EndMenu();
+            }
             ImGui.EndCombo();
         }
         if(sources.Count>1)ImGui.TextWrapped(string.Join("、",sources));
-        if(rule.Glamour || rule.Weapons || rule.Purple || rule.Ultimate || settings.Assigned(id,"bird"))
+        if(rule.Glamour || rule.Weapons || rule.Purple || rule.Ultimate || UsesRelicSource(rule) || settings.Assigned(id,"bird"))
         {
             if(birdReady)
             {

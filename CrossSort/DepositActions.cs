@@ -50,7 +50,9 @@ public sealed partial class Plugin
             if(!Included(key) || key!="bird" && !LookupKeys().Contains(key))
                 return $"请先在整理预览中勾选「{Label(key)}」。";
             var live=stores["bag"].Slots[p.Slot]!;
-            if(!settings.Accepts(live,key))
+            if(settings.Avoids(live.Group,key) && !settings.Accepts(live,key,Info(live.Id)))
+                return $"「{Label(key)}」已排除该分类。请先到「我的指定」允许放入。";
+            if(!settings.Accepts(live,key,Info(live.Id)))
                 return $"「{Label(key)}」只收指定分类，无法存入「{Name(live.Id)}」。";
         }
         return null;

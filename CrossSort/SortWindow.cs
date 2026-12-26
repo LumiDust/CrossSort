@@ -257,6 +257,7 @@ public sealed partial class Plugin
     {
         ImGui.SetNextWindowSizeConstraints(new Vector2(495,266)*Scale,new Vector2(1200,600)*Scale);
         ImGui.SetNextWindowSize(new Vector2(590,284)*Scale,ImGuiCond.FirstUseEver);
+        ImGui.SetNextWindowCollapsed(false,ImGuiCond.Appearing);
         bool show=ImGui.Begin(gearPickup!=null?"跨仓整理    ·    装备取件###CrossSortMoving":job.Path.Merge!=null?"跨仓整理    ·    仅合并所选###CrossSortMoving":"跨仓整理    ·    正在执行###CrossSortMoving",ref opened);
         try
         {

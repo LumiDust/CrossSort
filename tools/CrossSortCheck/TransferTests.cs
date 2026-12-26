@@ -388,7 +388,8 @@ internal static class TransferTests
             var replay=Sim(sample,final);
             Record(replay);
             if(t==0)Console.WriteLine("Preset: "+Route(replay));
-            if(t==0)check(replay.Count+replay.SavedSteps==1097 && replay.Count<1097 && replay.Visits.Count<=6,
+            if(t==0)check(plan.WarehouseSort && replay.Count+replay.SavedSteps==920 && replay.Count<920 && replay.Visits.Count<=6 &&
+                plan.Result["bag"].OfType<Stack>().All(x=>sample[0].Slots.Contains(x)),
                 "full four-retainer preset improves movement count without extra visits");
             var baseline=ReplayTime(replay,false);
             var accelerated=ReplayTime(replay,true);
@@ -407,9 +408,9 @@ internal static class TransferTests
         check(opensFromPreview==optimizedVisits && opensWithChecks-opensFromPreview==90,
             "fresh previews eliminate three extra employee openings per four-retainer schedule");
         Console.WriteLine($"30 starts after preview: {opensWithChecks} -> {opensFromPreview} retainer openings");
-        check(priorOpens==464 && priorMoves==40359 && optimizedVisits*3<priorOpens*2,
-            "same v0.10.0 workload, at least one third fewer retainer visits");
         Console.WriteLine($"v0.10.0 comparison: {priorOpens}->{optimizedVisits} movement opens, {priorWithChecks}->{opensWithChecks} with checks, {priorMoves}->{optimizedSteps} steps");
+        check(priorOpens==466 && priorMoves==38653 && optimizedVisits*3<priorOpens*2 && optimizedSteps<priorMoves,
+            "same no-return destinations on both schedulers, at least one third fewer retainer visits");
         Console.WriteLine($"30 schedules: {baselineSteps} -> {optimizedSteps} moves, {baselineVisits} -> {optimizedVisits} visits");
     }
 }

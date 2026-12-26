@@ -7,7 +7,9 @@ namespace CrossSort;
 
 // These are the only settings that can cross characters. Storage references
 // are positions in the full in-game roster. 0 = inventory, -1 = saddlebag.
-internal sealed record PresetGroup(int Id,ClassRule Rule,int[] Targets,RouteMode Mode);
+internal sealed record PresetGroup(int Id,ClassRule Rule,int[] Targets,RouteMode Mode,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] int[]? Avoid=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] bool? AutoFollow=null);
 internal sealed record PresetBag(Dictionary<uint,Rule> Keep,HashSet<uint> NoBag,
     Dictionary<uint,int> Preferred,HashSet<uint> Handy,Dictionary<uint,int>? Homes=null);
 internal sealed record PresetFile(string Format,int Version,List<PresetGroup> Groups,
@@ -30,7 +32,7 @@ internal static class SortingPresets
 
     // Order the initial list by purpose. Existing saved orders are left intact.
     internal static readonly int[] Order=[2,3,4,7,12,23,1,10,11,16,20,22,26,5,6,17,18,13,15,19,8,9,21,24,25,14];
-    private static int Home(int group,int count)
+    internal static int Home(int group,int count)
     {
         // Extra retainers split off full families, not individual stacks.
         if(count>=10 && group==12)return 9;
@@ -53,7 +55,7 @@ internal static class SortingPresets
         foreach(int id in settings.Priority.Where(i=>InitialGroups.Known(i) && settings.ParentOf(i)==0))
         {
             if(!force && settings.Routes.ContainsKey(id))continue;
-            settings.SetDestinations(id,[id==14?"bag":selected[tree?InitialGroups.Home(id,selected.Length):Home(id,selected.Length)]]);
+            settings.SetDestinations(id,[selected[tree?InitialGroups.Home(id,selected.Length):Home(id,selected.Length)]]);
         }
         settings.PendingLayout=false;
         return true;
@@ -105,7 +107,7 @@ internal static class SortingPresets
             if(o.Routes.ContainsKey(first))o.SetDestinations(root,targets);
             if(targets.Length>1)o.RouteModes[root]=mode;
             foreach(int id in members)
-                if(mode==o.ModeOf(id) && targets.SequenceEqual(o.Destinations(id)))o.FollowRoute(id);
+                if(!o.AvoidStores.ContainsKey(id) && mode==o.ModeOf(id) && targets.SequenceEqual(o.Destinations(id)))o.FollowRoute(id);
         }
         o.Priority=[..old.Where(i=>i>=1000 && o.ParentOf(i)!=0),150,151,
             ..old.Where(i=>Options.Builtin(i) && o.ParentOf(i)!=0),
@@ -126,7 +128,9 @@ internal static class SortingPresets
             return pos+1;
         }
         var groups=source.Priority.Select(id=>new PresetGroup(id,source.Classes[id],
-            source.Classes[id].FollowParent?[]:source.Destinations(id).Select(Ordinal).ToArray(),source.RouteModes.GetValueOrDefault(id))).ToList();
+            source.Classes[id].FollowParent?[]:source.Destinations(id).Select(Ordinal).ToArray(),source.RouteModes.GetValueOrDefault(id),
+            source.AvoidStores.GetValueOrDefault(id)?.Select(Ordinal).ToArray(),
+            source.RecommendedRoutes.TryGetValue(id,out bool follow)?follow:null)).ToList();
         var bag=includeBag?new PresetBag(source.Rules,source.NoBag,
             source.NoBagTargets.ToDictionary(p=>p.Key,p=>Ordinal(p.Value)),source.Handy,
             source.ItemHomes.ToDictionary(p=>p.Key,p=>Ordinal(p.Value))):null;
@@ -169,6 +173,7 @@ internal static class SortingPresets
             if(g==null)throw new InvalidDataException("分类组为空。");
             Require((InitialGroups.Known(g.Id) || g.Id is >=1000 and <1000000) && ids.Add(g.Id),"分类组编号无效或重复。");
             var r=g.Rule;
+            Require(!r.AfterPreset || g.Id>=1000,"只有自定义组可设为满仓补位。");
             Require(r.Name.Length<=100 && !r.Name.Any(char.IsControl) && !r.Name.Contains("##") &&
                 r.Contains.Length<=200 && r.Without.Length<=200 && r.Grade is >=0 and <=2 && r.Trade is >=0 and <=2 &&
                 r.MaxLevel is >=0 and <=999 && r.MaxItemLevel is >=0 and <=9999,"分类名称或筛选条件无效。");
@@ -179,6 +184,17 @@ internal static class SortingPresets
             options.Priority.Add(g.Id);options.Classes[g.Id]=r;
             var keys=Keys(g.Targets);
             options.SetDestinations(g.Id,keys,explicitEdit:false);
+            if(g.AutoFollow is {} follow)
+            {
+                Require(g.Targets.Length==1 && !r.FollowParent && (!follow || r.Parent!=0),"推荐仓库设置无效。");
+                if(keys.Length>0)options.RecommendedRoutes[g.Id]=follow;
+            }
+            if(g.Avoid is {Length:>0})
+            {
+                Require(!r.FollowParent && !g.Avoid.Intersect(g.Targets).Any(),"分类不能同时指定和排除同一仓库，或在跟随上级时单独排除。");
+                var avoid=Keys(g.Avoid);
+                if(avoid.Length!=0)options.AvoidStores[g.Id]=[..avoid];
+            }
             if(keys.Length>1)options.RouteModes[g.Id]=g.Mode;
         }
         Require((InitialGroups.HasTree(options) || ids.All(i=>Options.Builtin(i) || i>=1000)) && options.ValidTree(),
@@ -220,7 +236,8 @@ internal static class SortingPresets
     internal static void Apply(Options target,Options next,bool includeBag)
     {
         target.Classes=next.Classes;target.Priority=next.Priority;target.ItemGroups=next.ItemGroups;
-        target.Routes=next.Routes;target.Overflow=next.Overflow;target.RouteModes=next.RouteModes;
+        target.Routes=next.Routes;target.Overflow=next.Overflow;target.RouteModes=next.RouteModes;target.AvoidStores=next.AvoidStores;
+        target.RecommendedRoutes=next.RecommendedRoutes;
         target.Strict=next.Strict;target.KeepSpace=next.KeepSpace;target.PendingLayout=next.PendingLayout;
         target.OrderTree();
         if(!includeBag)return;

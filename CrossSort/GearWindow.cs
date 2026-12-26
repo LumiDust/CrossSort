@@ -146,12 +146,13 @@ public sealed partial class Plugin
                         ImGui.BeginDisabled(blocked);CabinetCheckbox(a);ImGui.EndDisabled();
                     }
                     else if(leve)LeveCheckbox(a);
-                    StockIcon(a.Id);
+                    StockIcon(a.Id,"gear");
                     float indent=ImGui.GetCursorPosX();
                     bool active=current==row;
                     if(ImGui.Selectable(Name(a.Id)+"###item",active,ImGuiSelectableFlags.DontClosePopups))
                     {gearSelected=a.Id;current=row;}
-                    if(ImGui.IsItemHovered())ImGui.SetTooltip(Name(a.Id)+"\n"+row.Locations);
+                    if(ImGui.IsItemHovered())ImGui.SetTooltip(Name(a.Id)+"\n"+row.Locations+"\n右键加入自定义分组");
+                    ItemGroupPopup(a.Id,"gear");
                     if(active && gearPageFocus)ImGui.SetScrollHereY(0.28f);
                     ImGui.SetCursorPosX(indent);
                     if(a.Uses.Length==0)ImGui.TextDisabled(a.Box && a.Known==0?"箱内清单待核对":"暂无建议");
@@ -207,7 +208,8 @@ public sealed partial class Plugin
     {
         var a=row.Advice;
         bool overview=section==GearPage,cabinet=section==CabinetPage;
-        StockIcon(a.Id);ImGui.TextColored(Gold,Name(a.Id));
+        StockIcon(a.Id,"gearDetail");ImGui.TextColored(Gold,Name(a.Id));
+        ItemGroupPopup(a.Id,"gearDetail");
         GearProtection(a.Id);
         ImGui.TextWrapped(row.Locations);
         if(a.Box && a.Known==0)ImGui.TextWrapped("箱内清单待核对，建议先保留箱子。");
@@ -249,9 +251,10 @@ public sealed partial class Plugin
             ImGui.Separator();ImGui.PushID((int)use.Id);
             if(a.Box)
             {
-                StockIcon(use.Id);ImGui.TextColored(Gold,use.Name);
+                StockIcon(use.Id,"gearOutput");ImGui.TextColored(Gold,use.Name);
                 if(ImGui.BeginPopupContextItem("##outputWiki"))
                 {
+                    ItemGroupMenu([use.Id]);
                     if(cabinet && !demo && a.ByJob && use.OpeningJob!=null && ImGui.MenuItem("单独开箱并收纳…","",false,PickBlock(a,use)==""))gearPending=new(a,use,null);
                     if(ImGui.MenuItem("查看装备 Wiki"))Dalamud.Utility.Util.OpenLink(GearIndex.Wiki(use.Name));
                     ImGui.EndPopup();

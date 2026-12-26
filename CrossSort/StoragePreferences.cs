@@ -25,7 +25,7 @@ public sealed partial class Plugin
                 {
                     StorageMode.Minimal=>"尽量保留原仓，仍会合堆、整理仓内顺序。",
                     StorageMode.Together=>"优先让同类放在一起，必要时调换其他物品的仓库。",
-                    _=>"优先放到已有同类的仓库，空间合适时集中，尽量少挪其他物品。"
+                    _=>"从细分预设开始，结合已有同类和空格安排仓库。个人指定优先。"
                 });
             }
             ImGui.Separator();
@@ -134,25 +134,27 @@ public sealed partial class Plugin
         }};
     }
 
-    private void PreferencesPage()
+    private void SavedDestinations()
     {
-        if(Button("返回预览")){Navigate(0);return;}
-        Flow("背包常用与限制");if(Button("背包常用与限制")){Navigate(2);return;}
-        Flow("高级分类");if(Button("高级分类")){OpenAdvancedRoutes();return;}
-        ImGui.Spacing();
-        ImGui.TextWrapped("在物品上右键选择存放去向。首选仓放不下时自动另找位置，切换模式后仍记住你的选择。");
+        ImGui.TextWrapped("这里的指定会一直生效。切换整理模式时仍然保留。");
         var homes=settings.ItemHomes.Concat(settings.NoBagTargets).OrderBy(x=>Name(x.Key)).ToArray();
-        var pins=BoardData().Pinned;
-        if(homes.Length==0 && pins.Length==0)
-        {Hint("还没有指定去向。按当前库存自动分配即可。");return;}
+        var pins=BoardData().Pinned.Where(p=>!settings.Recommended(p.Id)).ToArray();
+        var excluded=settings.AvoidStores.SelectMany(p=>p.Value.Select(k=>(Group:p.Key,Key:k))).ToArray();
+        if(homes.Length==0 && pins.Length==0 && excluded.Length==0)
+        {
+            Hint("还没有手动指定的去向。");
+            if(Button("查看仓库分工和推荐"))shelfSaved=false;
+            return;
+        }
         ImGui.Separator();
         void Entry(uint id,int group,string target)
         {
             bool single=id!=0;
             ImGui.PushID(single?"home"+id:"class"+group);
-            if(single)StockIcon(id);
+            if(single)StockIcon(id,"home");
             ImGui.AlignTextToFramePadding();
             Text(single?Name(id):settings.GroupName(group));
+            if(single)ItemGroupPopup(id,"home");
             bool multi=!single && settings.HasOverflow(group);
             string undo=single?"取消首选":multi?"管理备用仓":settings.ParentOf(group)>0?"跟随上级":"恢复自动";
             RightButtons(186*Scale,undo);
@@ -176,5 +178,14 @@ public sealed partial class Plugin
         foreach(var (id,target) in homes)Entry(id,0,target);
         if(pins.Length>0)ImGui.TextColored(Gold,$"分类首选   {pins.Length}");
         foreach(var pin in pins)Entry(0,pin.Id,pin.Target);
+        if(excluded.Length>0)ImGui.TextColored(Gold,$"不放入   {excluded.Length}");
+        foreach(var (group,key) in excluded)
+        {
+            ImGui.PushID("avoid"+group+"-"+key);
+            ImGui.AlignTextToFramePadding();Text(settings.GroupName(group)+"    不放入 "+SpaceLabel(key));
+            RightButtons("允许放入");
+            if(Button("允许放入"))ToggleShelfExclusion(group,key,false);
+            ImGui.PopID();
+        }
     }
 }

@@ -166,7 +166,7 @@ public sealed partial class Plugin
                 else if(classicView)ClassicBoard();else Assignments();
                 return;
             case 0:
-                Row("自动分配模式","只影响没有指定去处的物品。切换后保留你的单品、分类、背包保护和下方自定义设置。",StorageModePicker);
+                Row("自动分配模式","默认按细分预设和现有库存安排去向。切换后保留你的单品、分类、背包保护和自定义设置。",StorageModePicker);
                 Row("自定义 · 同类集中","空间不足时，是否允许为了集中同类而挪动其他物品。优先留位和明确指定的去向优先。",ExchangePreference);
                 Toggle("手动存入后提示","确认后才记住去向。仅在背包和已打开仓库的数量变化一致时提示。",settings.SuggestPreferences,
                     v=>{settings.SuggestPreferences=v;ClearSuggestion();SavePreferences();});

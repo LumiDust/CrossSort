@@ -60,6 +60,7 @@ public sealed partial class Plugin
     private void DrawTour(RetainerTour? job)
     {
         ImGui.SetNextWindowSize(new Vector2(555,188)*Scale,ImGuiCond.FirstUseEver);
+        ImGui.SetNextWindowCollapsed(false,ImGuiCond.Appearing);
         bool visible=ImGui.Begin("读取库存###CrossSortReading",ref opened);
         try
         {
@@ -85,7 +86,7 @@ public sealed partial class Plugin
             ImGui.TextWrapped(string.Join("     ",job.Queue.Select(x=>x.Name+
                 (staged.TryGetValue(x.Key,out var s)?$"  {s.Slots.Count(y=>y!=null)}/175":x.Key==job.Current?.Key?"  读取中":"  等待"))));
             ImGui.Separator();
-            ImGui.TextDisabled(section==6 || section==SpacePage || EquipmentPage?"读取后自动更新当前页面。期间请勿切换雇员或存取物品。":"完成后自动显示整理预览。期间请勿切换雇员或存取物品。");
+            ImGui.TextDisabled(section==1 || section==6 || section==SpacePage || EquipmentPage?"读取后自动更新当前页面。期间请勿切换雇员或存取物品。":"完成后自动显示整理预览。期间请勿切换雇员或存取物品。");
         }
         finally { ImGui.End(); }
     }

@@ -169,14 +169,15 @@ public sealed partial class Plugin
                         mergeEstimate=null;
                     }
                 }
-                ImGui.TableNextColumn();StockIcon(row.Id);
+                ImGui.TableNextColumn();StockIcon(row.Id,key.Grade);
                 if(ImGui.Selectable($"{key.Grade}  {Name(row.Id)}###spot{id}"))
                 {
                     Navigate(0);view=row.Locations[0];search=row.Id.ToString();
                     int i=Array.FindIndex(previewStores[view].Slots,s=>s?.Id==row.Id && s.Hq==row.Hq);
                     Select(row.Id,i);page=i/35;changesOnly=false;return;
                 }
-                if(ImGui.IsItemHovered())ImGui.SetTooltip($"{Name(row.Id)}  {key.Grade}  ·  点击定位到整理预览");
+                if(ImGui.IsItemHovered())ImGui.SetTooltip($"{Name(row.Id)}  {key.Grade}  ·  点击定位到整理预览，右键加入自定义分组");
+                ItemGroupPopup(row.Id,key.Grade);
                 ImGui.TableNextColumn();
                 if(compareSpacePlan)
                 {

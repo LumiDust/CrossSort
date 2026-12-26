@@ -4,7 +4,7 @@
   "InternalName": "CrossSort",
   "Punchline": "整理背包、雇员和鸟包，按需合堆、制作备料，查看装备和箱子的用途。",
   "Description": "输入 /crosssort 打开，/crosssort stop 停止。可全面整理或只存背包余量，按分类设置多个目标仓库，预览后执行。支持按需合堆、制作备料、装备箱用途查询、制作理符和收藏柜收纳。基础整理无需额外插件。库存和规则按角色保存在本机。开箱、交纳、收纳及修理前请核对确认清单和费用，已执行的操作不会自动撤销。",
-  "AssemblyVersion": "1.1.0.0",
+  "AssemblyVersion": "1.2.0.0",
   "ApplicableVersion": "any",
   "DalamudApiLevel": 15,
   "Tags": [
@@ -14,7 +14,7 @@
   ],
   "RepoUrl": "https://github.com/LumiDust/CrossSort",
   "IconUrl": "https://raw.githubusercontent.com/LumiDust/CrossSort/main/CrossSort/images/icon.png?v=4",
-  "Changelog": "1.1.0 新增「仅存背包余量」、多目标仓库、空间分析和指定仓库合堆。新增装备用途、制作理符、收藏柜批量收纳及修理。优化雇员轮询兼容和窗口布局。整理方式、批量步数、寻路、修理和备料选项已集中到左下角「设置」。",
+  "Changelog": "1.2.0 在整理预览中选择仓库，点「主动分析」查看推荐去向，按需勾选或拖拽调整。取消勾选背包后只借空格分批中转。新增多级分类、肝武本体与复制品筛选、自定义组优先或满仓补位，支持在插件内 Ctrl 多选后右键批量分组。修复主窗口收起时点击雇员铃快捷按钮无法展开的问题。若没有符合规则的仓位，全面整理会保留原布局。",
   "IsHide": false,
   "IsTestingExclusive": false
 }

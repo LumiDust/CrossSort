@@ -46,6 +46,8 @@ internal static class InitialGroups
                 else if(child.Sub!=0)Add(id,500+child.Sub,child.Name,(f,_)=>f.Sub==child.Sub);
         }
         Branch(101,150,"duty");Branch(101,151,"exchange");
+        Branch(152,RelicWeapons.OriginalGroup,RelicWeapons.Originals);
+        Branch(152,RelicWeapons.ReplicaGroup,RelicWeapons.Replicas);
         Branch(2,152,"weapons");Branch(2,153,"armor");Branch(2,154,"accessories");
         Branch(3,155,"tools");
         Branch(22,156,"voyage");

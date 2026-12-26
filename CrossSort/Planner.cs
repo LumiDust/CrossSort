@@ -70,6 +70,7 @@ internal sealed record Plan(Dictionary<string,Stack?[]> Result, List<string> War
     public DepositStage? Deposits {get;init;}
     public List<Transfer>? Inbound {get;init;}
     public MergePlan? Merge {get;init;}
+    public IReadOnlySet<(uint Id,bool Hq)>? BagKeeps {get;init;}
 }
 internal static class Planner
 {
@@ -248,6 +249,23 @@ internal static class Planner
             if(Add(bag,p.Item,left)!=left) return Abort("背包没有足够空格保留常用物品。");
         }
 
+        // Only the player's own surplus can spill back. A replan or a
+        // preliminary deposit may have parked cargo in previously empty slots.
+        static Dictionary<(uint Id,bool Hq),int> Totals(Stack?[] slots)=>slots.OfType<Stack>()
+            .GroupBy(x=>(x.Id,x.Hq)).ToDictionary(g=>g.Key,g=>g.Sum(x=>x.Count));
+        var bagLimit=Totals(before[bag]);
+        if(originalBag!=null)
+        {
+            var initial=Totals(originalBag);
+            foreach(var (kind,count) in bagLimit.ToArray())
+                bagLimit[kind]=Math.Min(count,initial.GetValueOrDefault(kind));
+        }
+        int BagRoom(Stack x)
+        {
+            if(!bagLimit.TryGetValue((x.Id,x.Hq),out int limit) || limit==0)return 0;
+            return Math.Max(0,limit-output[bag].OfType<Stack>().Where(y=>y.Id==x.Id && y.Hq==x.Hq).Sum(y=>y.Count));
+        }
+
         // Don't evict a stack already in a full destination just because a
         // different stack of equal priority would appear earlier on the grid.
         var groups=items.GroupBy(x=>(x.Item.Id,x.Item.Hq))
@@ -273,6 +291,7 @@ internal static class Planner
         // Keep existing homes when concentrating would displace unrelated stock.
         // Only reserve a slot if the item can stay without wasting a partial stack.
         var flexible=scope.Where(s=>s.Key is not ("bag" or "bird") && !settings.Strict.Contains(s.Key)).ToArray();
+        var layout=settings.StorageMode==StorageMode.Smart?new ShelfLayout(settings,scope):null;
         var freeBefore=flexible.ToDictionary(s=>s.Key,s=>s.Slots.Count(x=>x==null));
         var originals=items.ToLookup(x=>(x.Item.Id,x.Item.Hq));
         void PreferExisting(List<(Stack Item,int Count,string? Full)> rows)
@@ -288,6 +307,7 @@ internal static class Planner
                 // and allow large families to consolidate into two or more stores.
                 if(settings.StorageMode!=StorageMode.Minimal)
                 {
+                    string? seed=layout?.Preferred(batch.First().Item.Group);
                     var fit=flexible.Select(s=>{
                         int home=existing[s.Key][batch.Key].Count(x=>!duplicates.Contains(x.Id) &&
                             settings.PrimaryOf(x.Group)=="auto" && settings.HomeFor(x.Id)==null);
@@ -295,8 +315,10 @@ internal static class Planner
                         return (s.Key,Home:home,Available:available,
                             Assigned:output[s.Key].OfType<Stack>().Count(x=>!x.Locked && Family(x)==batch.Key));
                     }).Where(s=>s.Available>0).OrderByDescending(s=>Math.Min(demand,s.Available))
-                      .ThenByDescending(s=>s.Assigned).ThenByDescending(s=>s.Home).ToArray();
-                    if(fit.Any(s=>s.Home+s.Assigned>0) && fit.Sum(s=>s.Available)>=demand)
+                      .ThenByDescending(s=>s.Assigned).ThenByDescending(s=>s.Home)
+                      .ThenByDescending(s=>s.Key==seed).ToArray();
+                    if(fit.Any(s=>s.Home+s.Assigned>0 || s.Key==seed && s.Available>=demand) &&
+                        fit.Sum(s=>s.Available)>=demand)
                     {
                         int used=0;
                         var pending=batch.ToDictionary(r=>(r.Item.Id,r.Item.Hq),r=>r.Count);
@@ -347,39 +369,44 @@ internal static class Planner
                 if(left==0)rows.RemoveAt(n);else rows[n]=(row.Item,left,row.Full);
             }
         }
-        string? PlaceFamilies(List<(Stack Item,int Count,string? Full)> rows,bool away)
+        string? PlaceFamilies(List<(Stack Item,int Count,string? Full)> rows,bool away,bool remoteOnly=false)
         {
             if(rows.Count==0)return null;
             var planned=output.ToDictionary(s=>s.Key,s=>s.Value.OfType<Stack>().Where(x=>!x.Locked).ToLookup(Family));
             // Large families need uninterrupted capacity. A destination that
             // fits the family beats an original holder with only a few slots.
             var batches=rows.GroupBy(r=>(Key:Family(r.Item),r.Full,
+                    Limit:settings.AvoidStores.GetValueOrDefault(settings.RouteOwner(r.Item.Group)),
                     Handy:!away && keepSpace && settings.Handy.Contains(r.Item.Id)))
                 .Select(g=>(Rows:g,Slots:g.Sum(r=>1+(r.Count-1)/r.Item.Limit)))
-                .OrderBy(b=>b.Rows.Key.Handy).ThenByDescending(b=>b.Slots);
+                .OrderByDescending(b=>b.Rows.Key.Limit?.Count??0).ThenBy(b=>b.Rows.Key.Handy).ThenByDescending(b=>b.Slots);
             foreach(var (batch,slots) in batches)
             {
                 var family=batch.Key.Key;
                 var group=batch.First().Item.Group;
-                bool allowBagHome=!keepSpace && !away && !batch.Any(r=>Reserved(r.Item));
-                var candidates=scope.Where(s=>s.Key==bag?!away && transit==null:!settings.Strict.Contains(s.Key) ||
+                string? seed=away?null:layout?.Preferred(group);
+                bool keepLocal=!keepSpace && !away && !batch.Any(r=>Reserved(r.Item));
+                var candidates=scope.Where(s=>s.Key==bag?!away && !remoteOnly && transit==null:!settings.Strict.Contains(s.Key) ||
                         away && batch.All(r=>settings.Assigned(r.Item.Group,s.Key)))
+                    .Where(s=>batch.Key.Limit?.Contains(s.Key)!=true)
                     .Select(s=>(s.Key,Free:output[s.Key].Count(x=>x==null),
                         Assigned:planned[s.Key][family].Count(),Home:existing[s.Key][family].Count(),
                         Related:s.Slots.Any(x=>x?.Group==group)))
                     .OrderBy(s=>s.Key==batch.Key.Full?4:
-                        s.Key=="bird" && !away && (dedicatedBird || keepSpace)?3:
-                        s.Key==bag && !(allowBagHome && s.Home>0)?2:
+                        s.Key=="bird" && !away && dedicatedBird?3:
+                        s.Key==bag && !(keepLocal && s.Home>0)?2:
+                        s.Key=="bird" && !away && keepSpace?1:
                         s.Key=="bird" && away && s.Home==0?1:0)
                     .ThenByDescending(s=>Math.Min(s.Free,slots))
                     .ThenByDescending(s=>s.Assigned).ThenByDescending(s=>s.Home)
+                    .ThenByDescending(s=>s.Key==seed)
                     .ThenByDescending(s=>s.Related).Select(s=>s.Key).ToArray();
                 foreach(var (item,amount,_) in batch)
                 {
                     int left=amount;
                     foreach(var k in candidates)
                     {
-                        int placed=Add(k,item,left);
+                        int placed=Add(k,item,k==bag?Math.Min(left,BagRoom(item)):left);
                         if(placed>0 && k==bag && Reserved(item))
                             notes.Add($"{name(item.Id)} {item.Grade} 多出 {placed} 个，其他仓库无可用空间，留在背包。");
                         if(placed>0 && k=="bird" && dedicatedBird)
@@ -387,6 +414,9 @@ internal static class Planner
                         left-=placed;
                         if(left==0)break;
                     }
+                    if(left>0 && batch.Key.Limit!=null)return $"「{name(item.Id)}」排除指定仓库后空间不足，请增加其他仓位或恢复接收该分类。";
+                    if(left>0 && !away && transit==null && left>BagRoom(item))
+                        return $"「{name(item.Id)}」{item.Grade} 有 {left} 个无仓位。背包只留原有余量，不从其他仓库取回杂物。请腾出仓位或调整去向。";
                     if(left>0)return away?$"「{name(item.Id)}」设为不放入背包，仍有 {left} 个没有可用仓位。请勾选更多仓库或检查「只收指定组」。":
                         $"{name(item.Id)} 无处放置，请放宽“只收指定组”或扩大范围。";
                 }
@@ -405,8 +435,7 @@ internal static class Planner
         {
             var item=g.First().Item;
             if(!settings.NoBagTargets.TryGetValue(item.Id,out var target))continue;
-            if(!output.ContainsKey(target) || target==bag ||
-               settings.Strict.Contains(target) && !settings.Assigned(item.Group,target))
+            if(!output.ContainsKey(target) || target==bag || !settings.Accepts(item,target,facts?.Invoke(item.Id)))
             {
                 notes.Add($"{name(item.Id)} 首选仓库未参与或只收其他分类，本次自动分配。");
                 continue;
@@ -437,7 +466,7 @@ internal static class Planner
         {
             var item=g.First().Item;
             if(!settings.NoBagTargets.TryGetValue(item.Id,out var key) || key==bag ||
-                !output.ContainsKey(key) || settings.Strict.Contains(key) && !settings.Assigned(item.Group,key))continue;
+                !output.ContainsKey(key) || !settings.Accepts(item,key,facts?.Invoke(item.Id)))continue;
             foreach(var s in scope.Where(s=>s.Key!=key))
             {
                 int n=output[s.Key].OfType<Stack>().Where(x=>!x.Locked && x.Id==item.Id && x.Hq==item.Hq).Sum(x=>x.Count);
@@ -445,41 +474,87 @@ internal static class Planner
             }
         }
 
-        // A correction applies only to the surplus. Keep quantities, pins,
-        // crafting minimums and explicit one-time deposits are already protected.
-        foreach(var g in groups.Where(g=>settings.ItemHomes.ContainsKey(g.Key.Id)))
+        string? Allocate(Dictionary<(uint Id,bool Hq),int> stock,bool remoteOnly=false)
         {
-            var item=g.First().Item;
-            var key=settings.ItemHomes[item.Id];
-            int left=remaining[g.Key];
-            if(left==0)continue;
-            if(!output.ContainsKey(key) || key=="bag" || !settings.Accepts(item,key))
-            {notes.Add($"{name(item.Id)} 单品首选未参与，本次按分类分配。");continue;}
-            remaining[g.Key]-=Add(key,item,left);
-            if(remaining[g.Key]>0)notes.Add($"{name(item.Id)} 单品首选已满，余下 {remaining[g.Key]} 个按分类分配。");
-        }
-        // Honor every explicit category destination before placing overflow.
-        // The stable sort only promotes opt-in groups, after protected stock.
-        var spill=new List<(Stack Item,int Count,string? Full)>();
-        foreach(var g in groups.OrderByDescending(g=>settings.Reserves(g.First().Item.Group)))
-        {
-            int left=remaining[g.Key];
-            if(left==0)continue;
-            var item=g.First().Item;
-            bool attempted=false;
-            foreach(var target in routing.For(item))
+            // A correction applies only to the surplus. Keep quantities, pins,
+            // crafting minimums and explicit one-time deposits are already protected.
+            foreach(var g in groups.Where(g=>settings.ItemHomes.ContainsKey(g.Key.Id)))
             {
-                if(!output.ContainsKey(target) || Reserved(item) && target==bag)continue;
-                attempted=true;
-                left-=Add(target,item,left);
-                if(left==0)break;
+                var item=g.First().Item;
+                var key=settings.ItemHomes[item.Id];
+                int left=stock.GetValueOrDefault(g.Key);
+                if(left==0)continue;
+                if(!output.ContainsKey(key) || key=="bag" || !settings.Accepts(item,key))
+                {notes.Add($"{name(item.Id)} 单品首选未参与，本次按分类分配。");continue;}
+                stock[g.Key]-=Add(key,item,left);
+                if(stock[g.Key]>0)notes.Add($"{name(item.Id)} 单品首选已满，余下 {stock[g.Key]} 个按分类分配。");
             }
-            if(left==0)continue;
-            if(attempted)notes.Add($"{name(item.Id)} 目标已满，另放 {left} 个。");
-            spill.Add((item,left,null));
+            // Honor every explicit category destination before placing overflow.
+            // The stable sort only promotes opt-in groups, after protected stock.
+            var spill=new List<(Stack Item,int Count,string? Full)>();
+            // If the last assignment was cleared, a dedicated warehouse should
+            // not be emptied into the other stores. Retain only its own stock,
+            // after explicit withdrawals, and never offer its spare slots.
+            var unassignedStrict=scope.Where(s=>ShelfLayout.UnassignedStrict(settings,s.Key)).Select(s=>s.Key).ToHashSet();
+            foreach(var g in groups.OrderByDescending(g=>settings.Reserves(g.First().Item.Group)))
+            {
+                int left=stock.GetValueOrDefault(g.Key);
+                if(left==0)continue;
+                var item=g.First().Item;
+                bool attempted=false;
+                foreach(var target in routing.For(item))
+                {
+                    if(!output.ContainsKey(target) || Reserved(item) && target==bag)continue;
+                    attempted=true;
+                    left-=Add(target,item,left);
+                    if(left==0)break;
+                }
+                if(left>0 && unassignedStrict.Count>0 && settings.PrimaryOf(item.Group)=="auto" && settings.HomeFor(item.Id)==null)
+                    foreach(var held in g.Where(x=>unassignedStrict.Contains(x.Key) && !settings.Avoids(item.Group,x.Key)).GroupBy(x=>x.Key))
+                    {
+                        left-=Add(held.Key,item,Math.Min(left,held.Sum(x=>x.Item.Count)));
+                        if(left==0)break;
+                    }
+                if(left==0)continue;
+                if(attempted)notes.Add($"{name(item.Id)} 目标已满，另放 {left} 个。");
+                spill.Add((item,left,null));
+            }
+            // Place restricted stock before reserving flexible stock at its old
+            // locations. A full warehouse may need to free space for an exchange.
+            if(settings.AvoidStores.Count>0)
+            {
+                var restricted=spill.Where(r=>settings.AvoidStores.ContainsKey(settings.RouteOwner(r.Item.Group))).ToList();
+                if(PlaceFamilies(restricted,false,remoteOnly) is {} why)return why;
+                spill.RemoveAll(r=>settings.AvoidStores.ContainsKey(settings.RouteOwner(r.Item.Group)));
+            }
+            PreferExisting(spill);
+            return PlaceFamilies(spill,false,remoteOnly);
         }
-        PreferExisting(spill);
-        if(PlaceFamilies(spill,false) is {} error)return Abort(error);
+
+        // First try the normal family layout. If an outgoing stack took the
+        // last slot of another item, give warehouse stock first claim on space
+        // and send only the surplus that fits. No real moves are issued here.
+        var deferred=new Dictionary<(uint Id,bool Hq),int>();
+        if(transit==null)
+        {
+            foreach(var g in groups)
+            {
+                var item=g.First().Item;
+                if(remaining[g.Key]==0 || settings.Avoids(item.Group,bag))continue;
+                int amount=Math.Min(remaining[g.Key],BagRoom(item));
+                if(amount>0)deferred[g.Key]=amount;
+            }
+        }
+        var checkpoint=deferred.Count>0?output.ToDictionary(p=>p.Key,p=>p.Value.ToArray()):null;
+        int priorNotes=notes.Count;
+        if(Allocate(new(remaining)) is {} error)
+        {
+            if(checkpoint==null)return Abort(error);
+            output=checkpoint;
+            notes.RemoveRange(priorNotes,notes.Count-priorNotes);
+            foreach(var (kind,amount) in deferred)remaining[kind]-=amount;
+            if((Allocate(remaining,true)??Allocate(deferred)) is {} reason)return Abort(reason);
+        }
         if(keepSpace && settings.Handy.Count>0)
         {
             // A category may already have filled its retainer. Exchange only
@@ -495,9 +570,13 @@ internal static class Planner
                 for(int i=0;i<slots.Length && options.Count>0;i++)
                 {
                     if(slots[i] is not {} cold || !Free(cold) || settings.Handy.Contains(cold.Id) ||
-                       settings.Assigned(cold.Group,key))continue;
-                    int at=options.FindIndex(o=>settings.Assigned(cold.Group,o.Key));
-                    if(at<0)at=0;
+                       settings.Assigned(cold.Group,key) || settings.Supplements(cold,facts?.Invoke(cold.Id)).Contains(key))continue;
+                    bool CanSwap((string Key,int Index) o)=>!settings.Avoids(cold.Group,o.Key) &&
+                        output[o.Key][o.Index] is {} candidate && !settings.Avoids(candidate.Group,key) &&
+                        (key!=bag || candidate.Count<=BagRoom(candidate));
+                    int at=options.FindIndex(o=>settings.Assigned(cold.Group,o.Key) && CanSwap(o));
+                    if(at<0)at=options.FindIndex(CanSwap);
+                    if(at<0)continue;
                     var (other,j)=options[at];options.RemoveAt(at);
                     (slots[i],output[other][j])=(output[other][j],slots[i]);
                 }
@@ -507,7 +586,8 @@ internal static class Planner
         foreach(var store in scope)
             output[store.Key]=Pack(store.Key,output[store.Key],settings,facts,store.Key==bag?pins:null);
         if(transit!=null)output[bag]=transit.Restored();
-        return new(output,notes){Transit=transit,WarehouseSort=true};
+        return new(output,notes){Transit=transit,WarehouseSort=true,
+            BagKeeps=protectedStacks.Select(p=>(p.Item.Id,p.Item.Hq)).ToHashSet()};
     }
 
     // Keep the bag as a verification snapshot. Neither it nor another warehouse

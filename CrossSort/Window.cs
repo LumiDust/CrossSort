@@ -26,6 +26,7 @@ public sealed partial class Plugin
     }
     private void Change()
     {
+        analysisResult="";
         noteNeeds=null;
         dirty=true; saved="";
         foreach(var store in stores.Values.ToArray())
@@ -117,7 +118,7 @@ public sealed partial class Plugin
         try
         {
             ulong who=client.IsLoggedIn?player.ContentId:0;
-            if(who!=character) {character=who;Reset(false);opened=who!=0 && settings.OpenOnLogin;}
+            if(who!=character) {character=who;Reset(false);opened=who!=0 && settings.OpenOnLogin;revealMain=false;}
             if((!opened || !InRoutes && !InClassic) && depotSelection.Count!=0)ClearDepotSelection();
             if(!opened && !Visible("RetainerList"))sortChoice.Reset();
             if(gearJob is {} gear){Style();DrawGearRun(gear);return;}
@@ -166,6 +167,14 @@ public sealed partial class Plugin
             var available=ImGui.GetIO().DisplaySize-new Vector2(20);
             ImGui.SetNextWindowSizeConstraints(Vector2.Min(available,new Vector2(800,520)*Scale),available);
             ImGui.SetNextWindowSize(Vector2.Min(available,new Vector2(1140,716)*Scale),ImGuiCond.FirstUseEver);
+            // A collapsed window is still open, but Begin skips Contents and the
+            // pending review. Consume the request here, even after a reading tour.
+            if(revealMain)
+            {
+                ImGui.SetNextWindowCollapsed(false,ImGuiCond.Always);
+                ImGui.SetNextWindowFocus();
+                revealMain=false;
+            }
             if(!ImGui.Begin("跨仓整理###CrossSort04",ref opened)) {ImGui.End();return;}
             try { Contents(); } finally { ImGui.End(); }
         }
@@ -269,13 +278,21 @@ public sealed partial class Plugin
                     ImGui.BeginTooltip();
                     ImGui.TextColored(Gold,$"{Name(x.Id)}   {x.Grade} × {x.Count}   ·   #{x.Id}");
                     Text($"{settings.GroupName(x.Group)}  ›  {Info(x.Id).FamilyName}    {Label(view)} {DepositPick.Position(slot)}");
+                    if(settings.ItemGroups.GetValueOrDefault(x.Id)==x.Group && x.Group!=0)Hint("单品指定分类");
+                    else if(x.Group>=1000 && !settings.Classes[x.Group].AfterPreset)
+                    {
+                        int presetMatch=settings.Priority.FirstOrDefault(g=>InitialGroups.Known(g) && settings.MatchesGroup(g,Info(x.Id),x.Hq));
+                        Hint(presetMatch==0?"自定义分类":"自定义组优先于预设「"+settings.GroupName(presetMatch)+"」");
+                    }
                     var reason=SourceLabel(Info(x.Id));
                     if(Info(x.Id).Evidence is {Length:>0} evidence)ImGui.TextDisabled("识别依据 · "+evidence);
                     if(reason!="")ImGui.TextColored(Aqua,reason);
                     if(settings.ItemHomes.TryGetValue(x.Id,out var home))Hint("单品首选 · "+DestinationLabel(home));
                     else if(settings.HomeFor(x.Id)==null && settings.PrimaryOf(x.Group) is var destination && destination!="auto")
-                        Hint("分类首选 · "+settings.GroupName(settings.RouteOwner(x.Group))+" → "+DestinationLabel(destination));
+                        Hint((settings.Recommended(x.Group)?"自动推荐":"手动指定")+" · "+settings.GroupName(settings.RouteOwner(x.Group))+" → "+DestinationLabel(destination));
                     else if(section==0 && !quickMode && settings.HomeFor(x.Id)==null && !x.Locked)Hint(ModeLabel(settings.StorageMode));
+                    var later=settings.Supplements(x,Info(x.Id)).Distinct().Select(DestinationLabel).ToArray();
+                    if(later.Length>0)Hint("满仓补位 · "+string.Join(" → ",later));
                     if(settings.NoBag.Contains(x.Id))Hint("不放入背包 · 长期 · "+NoBagLabel(settings.NoBagTargets.GetValueOrDefault(x.Id)));
                     else if(settings.Rules.ContainsKey(x.Id))Hint("留在背包 · 常用");
                     else if(view=="bag")Hint("Shift + 左键加入常用");
@@ -329,6 +346,7 @@ public sealed partial class Plugin
             if(ImGui.BeginPopup("keep"))
             {
                 ImGui.TextColored(Gold,selected.Count>1?$"已选 {selected.Count} 种":Name(focus));
+                ItemGroupMenu(selected);
                 if(x!=null)PreferenceMenu(x);
                 bool kept=selected.All(settings.Rules.ContainsKey);
                 bool excluded=selected.All(settings.NoBag.Contains);
