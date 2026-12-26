@@ -21,7 +21,7 @@ internal static class Deposits
     // as unavailable until all cross-store traffic has finished.
     internal static Plan Build(List<Store> scope,Options settings,Func<uint,string> name,
         IReadOnlyCollection<DepositPick> picks,IReadOnlyDictionary<Cell,Stack> delivered,
-        Func<uint,ItemFacts>? facts=null,Stack?[]? original=null,Dictionary<uint,List<Formula>>? recipes=null)
+        Func<uint,ItemFacts>? facts=null,Stack?[]? original=null,Dictionary<uint,List<Formula>>? recipes=null,bool quick=false)
     {
         var before=scope.ToDictionary(s=>s.Key,s=>s.Slots);
         Plan Abort(string reason)=>new(before,["预览未应用，"+reason]);
@@ -48,31 +48,32 @@ internal static class Deposits
             if(!pick.ValidAmount)return Abort($"「{name(pick.Item.Id)}」的入库数量无效。");
             var source=bag[pick.Slot]!;
             var x=source with{Count=pick.Amount};
-            var target=settings.Routes.GetValueOrDefault(x.Group);
+            var targets=settings.Destinations(x.Group).ToList();
             if(pick.Target is {} chosen)
             {
                 if(chosen=="bag" || !state.ContainsKey(chosen))return Abort($"「{name(x.Id)}」指定的仓库未参与整理。");
-                if(chosen!=target && settings.Strict.Contains(chosen))return Abort($"指定仓库只收指定分类，无法存入「{name(x.Id)}」。");
+                if(!targets.Contains(chosen) && settings.Strict.Contains(chosen))return Abort($"指定仓库只收指定分类，无法存入「{name(x.Id)}」。");
                 if(x.Unique && state[chosen].Any(y=>y?.Id==x.Id))return Abort($"指定仓库已有唯一物品「{name(x.Id)}」。");
             }
             var options=scope.Where(s=>s.Key!="bag" && (pick.Target==null || pick.Target==s.Key) &&
-                    (s.Key==target || !settings.Strict.Contains(s.Key)) &&
+                    (targets.Contains(s.Key) || !settings.Strict.Contains(s.Key)) &&
                     (!x.Unique || !state[s.Key].Any(y=>y?.Id==x.Id)))
-                .OrderByDescending(s=>s.Key==target).ThenBy(s=>s.Key=="bird")
+                .OrderBy(s=>targets.Contains(s.Key)?targets.IndexOf(s.Key):int.MaxValue).ThenBy(s=>s.Key=="bird")
                 .ThenByDescending(s=>state[s.Key].Any(y=>y?.Id==x.Id && y.Hq==x.Hq)).ToArray();
             Cell? to=null;
             foreach(var s in options)
             {
                 var slots=state[s.Key];
-                int i=Array.FindIndex(slots,y=>y==null);
+                int i=quick?-1:Array.FindIndex(slots,y=>y==null);
                 if(i<0 && !x.Unique)
                     i=Array.FindIndex(slots,y=>y is {Locked:false} && Transfer.SameKind(x,y) && y.Count+x.Count<=x.Limit);
+                if(i<0 && quick)i=Array.IndexOf(slots,null);
                 if(i>=0){to=new(s.Key,i);break;}
             }
             // If all eligible stores are full, borrow one free bag cell for a
             // movable ordinary stack, then let the normal planner place it.
             int free=Array.FindIndex(bag,y=>y==null);
-            if(to==null && pick.Target==null && free>=0 && (!pick.Partial || bag.Count(y=>y==null)>=2))
+            if(!quick && to==null && pick.Target==null && free>=0 && (!pick.Partial || bag.Count(y=>y==null)>=2))
             foreach(var s in options)
             {
                 var slots=state[s.Key];
@@ -97,6 +98,7 @@ internal static class Deposits
             var move=new Transfer(from,dest,x,state[dest.Key][dest.Slot]){Pick=pick};
             move.Apply(state);start.Add(move);held.Add(dest);
         }
+        if(quick)return QuickStorage.Build(scope,settings,name,state,start,held,recipes,facts);
         foreach(var c in held)state[c.Key][c.Slot]=state[c.Key][c.Slot]! with{Locked=true};
         var kept=held.Where(c=>c.Key=="bag").Select(c=>c.Slot).ToHashSet();
         var body=Planner.Build(scope.Select(s=>s with{Slots=state[s.Key]}).ToList(),settings,name,facts,original,recipes,kept);

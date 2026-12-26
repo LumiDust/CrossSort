@@ -17,7 +17,7 @@ internal sealed partial class TransferRun(Schedule path,ulong owner,uint zone)
 {
     public readonly ulong Owner=owner;
     public readonly uint Zone=zone;
-    public readonly Schedule Path=path;
+    public Schedule Path {get;private set;}=path;
     public readonly Dictionary<string,Stack?[]> Expected=Schedule.Copy(path.Before);
     public bool Executing;
     public Func<string,int,ushort,int>? LocatePhysical {get;init;}
@@ -183,6 +183,52 @@ internal sealed partial class TransferRun(Schedule path,ulong owner,uint zone)
         fastPending=Fast && result==0 && step.Ordinary && Index+1<Current.Moves.Count;
         retryBlocked=Retried=DataWaiting=false;
     }
+    // Before the first request at a warehouse only. Venture rewards and token
+    // consumption may change unrelated slots. Never reselect an approved source.
+    public bool RefreshPickup(Stack?[] bag,Stack?[]? remote,out string problem)
+    {
+        problem="装备取件不在可重新核对的仓库起点。";
+        if(VisitDrift!=PreviewDrift.Visit || Path.GearIds is not {} protectedIds ||
+           remote==null || Current.Key=="bag" || !Path.OnDemand || Recovering)return false;
+        bool Unchanged(string key,Stack?[] actual)
+        {
+            var prior=Expected[key];
+            if(prior.Length!=actual.Length)return false;
+            for(int i=0;i<actual.Length;i++)
+                if(prior[i]!=actual[i] &&
+                   (prior[i] is {} a && protectedIds.Contains(a.Id) || actual[i] is {} b && protectedIds.Contains(b.Id)))
+                    return false;
+            return true;
+        }
+        problem="确认过的装备、箱子、产物或来源格已变化。";
+        if(!Unchanged("bag",bag) || !Unchanged(Current.Key,remote))return false;
+        int need=Path.Visits.Skip(Visit).Sum(v=>v.Moves.Count)+Path.MinimumFree;
+        int free=bag.Count(x=>x==null);
+        if(free<need){problem=$"取件和开箱共需 {need} 个背包空格，当前只剩 {free} 个。";return false;}
+        var goal=Schedule.Copy(Expected);
+        goal["bag"]=bag.ToArray();
+        goal[Current.Key]=remote.ToArray();
+        var visits=Path.Visits.Take(Visit).ToList();
+        foreach(var batch in Path.Visits.Skip(Visit))
+        {
+            List<Transfer> moves=[];
+            foreach(var step in batch.Moves)
+            {
+                if(step.From.Key!=batch.Key || step.To.Key!="bag" || step.Other!=null ||
+                   step.Split!=0 || step.Item.Count!=1 || !protectedIds.Contains(step.Item.Id) ||
+                   goal[batch.Key][step.From.Slot]!=step.Item || goal["bag"].Any(s=>s?.Id==step.Item.Id))return false;
+                var move=step with{To=new("bag",Array.IndexOf(goal["bag"],null))};
+                move.Apply(goal);moves.Add(move);
+            }
+            visits.Add(new(batch.Key,moves));
+        }
+        Expected["bag"]=bag.ToArray();
+        Expected[Current.Key]=remote.ToArray();
+        Path=Path with{Visits=visits,Goal=goal};
+        problem="";
+        return true;
+    }
+
     public bool Match(Stack?[] bag,Stack?[]? remote)
     {
         if(Current.Key!="bag" && (remote==null || !remote.SequenceEqual(Expected[Current.Key])))return false;

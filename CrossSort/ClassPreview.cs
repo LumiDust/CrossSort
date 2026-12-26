@@ -30,27 +30,35 @@ public sealed partial class Plugin
         var active=known.Where(g=>g.Any(x=>x.Group==group)).Select(g=>g.Key).ToHashSet();
         var dest=settings.Routes.GetValueOrDefault(group,"auto");
         bool routed=dest!="auto";
-        var restored=dest=="bird"?birdList.Where(id=>known.Contains(id) && Info(id).Weapon).ToArray():[];
+        var restored=settings.Assigned(group,"bird")?birdList.Where(id=>known.Contains(id) && Info(id).Weapon).ToArray():[];
         var elsewhere=new HashSet<uint>();
         ImGui.TextColored(Gold,$"物品预览   {settings.GroupName(group)}   ·   {active.Count} 种");
-        Same();
+        Flow(200*Scale);
         if(MissingScope)ImGui.TextColored(Amber,"未读全，暂不预测去向");
         else if(!routed)Hint("同类集中");
+        else if(settings.Overflow.ContainsKey(group))
+        {
+            foreach(var (key,slots) in plan.Result)
+                if(!settings.Assigned(group,key))foreach(var x in slots)if(x?.Group==group)elsewhere.Add(x.Id);
+            ImGui.TextWrapped(string.Join(" → ",settings.Destinations(group).Select(key=>
+                Label(key)+(plan.Result.TryGetValue(key,out var slots)?$" {slots.Count(x=>x?.Group==group)} 格":" 未参与"))));
+            if(elsewhere.Count>0){Flow(100*Scale);ImGui.TextColored(Amber,$"另放 {elsewhere.Count} 种");}
+        }
         else if(previewStores.TryGetValue(dest,out var store) && plan.Result.TryGetValue(dest,out var result))
         {
             int Count(Stack?[] slots)=>slots.Count(x=>x?.Group==group);
             foreach(var (key,slots) in plan.Result)
-                if(key!=dest)foreach(var x in slots)if(x?.Group==group)elsewhere.Add(x.Id);
+                if(!settings.Assigned(group,key))foreach(var x in slots)if(x?.Group==group)elsewhere.Add(x.Id);
             Hint($"{Label(dest)}   当前 {Count(store.Slots)} 格 → 预计 {Count(result)} 格");
-            if(elsewhere.Count>0){Same();ImGui.TextColored(Amber,$"另放 {elsewhere.Count} 种");}
+            if(elsewhere.Count>0){Flow(100*Scale);ImGui.TextColored(Amber,$"另放 {elsewhere.Count} 种");}
         }
         else ImGui.TextColored(Amber,Label(dest)+" 未读或未参与");
-        Same();if(ImGui.SmallButton(largePreview?"显示规则":"放大预览"))largePreview=!largePreview;
+        Flow("放大预览");if(ImGui.SmallButton(largePreview?"显示规则":"放大预览"))largePreview=!largePreview;
         if(classNotice!=""){ImGui.TextWrapped(classNotice);Same();if(ImGui.SmallButton("知道了"))classNotice="";}
         void Tab(string label,int index)
         {
-            if(index!=0)Same();
-            if(Button(label,classView==index)){classView=index;classPicked.Clear();classSearch="";}
+            if(index!=0)Flow(label);
+            if(ViewTab(label,classView==index)){classView=index;classPicked.Clear();classSearch="";}
         }
         Tab("本组",0);Tab("全部已读",1);Tab("武器和盾",4);Tab($"指定 {forced.Count}",2);Tab($"排除 {rule.Excluded.Count}",3);
         Tab("其他组优先",5);
@@ -72,16 +80,16 @@ public sealed partial class Plugin
         Same();if(ImGui.SmallButton("清空")){classSearch="";classPicked.Clear();}
         if(uint.TryParse(classSearch,out var extra) && extra>0 && extra<groupMap.Length/5 && Info(extra).Icon>0)
         {
-            Same();if(ImGui.SmallButton("指定 "+Name(extra))){settings.AssignItem(extra,group);classView=2;Change();}
+            Flow("指定 "+Name(extra));if(ImGui.SmallButton("指定 "+Name(extra))){settings.AssignItem(extra,group);classView=2;Change();}
         }
         else if(classPicked.Count>0)
         {
-            Same();Text($"已选 {classPicked.Count} 种");
-            Same();if(ImGui.SmallButton("指定到本组"))ApplySelection(group,0);
-            Same();if(ImGui.SmallButton("排除"))ApplySelection(group,1);
-            Same();if(ImGui.SmallButton("取消指定"))ApplySelection(group,2);
+            Flow(95*Scale);Text($"已选 {classPicked.Count} 种");
+            Flow("指定到本组");if(ImGui.SmallButton("指定到本组"))ApplySelection(group,0);
+            Flow("排除");if(ImGui.SmallButton("排除"))ApplySelection(group,1);
+            Flow("取消指定");if(ImGui.SmallButton("取消指定"))ApplySelection(group,2);
         }
-        else {Same();ImGui.TextDisabled("悬停看去向   Ctrl 多选   右键调整   橙框为另放");}
+        else {Flow(290*Scale);ImGui.TextDisabled("悬停看去向   Ctrl 多选   右键调整   橙框为另放");}
         IEnumerable<uint> all=known.Select(g=>g.Key);
         IEnumerable<uint> ids=classView switch
         {

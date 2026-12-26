@@ -15,7 +15,7 @@ internal static class BatchTests
             {Visits=line.Visits.Select(v=>new Batch(v.Key,[..v.Moves])).ToList()},1,2)
             {Fast=true,Width=width,Executing=true};
         static int Never(Transfer _,MoveSlots __)=>throw new Exception("unexpected command");
-        foreach(int width in new[]{3,4,5})
+        foreach(int width in new[]{2,3,4,5})
         {
             var job=Fresh(width);
             var issued=new List<Transfer>();

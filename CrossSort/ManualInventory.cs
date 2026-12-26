@@ -9,15 +9,20 @@ public sealed partial class Plugin
 {
     private readonly ManualWatch manual=new();
     private int inventoryPulse;
+    private long lastInventoryChange;
     private long manualRetry;
     private string manualStatus="";
 
     private void OnInventoryChange(IReadOnlyCollection<InventoryEventArgs> events)
-        =>Interlocked.Exchange(ref inventoryPulse,1);
+    {
+        Interlocked.Exchange(ref lastInventoryChange,Environment.TickCount64);
+        Interlocked.Exchange(ref inventoryPulse,1);
+    }
 
     private void PollManual(IFramework _)
     {
         bool changed=Interlocked.Exchange(ref inventoryPulse,0)!=0;
+        ObserveCabinet(changed);
         if(Running || demo || character==0 || !client.IsLoggedIn || character!=player.ContentId ||
             condition.Any(ConditionFlag.BetweenAreas,ConditionFlag.BetweenAreas51,ConditionFlag.LoggingOut))
         {

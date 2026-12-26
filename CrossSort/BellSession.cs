@@ -1,6 +1,6 @@
 namespace CrossSort;
 
-internal record struct BellCandidate(int Index, float Distance, bool Targetable, bool InRange);
+internal record struct BellCandidate(int Index, float Distance, bool Targetable, bool InRange, bool NativeRange=false);
 internal enum BellPhase { Idle, Searching, Opening, Engaged, Stopped }
 
 // One explicit request may dispatch at most one interaction. Never keep a game pointer here.
@@ -8,6 +8,8 @@ internal sealed class BellSession
 {
     public BellPhase Phase { get; private set; }
     public string Message { get; private set; } = "";
+    public int ApproachIndex {get;private set;}=-1;
+    public void Walking(string text){if(Searching)Message=text;}
     public bool Searching => Phase==BellPhase.Searching;
     public bool Pending => Phase is BellPhase.Searching or BellPhase.Opening;
     public bool CoolingDown(long now)=>now<cooldown;
@@ -36,13 +38,15 @@ internal sealed class BellSession
 
     public void Stop(string reason="")
     {
-        resumeAt=0;
+        resumeAt=0;ApproachIndex=-1;
         Phase=reason.Length==0 ? BellPhase.Idle : BellPhase.Stopped;
         Message=reason;
     }
 
-    public int Step(long now,ulong player,uint territory,bool engaged,string blocked,IEnumerable<BellCandidate> candidates)
+    public int Step(long now,ulong player,uint territory,bool engaged,string blocked,IEnumerable<BellCandidate> candidates,
+        Func<int,bool>? settled=null)
     {
+        ApproachIndex=-1;
         if(Pending && (owner!=player || zone!=territory))
         {
             Stop("角色或地图已切换，已停止找铃。");return -1;
@@ -70,21 +74,27 @@ internal sealed class BellSession
             else Message=blocked;
             return -1;
         }
-        BellCandidate? nearest=null, usable=null;
+        BellCandidate? nearest=null, usable=null, approach=null;
         foreach(var b in candidates)
         {
             if(!float.IsFinite(b.Distance) || b.Distance<0) continue;
             if(nearest==null || b.Distance<nearest.Value.Distance) nearest=b;
+            if(b.Targetable && (approach==null || b.Distance<approach.Value.Distance))approach=b;
             if(b.Targetable && b.InRange && (usable==null || b.Distance<usable.Value.Distance)) usable=b;
         }
         if(usable is {} hit)
         {
             if(!Searching) {Message=$"最近可用的雇员铃距你 {hit.Distance:F1} 米";return -1;}
+            if(settled!=null && !settled(hit.Index))
+            {
+                if(Searching)Message=$"已靠近雇员铃 {hit.Distance:F1} 米，等待站稳…";return -1;
+            }
             Phase=BellPhase.Opening;
             deadline=cooldown=now+5000;
             Message=$"正在与 {hit.Distance:F1} 米外的雇员铃交互，等待列表…";
             return hit.Index;
         }
+        if(Searching && approach is {} next)ApproachIndex=next.Index;
         Message=nearest is not {} near ? "附近未发现雇员铃，请走到雇员铃附近" :
             near.Targetable ? $"最近的雇员铃距你 {near.Distance:F1} 米，请再靠近一些" :
             $"最近的雇员铃距你 {near.Distance:F1} 米，暂时不可交互";

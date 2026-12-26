@@ -3,7 +3,7 @@ namespace CrossSort;
 internal sealed partial class TransferRun
 {
     public int Width=1;
-    public int Limit=>Fast && Width is 3 or 4 or 5 ? Width : 1;
+    public int Limit=>Fast && Width is >=2 and <=5 ? Width : 1;
     public int PendingCount {get;private set;}
     public int Batches {get;private set;}
     public int BatchedMoves {get;private set;}

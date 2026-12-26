@@ -55,6 +55,8 @@ public sealed partial class Options
 internal sealed record Plan(Dictionary<string,Stack?[]> Result, List<string> Warnings)
 {
     public DepositStage? Deposits {get;init;}
+    public List<Transfer>? Inbound {get;init;}
+    public MergePlan? Merge {get;init;}
 }
 internal static class Planner
 {
@@ -221,14 +223,13 @@ internal static class Planner
         var groups=items.GroupBy(x=>(x.Item.Id,x.Item.Hq))
             .Select(g=>{
                 var item=g.First().Item;
-                string? target=settings.Routes.GetValueOrDefault(item.Group);
-                return (Rows:g,Sort:Order(item,settings,facts),Home:g.Any(x=>x.Key==target));
+                return (Rows:g,Sort:Order(item,settings,facts),Home:g.Any(x=>settings.Assigned(item.Group,x.Key)));
             })
             .OrderBy(x=>x.Sort.Group).ThenBy(x=>x.Sort.Theme).ThenByDescending(x=>x.Home)
             .ThenBy(x=>x.Sort).ThenByDescending(x=>Preferred(x.Rows.First().Item,settings))
             .Select(x=>x.Rows).ToArray();
         bool keepSpace=settings.KeepSpace && scope.Any(s=>s.Key is not ("bag" or "bird"));
-        bool dedicatedBird=output.ContainsKey("bird") && settings.Routes.Any(p=>p.Value=="bird" &&
+        bool dedicatedBird=output.ContainsKey("bird") && settings.Routes.Any(p=>settings.Assigned(p.Key,"bird") &&
             settings.Classes.GetValueOrDefault(p.Key)?.Enabled!=false);
         // Materia share a storage family. Their individual stats and tiers
         // remain distinct in Order(), as do grades and IDs in Add().
@@ -255,7 +256,7 @@ internal static class Planner
                 var group=batch.First().Item.Group;
                 bool allowBagHome=!keepSpace && !away && !batch.Any(r=>Reserved(r.Item));
                 var candidates=scope.Where(s=>s.Key==bag?!away:!settings.Strict.Contains(s.Key) ||
-                        away && batch.All(r=>settings.Routes.GetValueOrDefault(r.Item.Group)==s.Key))
+                        away && batch.All(r=>settings.Assigned(r.Item.Group,s.Key)))
                     .Select(s=>(s.Key,Free:output[s.Key].Count(x=>x==null),
                         Assigned:planned[s.Key][family].Count(),Home:existing[s.Key][family].Count(),
                         Related:s.Slots.Any(x=>x?.Group==group)))
@@ -289,6 +290,8 @@ internal static class Planner
         // Reserve preferred destinations before any fallback can consume them.
         // Credit same-grade stacks already there, even if the store is full.
         var vacancies=scope.ToDictionary(s=>s.Key,s=>s.Slots.Count(x=>x==null));
+        var routing=new DestinationOrder(settings,before,output,facts);
+        foreach(var g in groups)routing.Request(g.First().Item,remaining[g.Key]);
         var awayRows=new List<(Stack Item,int Count,string? Full)>();
         var awayGroups=groups.Where(g=>settings.NoBag.Contains(g.Key.Id)).ToArray();
         foreach(var g in awayGroups)
@@ -296,7 +299,7 @@ internal static class Planner
             var item=g.First().Item;
             if(!settings.NoBagTargets.TryGetValue(item.Id,out var target))continue;
             if(!output.ContainsKey(target) || target==bag ||
-               settings.Strict.Contains(target) && settings.Routes.GetValueOrDefault(item.Group)!=target)
+               settings.Strict.Contains(target) && !settings.Assigned(item.Group,target))
             {
                 notes.Add($"{name(item.Id)} 首选仓库未参与或只收其他分类，本次自动分配。");
                 continue;
@@ -313,9 +316,12 @@ internal static class Planner
             int left=remaining[g.Key];
             if(left==0)continue;
             string? preferred=settings.NoBagTargets.GetValueOrDefault(item.Id);
-            var target=settings.Routes.GetValueOrDefault(item.Group);
-            if(target!=null && target!=bag && target!=preferred && output.ContainsKey(target))
+            foreach(var target in routing.For(item))
+            {
+                if(target==bag || target==preferred || !output.ContainsKey(target))continue;
                 left-=Add(target,item,left);
+                if(left==0)break;
+            }
             if(left>0)awayRows.Add((item,left,preferred));
             remaining[g.Key]=0;
         }
@@ -324,7 +330,7 @@ internal static class Planner
         {
             var item=g.First().Item;
             if(!settings.NoBagTargets.TryGetValue(item.Id,out var key) || key==bag ||
-                !output.ContainsKey(key) || settings.Strict.Contains(key) && settings.Routes.GetValueOrDefault(item.Group)!=key)continue;
+                !output.ContainsKey(key) || settings.Strict.Contains(key) && !settings.Assigned(item.Group,key))continue;
             foreach(var s in scope.Where(s=>s.Key!=key))
             {
                 int n=output[s.Key].OfType<Stack>().Where(x=>!x.Locked && x.Id==item.Id && x.Hq==item.Hq).Sum(x=>x.Count);
@@ -339,13 +345,16 @@ internal static class Planner
             int left=remaining[g.Key];
             if(left==0)continue;
             var item=g.First().Item;
-            var target=settings.Routes.GetValueOrDefault(item.Group);
-            if(target!=null && output.ContainsKey(target) && !(Reserved(item) && target==bag))
+            bool attempted=false;
+            foreach(var target in routing.For(item))
             {
+                if(!output.ContainsKey(target) || Reserved(item) && target==bag)continue;
+                attempted=true;
                 left-=Add(target,item,left);
-                if(left==0)continue;
-                notes.Add($"{name(item.Id)} 目标已满，另放 {left} 个。");
+                if(left==0)break;
             }
+            if(left==0)continue;
+            if(attempted)notes.Add($"{name(item.Id)} 目标已满，另放 {left} 个。");
             spill.Add((item,left,null));
         }
         if(PlaceFamilies(spill,false) is {} error)return Abort(error);
@@ -364,8 +373,8 @@ internal static class Planner
                 for(int i=0;i<slots.Length && options.Count>0;i++)
                 {
                     if(slots[i] is not {} cold || !Free(cold) || settings.Handy.Contains(cold.Id) ||
-                       settings.Routes.GetValueOrDefault(cold.Group)==key)continue;
-                    int at=options.FindIndex(o=>o.Key==settings.Routes.GetValueOrDefault(cold.Group));
+                       settings.Assigned(cold.Group,key))continue;
+                    int at=options.FindIndex(o=>settings.Assigned(cold.Group,o.Key));
                     if(at<0)at=0;
                     var (other,j)=options[at];options.RemoveAt(at);
                     (slots[i],output[other][j])=(output[other][j],slots[i]);
@@ -426,7 +435,7 @@ internal static class Planner
         // Repack only after allocation, including overflow and duplicate UNIQUE
         // copies. A shared route must not interleave coffers and exchange tokens.
         var ordered=loose.OrderBy(x=>Rank(front?.IndexOf(x.Id)??-1))
-            .ThenBy(x=>!bag && settings.Routes.GetValueOrDefault(x.Group)!=key)
+            .ThenBy(x=>!bag && !settings.Assigned(x.Group,key))
             .ThenBy(x=>Order(x,settings,facts))
             .ThenByDescending(x=>Preferred(x,settings))
             .ThenByDescending(x=>x.Count);

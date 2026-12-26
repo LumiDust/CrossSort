@@ -7,7 +7,7 @@ namespace CrossSort;
 public sealed partial class Plugin
 {
     private bool Included(string key)=>key=="bag" || !settings.Exclude.Contains(key) &&
-        (key=="bird"?settings.UseBird || stores.ContainsKey("bird") || FromDisk("bird") || settings.Routes.ContainsValue("bird"):!settings.NoRetainers);
+        (key=="bird"?settings.UseBird || stores.ContainsKey("bird") || FromDisk("bird") || settings.Routes.ContainsValue("bird") || settings.Overflow.Values.Any(x=>x.Contains("bird")):!settings.NoRetainers);
     private string StartLabel()
     {
         bool bird=Included("bird");
@@ -26,19 +26,21 @@ public sealed partial class Plugin
         {
             foreach(var e in AvailableNames(RetainerManager.Instance())) roster[e.Key]=e.Value;
             if(roster.Count>0){RememberRoster();dirty=true;}
-            else if(!LookupKeys().Any()) StartBell();
+            // Opening the scope editor is passive. The user can request the roster or open the bell.
         }
     }
 
     private void DrawListButtons()
     {
-        if(character==0 || demo || !Visible("RetainerList")) return;
+        if(!settings.BellShortcuts || character==0 || demo || gui.GameUiHidden || Running || sortDialog || !Visible("RetainerList")) return;
         var list=gui.GetAddonByName("RetainerList");
         var size=ImGui.GetIO().DisplaySize;
-        float w=315*Scale;
+        var style=ImGui.GetStyle();
+        float w=Math.Max(260*Scale,ImGui.CalcTextSize(SortChoice.Name(quickMode)).X+ImGui.CalcTextSize("开始整理").X+
+            2*(style.WindowPadding.X+style.FramePadding.X)+style.ItemSpacing.X+ImGui.GetFrameHeight()+4*Scale);
         float right=list.X+list.ScaledWidth;
         var x=right+w<size.X?right:Math.Max(0,list.X-w);
-        var y=Math.Clamp(list.Y+24*Scale,0,Math.Max(0,size.Y-85*Scale));
+        var y=Math.Clamp(list.Y+24*Scale,0,Math.Max(0,size.Y-130*Scale));
         ImGui.SetNextWindowPos(new Vector2(x,y));
         bool visible=ImGui.Begin("##CrossSortAtBell",ImGuiWindowFlags.AlwaysAutoResize|ImGuiWindowFlags.NoDecoration|
             ImGuiWindowFlags.NoSavedSettings|ImGuiWindowFlags.NoFocusOnAppearing);
@@ -46,14 +48,11 @@ public sealed partial class Plugin
         {
             if(!visible) return;
             ImGui.TextColored(Gold,"跨仓整理");
-            if(Button("选择范围")) OpenScope();
-            Same();
-            if(!requiresRead && !MissingScope)
-            {
-                if(Button("整理预览",true)){Open();section=0;}
-                Same();if(Button("刷新库存"))StartTour();
-            }
-            else if(Button(StartLabel(),true)) StartTour();
+            Same();if(ImGui.SmallButton("仓库分配")){OpenScope();return;}
+            StartSortButton();
+            if(Running || sortChoice.ReviewPending)return;
+            if(Button("空间分析")){Open();Navigate(SpacePage);dirty=true;return;}
+            Same();if(Button("刷新库存")){Open();section=0;StartTour();}
         }
         finally {ImGui.End();}
     }
@@ -76,6 +75,9 @@ public sealed partial class Plugin
             if(job.Queue.Count==0)
             {
                 ImGui.TextWrapped(bellSession.Message.Length>0?bellSession.Message:"正在核对雇员名单和整理范围…");
+                if(!allowBellWalk && bellSession.Searching && settings.WalkToBell &&
+                    settings.GearPath!=GearNavigation.Manual && bellSession.ApproachIndex>=0 && Button("走近雇员铃"))
+                    tourWalkToBell=allowBellWalk=true;
                 return;
             }
             ImGui.ProgressBar((float)job.ReadCount/job.Queue.Count,new Vector2(-1,20*Scale),
@@ -83,7 +85,7 @@ public sealed partial class Plugin
             ImGui.TextWrapped(string.Join("     ",job.Queue.Select(x=>x.Name+
                 (staged.TryGetValue(x.Key,out var s)?$"  {s.Slots.Count(y=>y!=null)}/175":x.Key==job.Current?.Key?"  读取中":"  等待"))));
             ImGui.Separator();
-            ImGui.TextDisabled(section==6?"完成后自动更新材料清单。期间请勿切换雇员或存取物品。":"完成后自动显示整理预览。期间请勿切换雇员或存取物品。");
+            ImGui.TextDisabled(section==6 || section==SpacePage || EquipmentPage?"读取后自动更新当前页面。期间请勿切换雇员或存取物品。":"完成后自动显示整理预览。期间请勿切换雇员或存取物品。");
         }
         finally { ImGui.End(); }
     }

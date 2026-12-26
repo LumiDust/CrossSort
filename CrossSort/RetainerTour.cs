@@ -1,5 +1,6 @@
 namespace CrossSort;
 
+internal enum BellHandoff { Wait, Ready, Reopen, Stop }
 internal enum TourPhase { List, Greeting, Inventory, Leaving, Returning, Closing, Complete, Stopped }
 internal enum TourAction { None, Choose, Talk, OpenInventory, CloseInventory, Quit, CloseList, Commit }
 internal record RetainerRow(string Key,string Name,int Index);
@@ -21,6 +22,44 @@ internal sealed class RetainerTour(long now,ulong character,uint territory,HashS
     private long next;
     private int talks;
     private bool initialized;
+    private bool waiting,seenBell,canReopen,external;
+    private long? quiet,closed;
+    public bool WaitingForList=>waiting && seenBell;
+    public void WaitForInitialList(bool openedByUs)
+    {
+        waiting=true;canReopen=openedByUs;
+    }
+
+    // Never select, dismiss, or answer another plugin's UI. Only a continuous
+    // ready list can transfer control. The absolute timeout survives each cycle.
+    public BellHandoff Handoff(long time,bool engaged,bool listReady,bool busy,bool mayReopen,bool venture=false)
+    {
+        if(!waiting)return BellHandoff.Ready;
+        if(engaged && !seenBell){seenBell=true;deadline=time+120000;}
+        if(time>=deadline)
+        {
+            Stop("等待雇员名单稳定超时，未接管其他操作。");
+            return BellHandoff.Stop;
+        }
+        if(engaged)closed=null;
+        if(!engaged || !listReady || busy || venture)
+        {
+            quiet=null;
+            if(engaged && venture)external=true;
+            if(!engaged && external && canReopen && !busy && mayReopen)
+            {
+                closed??=time;
+                if(time-closed>=2000){canReopen=false;return BellHandoff.Reopen;}
+            }
+            else closed=null;
+            return BellHandoff.Wait;
+        }
+        quiet??=time;
+        if(time-quiet<(external?2200:1400))return BellHandoff.Wait;
+        waiting=false;deadline=time+15000;
+        return BellHandoff.Ready;
+    }
+
     public void HoldInventory(long time)
     {
         if(Phase==TourPhase.Inventory) deadline=time+15000;
@@ -62,7 +101,7 @@ internal sealed class RetainerTour(long now,ulong character,uint territory,HashS
     }
     public string Status=>Phase switch
     {
-        TourPhase.List=>"等待雇员名单",
+        TourPhase.List=>WaitingForList?"等待雇员轮询结束、名单和库存稳定":"等待雇员名单",
         TourPhase.Greeting=>"等待雇员菜单",
         TourPhase.Inventory=>"打开道具管理，核对 175 格库存",
         TourPhase.Leaving=>"关闭物品栏，等待雇员菜单",

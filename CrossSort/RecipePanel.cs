@@ -97,6 +97,7 @@ public sealed partial class Plugin
         var path=Restock.ForNotebook(source,settings,batch,Name,out _);
         if(path.FirstRetainer!=job.Current?.Key || path.Before.Count!=staged.Count+1)return false;
         var next=NewRun(path,batch);
+        next.UsingPreview=next.Path.OnDemand;
         if(!job.ContinueInPlace(now,next.NextRetainers()))return false;
         pendingNote=null;failedStep=null;run=next;
         next.RetainerOpens=staged.Count;
@@ -266,16 +267,6 @@ public sealed partial class Plugin
             Same();ImGui.Checkbox("只看待补",ref noteMissing);
             if(!noteResult)
             {
-                Same();
-                int placement=(int)mode;
-                ImGui.SetNextItemWidth(110*Scale);
-                if(ImGui.Combo("##notePlacement",ref placement,NotePositions,NotePositions.Length))
-                {
-                    CloseInline();settings.NotebookPosition=(NotePosition)placement;
-                    restoreNote=true;draggingNote=false;noteExpanded=false;nextLayout=0;
-                    SaveNotePlacement();
-                }
-                if(ImGui.IsItemHovered())ImGui.SetTooltip("笔记内嵌时悬停查看，点击固定。自动贴边会避让其他面板。\n选「仅摘要」可随时展开，选「自由拖动」可拖动标题栏保存位置。");
                 if(mode==NotePosition.Free && settings.NotebookPosition==mode)
                 {
                     restoreNote=false;

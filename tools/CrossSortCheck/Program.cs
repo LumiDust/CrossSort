@@ -10,12 +10,62 @@ void Test(bool condition, string title)
     Console.WriteLine("OK  "+title);
 }
 Stack Potion(bool hq,int n)=>new(4552,hq,n,999,6);
+Test(CabinetDurability.NeedsRepair(10000) && CabinetDurability.NeedsRepair(29999) &&
+     !CabinetDurability.NeedsRepair(30000) && !CabinetDurability.NeedsRepair(59880),
+     "cabinet insufficient durability rejected at 29999 before deposit");
+Test(CabinetDurability.Percent(29999)==99 && CabinetDurability.Percent(30000)==100 && CabinetDurability.Percent(45600)==152,
+    "cabinet durability display never rounds a worn item up to full");
+ApproachTests.Run(Test);
 TourTests.Run(Test);
 TransferTests.Run(Test);
 RecoveryTests.Run(Test);
 PreviewReadTests.Run(Test);
 SupplyTests.Run(Test);
 CacheTests.Run(Test);
+WorkspaceTests.Run(Test);
+CabinetWaveTests.Run(Test);
+StorageTests.Run(Test);
+MergeTests.Run(Test);
+TravelTests.Run(Test);
+{
+    var gearContext=new GearContext(GearAction.Open,1,962,1037264,30,1581,0);
+    var piece=new GearPiece(35676,1,19,false,0,10000,0);
+    var review=new GearApproval(gearContext,[piece],100);
+    Test(!review.Confirm(1200),"gear review requires explicit acknowledgement");
+    review.Acknowledged=true;
+    Test(!review.Confirm(1099) && review.Confirm(1100) && !review.Confirm(1101),
+        "gear review blocks double clicks and repeated confirmation");
+    Test(review.Matches(gearContext,[piece],0,1300) &&
+         !review.Matches(gearContext with{Action=GearAction.HandIn},[piece],0,1300) &&
+         !review.Matches(gearContext with{Action=GearAction.Store},[piece],0,1300),
+         "gear opening never authorizes disposal of the reward");
+    Test(!review.Matches(gearContext with{Owner=2},[piece],0,1300) &&
+         !review.Matches(gearContext with{Job=10},[piece],0,1300) &&
+         !review.Matches(gearContext with{Actor=1048391},[piece],0,1300) &&
+         !review.Matches(gearContext with{Zone=1185},[piece],0,1300) &&
+         !review.Matches(gearContext with{Leve=1707},[piece],0,1300),
+         "gear review rejects changed player, job, recipient, zone and task");
+    Test(!review.Matches(gearContext,[piece with{Slot=7}],0,1300) &&
+         !review.Matches(gearContext,[piece with{Hq=true}],0,1300) &&
+         !review.Matches(gearContext,[piece with{Id=20276}],0,1300) &&
+         !review.Matches(gearContext,[piece with{Crafter=5}],0,1300) &&
+         !review.Matches(gearContext,[piece with{Bond=9000}],0,1300),
+         "gear review rejects swapped or modified items");
+    var expired=new GearApproval(gearContext,[piece],100){Acknowledged=true};
+    Test(!expired.Confirm(60100) && !review.Matches(gearContext,[piece],0,60100),
+         "gear consent expires even if previously approved");
+    var store=gearContext with{Action=GearAction.Store,CabinetWindow=12,Leve=0};
+    var second=piece with{Id=24999,Slot=2};
+    var batch=new GearApproval(store,[piece,second],0){Acknowledged=true};
+    Test(!batch.Matches(store,[second],1,1200) && batch.Confirm(1200) &&
+         batch.Matches(store,[second],1,1400) && !batch.Matches(store,[piece],1,1400) &&
+         !batch.Matches(store with{CabinetWindow=13},[second],1,1400) &&
+         !batch.Matches(store,[],2,1400),"gear cabinet approval covers only the confirmed remaining pieces");
+    var protections=new Options{ProtectedGear=[35676],Handy=[20276],Rules=new(){[24999]=new(Pin:10)}};
+    var loaded=JsonSerializer.Deserialize<Options>(JsonSerializer.Serialize(protections))!;
+    Test(loaded.GearProtected(35676) && loaded.GearProtected(20276) && loaded.GearProtected(24999) &&
+         !loaded.GearProtected(34235),"gear protection persists and respects bag and handy rules");
+}
 {
     // CN RecipeNote at 120%. The unscaled window accessor returned 218
     // while the visible book measured 996 * 1.2 pixels.
@@ -291,6 +341,15 @@ if(args.Length==1)
 {
     using var sheets=new Lumina.GameData(Path.Combine(args[0],"sqpack"),new Lumina.LuminaOptions{DefaultExcelLanguage=Lumina.Data.Language.ChineseSimplified});
     var items=sheets.GetExcelSheet<Lumina.Excel.Sheets.Item>()!;
+    var messages=sheets.GetExcelSheet<Lumina.Excel.Sheets.LogMessage>()!;
+    foreach(uint code in new uint[]{488,1980,7471,9066})
+    {
+        var attempt=new CofferUse();
+        attempt.Sent(100,0);
+        Test(attempt.Rejected(400,messages.GetRow(code).Text.ToString()),"CN coffer guard busy message "+code);
+    }
+    var repairAction=sheets.GetExcelSheet<Lumina.Excel.Sheets.GeneralAction>()!.Single(a=>a.Name.ToString()=="修理");
+    Test(repairAction.RowId==6,"CN repair window action "+repairAction.RowId);
     var recipes=Formula.Index(sheets.GetExcelSheet<Lumina.Excel.Sheets.Recipe>()!);
     var pepper=recipes.Values.SelectMany(x=>x).First(x=>items.GetRow(x.Product).Name.ExtractText()=="酿柿子椒");
     var gatherable=sheets.GetExcelSheet<Lumina.Excel.Sheets.GatheringItem>()!.Select(x=>x.Item.RowId).ToHashSet();
@@ -364,6 +423,422 @@ if(args.Length==1)
     {
         var prefs=new Options();
         prefs.Normalize();
+        var gearIndex=new GearIndex(sheets.GetExcelSheet<Lumina.Excel.Sheets.CraftLeve>()!,
+            sheets.GetExcelSheet<Lumina.Excel.Sheets.Cabinet>()!,id=>items.GetRowOrDefault(id));
+        var coffer=gearIndex.Get(35676);
+        var knife=coffer.Uses.Single(x=>x.Id==34235);
+        GearDestination? Delivery(uint id)=>GearOrder.Receiver(sheets.GetExcelSheet<Lumina.Excel.Sheets.Leve>()!.GetRow(id),
+            npc=>sheets.GetExcelSheet<Lumina.Excel.Sheets.ENpcBase>()!.GetRowOrDefault(npc),
+            npc=>sheets.GetExcelSheet<Lumina.Excel.Sheets.ENpcResident>()!.GetRow(npc).Singular.ToString());
+        Test(Delivery(1581) is {Actor:1037264,Name:"阿尔德伊恩",Territory:962} &&
+             Delivery(1707) is {Actor:1048391,Name:"坡纳梅",Territory:1185},"CN leve delivery recipients, not issuers");
+        Test(GearOrder.Choose(GearNavigation.Auto,true,true)==GearNavigation.Navex &&
+             GearOrder.Choose(GearNavigation.Auto,false,true)==GearNavigation.Vnavmesh &&
+             GearOrder.Choose(GearNavigation.Vnavmesh,true,true)==GearNavigation.Vnavmesh &&
+             GearOrder.Choose(GearNavigation.Navex,false,true)==GearNavigation.Manual &&
+             GearOrder.Choose(GearNavigation.Manual,true,true)==GearNavigation.Manual,"CN gear navigator preferences");
+        Store testBag=new("bag","背包",new Stack?[12],default);
+        Store testSource=new("A","雇员",[Rock(35676),Rock(20276)],default);
+        {
+            var gearBox=gearIndex.Get(30139);
+            var outputs=gearBox.Uses.Where(x=>x.Cabinet!=null).ToArray();
+            var jobRows=sheets.GetExcelSheet<Lumina.Excel.Sheets.ClassJob>()!;
+            var jobSource=testSource with{Slots=[Rock(30139)]};
+            Test(outputs.Length==17 && outputs.Select(o=>o.OpeningJob).Distinct().Count()==17 &&
+                outputs.All(o=>o.OpeningJob!=null && jobRows.Any(j=>j.Name.ToString()==o.OpeningJob && j.UnlockQuest.RowId!=0)),
+                "CN cabinet picker 17 jobs and unlock quests on idealized hands");
+            var firstPick=GearOrder.Create(gearBox,outputs[0],null,null,[testBag,jobSource]);
+            var two=GearOrder.Create(gearBox,outputs[1],null,null,[testBag,jobSource]);
+            var singleRun=new CabinetRun(CabinetBatch.Plan([firstPick],[testBag,jobSource],[]));
+            var src=new GearPiece(30139,0,0,false,0,0,0);
+            singleRun.Bind(src);
+            singleRun.CheckWindow(_=>true);
+            Test(firstPick.Outputs.Single()==outputs[0] && two.Outputs.Single()==outputs[1] &&
+                singleRun.Allows(firstPick,GearAction.Open,0,[src],0) && !singleRun.Allows(two,GearAction.Open,0,[src],0),
+                "cabinet picker switching job invalidates earlier box authorization");
+            Test(!GearUse.Unlocked(100,false,false) && !GearUse.Unlocked(0,false,true) &&
+                GearUse.Unlocked(10,true,false) && GearUse.Unlocked(100,false,true),
+                "cabinet picker locked job cannot use shared class experience");
+            var worn=items.GetRow(6036);
+            Test(worn.ItemRepair.RowId==2 && worn.ClassJobRepair.Value.Name.ToString()=="刻木匠" &&
+                sheets.GetExcelSheet<Lumina.Excel.Sheets.ItemRepairPrice>()!.GetRow(worn.LevelEquip).Unknown0==30,
+                "CN repair plan lance material, craft and reference fee");
+            int[] stock=[0,1,1,0,1];
+            Test(RepairLine.Reserve(2,stock)==2 && RepairLine.Reserve(2,stock)==4 &&
+                RepairLine.Reserve(2,stock)==0 && RepairLine.Reserve(0,stock)==0 && stock[1]==1,
+                "repair plan lowest suitable dark matter once per worn item");
+            var weapon=gearIndex.Get(6036);
+            var damaged=GearOrder.Create(weapon,weapon.Uses.Single(),null,null,[testBag with{Slots=[Rock(6036)]}]);
+            var piece=new GearPiece(6036,0,2,false,0,29520,0);
+            var line=new RepairLine(damaged,piece,2,0,"");
+            Test(line.Matches(piece,false) && !line.Matches(piece,true) &&
+                 line.Matches(piece with {Condition=30000},true) && line.Matches(piece with {Condition=59520},true) &&
+                 !line.Matches(piece with {Condition=30000,Slot=3},true) && !line.Matches(piece with {Id=1},false),
+                "repair plan waits for exact item in original slot at full durability");
+            var records=new Dictionary<uint,ushort>{{6036,29520},{22,30000},{23,12600}};
+            Test(RepairLine.Worn(records,[6036,22,6036,1]).SequenceEqual(new uint[]{6036}) &&
+                RepairLine.Worn(records,[]).Length==0,"repair plan only selected worn items, no fallback to history");
+            foreach(ushort condition in new ushort[]{30000,59520})
+            {
+                var repaired=piece with {Condition=condition};
+                var storage=RepairLine.Storage([line],_=>repaired);
+                Test(storage.Current==damaged && storage.Plan.Pickup==null && storage.Plan.Lines.Length==1 &&
+                    storage.Bind(repaired) && !storage.Bind(piece),"repair plan confirmed lance goes directly to cabinet at "+condition);
+            }
+            bool BlockRepair(RepairLine[] lines,GearPiece current)
+            {
+                try{RepairLine.Storage(lines,_=>current);return false;}
+                catch(InvalidOperationException){return true;}
+            }
+            var fullPiece=piece with {Condition=30000};
+            Test(BlockRepair([line],piece) && BlockRepair([line],fullPiece with {Slot=3}) &&
+                BlockRepair([line],fullPiece with {Hq=true}) && BlockRepair([line,line],fullPiece) &&
+                BlockRepair([],fullPiece),"repair plan blocks partial, swapped, HQ, duplicate or missing repairs");
+            Test(RepairLine.Shops.Any(s=>s.Zone==132 && InnStop.All.Any(i=>i.City==s.Zone && i.Room==179)),
+                "repair plan Gridania vendor and inn in same city");
+            var merchants=sheets.GetExcelSheet<Lumina.Excel.Sheets.ENpcBase>()!;
+            Test(RepairLine.Shops.All(s=>merchants.GetRow(s.Actor).ENpcData.Any(h=>h.RowId==RepairLine.Service)),
+                "CN repair plan all city NPCs have repair service");
+        }
+        var getKnife=GearOrder.Create(coffer,knife,knife.Leves.Single(x=>x.Id==1581),Delivery(1581),[testBag,testSource]);
+        Test(getKnife.Pickup is {Count:1,OnDemand:true} take && take.Goal["bag"][0]?.Id==35676 &&
+            take.Goal["A"][0]==null && take.Goal["A"][1]?.Id==20276 && testBag.Slots[0]==null &&
+            getKnife.Outputs.Single().Id==34235,"CN gear pickup only one coffer, no sorting or unrelated gear");
+        {
+            var actors=sheets.GetExcelSheet<Lumina.Excel.Sheets.ENpcBase>()!;
+            var levels=sheets.GetExcelSheet<Lumina.Excel.Sheets.Level>()!;
+            var issuers=actors.SelectMany(a=>a.ENpcData.Where(x=>x.RowId is >=393217 and <=393252)
+                .Select(x=>(key:x.RowId,actor:a.RowId))).ToDictionary(x=>x.key,x=>x.actor);
+            Test(issuers[LeveBatch.Handler(3706)]==1037263 && issuers[LeveBatch.Handler(4504)]==1048390 &&
+                 levels.Single(x=>x.Object.RowId==1037263).Territory.RowId==962 &&
+                 levels.Single(x=>x.Object.RowId==1048390).Territory.RowId==1185,
+                 "CN leve issuers resolved independently of turn-in NPCs");
+            var crystals=sheets.GetExcelSheet<Lumina.Excel.Sheets.Aetheryte>()!;
+            var markers=sheets.GetSubrowExcelSheet<Lumina.Excel.Sheets.MapMarker>()!;
+            var innWarps=sheets.GetExcelSheet<Lumina.Excel.Sheets.Warp>()!;
+            var innNames=new[]{"Gridania","LimsaLominsa","Uldah","Ishgard","Kugane","Crystarium","OldSharlayan","Tuliyollal"};
+            foreach(var (inn,suffix) in InnStop.All.Zip(innNames))
+            {
+                var room=innWarps.GetRow(inn.Warp).TerritoryType;
+                var innText=sheets.Excel.GetSheet<Lumina.Excel.RawRow>(Lumina.Data.Language.ChineseSimplified,"warp/WarpInn"+suffix);
+                var point=crystals.GetRow(inn.Crystal);
+                Test(point.Territory.RowId==(inn.City==128?129:inn.City) && point.IsAetheryte &&
+                    markers.GetRow(point.Map.Value.MapMarkerRange).Any(m=>m.DataType==3 && m.DataKey.RowId==inn.Crystal) &&
+                    actors.GetRow(inn.Npc).ENpcData.Any(x=>x.RowId==inn.Warp) && room.RowId==inn.Room &&
+                    room.Value.TerritoryIntendedUse.RowId==2 && innText.Any(x=>x.ReadString(4).ToString()==inn.Entry),
+                    "inn CN actor, menu, map marker and room "+suffix);
+            }
+            var travelMap=sheets.GetExcelSheet<Lumina.Excel.Sheets.TerritoryTypeTelepo>()!;
+            long DistanceTo(uint from,uint to)=>InnStop.Distance(travelMap.GetRowOrDefault(from),travelMap.GetRowOrDefault(to));
+            var unlockedInns=InnStop.All.ToDictionary(x=>x.Crystal,x=>x.Crystal==9?0u:200u);
+            Test(InnStop.All.All(i=>DistanceTo(i.City,i.City)==0) && DistanceTo(959,819)==long.MaxValue &&
+                 InnStop.Choose(148,unlockedInns,true,_=>false,500,z=>DistanceTo(148,z))?.City==132 &&
+                 InnStop.Choose(1187,unlockedInns,true,_=>false,500,z=>DistanceTo(1187,z))?.City==1185 &&
+                 InnStop.Choose(813,unlockedInns,true,_=>false,500,z=>DistanceTo(813,z))?.City==819 &&
+                 InnStop.Choose(148,unlockedInns,true,_=>false,0,z=>DistanceTo(148,z))?.City==130,
+                 "inn nearest by client teleport coordinates, distinct relays and free-only limit");
+            Dictionary<uint,uint> price=new(){[8]=5,[9]=25,[2]=35};
+            Test(InnStop.Choose(132,price,true,_=>false,0,_=>long.MaxValue)?.Crystal==2 &&
+                 InnStop.Choose(129,price,true,_=>false,0,_=>long.MaxValue)?.Room==177 &&
+                 InnStop.Choose(177,price,true,_=>false,100,_=>long.MaxValue)==null,"inn local city, Limsa network and already inside");
+            Test(InnStop.Choose(900,price,false,z=>z==132,100,_=>long.MaxValue)?.Crystal==2 &&
+                 InnStop.Choose(900,price,false,z=>z==132,30,_=>long.MaxValue)?.Crystal==9 &&
+                 InnStop.Choose(900,price,true,_=>false,30,_=>long.MaxValue)?.Crystal==8 &&
+                 InnStop.Choose(900,new Dictionary<uint,uint>(),false,_=>false,30,_=>long.MaxValue)==null,
+                 "inn budget, region, unlocked crystals and no network");
+            var localDestinations=sheets.GetExcelSheet<Lumina.Excel.Sheets.CraftLeve>()!
+                .Where(x=>x.Leve.RowId!=0 && x.Leve.Value.ClassJobCategory.Value.Name.ToString()!="捕鱼人")
+                .Select(x=>x.Leve.Value.LevelLevemete.Value.Territory.RowId).Distinct().ToArray();
+            Test(localDestinations.All(zone=>crystals.Any(c=>c.Territory.RowId==zone && c.IsAetheryte &&
+                !c.Invisible && c.Map.RowId!=0 && markers.GetRow(c.Map.Value.MapMarkerRange)
+                    .Any(m=>m.DataType==3 && m.DataKey.RowId==c.RowId))) &&
+                crystals.GetRow(41).Territory.RowId==128 && crystals.GetRow(8).Territory.RowId==129 &&
+                crystals.GetRow(41).AethernetGroup==crystals.GetRow(8).AethernetGroup,
+                "travel CN main crystals for tradecraft recipients and Limsa network");
+            var trade=sheets.GetExcelSheet<Lumina.Excel.Sheets.CraftLeve>()!.Where(c=>c.Leve.RowId!=0 &&
+                c.Leve.Value.ClassJobCategory.Value.Name.ToString()!="捕鱼人").Select(x=>x.Leve.Value.PlaceNameIssued.RowId).Distinct().ToArray();
+            Test(trade.All(place=>issuers.ContainsKey(LeveBatch.Handler(place)) &&
+                levels.Count(x=>x.Object.RowId==issuers[LeveBatch.Handler(place)])==1),
+                "CN leve handler map covers all crafting issuance locations");
+        }
+        var peace=gearIndex.Get(20276);
+        var takePeace=GearOrder.Create(peace,peace.Uses[0],null,null,[testBag,testSource with{Key="bird"}]);
+        {
+            var cabGear=gearIndex.Get(24999);
+            List<Store> cabScope=[testBag,testSource with{Slots=[Rock(20276),Rock(24999)]}];
+            var cabDirect=GearOrder.Create(cabGear,cabGear.Uses.Single(),null,null,cabScope);
+            var cabSet=GearOrder.Create(peace,peace.Uses[0],null,null,cabScope);
+            var cabList=CabinetBatch.Plan([cabSet,cabDirect,cabSet],cabScope,[]);
+            Test(cabList.Lines.Length==2 && cabList.Skipped.Length==1 && cabList.Lines[0]==cabDirect &&
+                 cabList.Pickup!.Visits.Count()==1 && cabList.Pickup.Count==2 &&
+                 cabList.Pickup.Goal["bag"].OfType<Stack>().Count()==2,"cabinet unique sources and one visit per retainer");
+            var afterVenture=new TransferRun(cabList.Pickup!,1,1){Executing=true,UsingPreview=true};
+            var received=testBag.Slots.ToArray();
+            received[0]=Rock(42);
+            var changedRemote=cabScope[1].Slots.Append<Stack?>(null).ToArray();
+            var larger=GearOrder.Pickups([cabDirect,cabSet],[testBag,cabScope[1] with{Slots=changedRemote}],5)!;
+            var afterRemote=new TransferRun(larger,1,1){Executing=true,UsingPreview=true};
+            var remoteReward=changedRemote.ToArray();remoteReward[2]=Rock(42);
+            Test(afterRemote.RefreshPickup(testBag.Slots,remoteReward,out _) && afterRemote.Match(testBag.Slots,remoteReward) &&
+                 afterRemote.Path.Goal[cabDirect.From.Key][2]==Rock(42),
+                "gear pickup continues after unrelated retainer inventory change");
+            Test(afterVenture.RefreshPickup(received,cabScope[1].Slots,out _) && afterVenture.Match(received,cabScope[1].Slots) &&
+                 afterVenture.Path.Goal["bag"][0]==Rock(42) && afterVenture.Current.Moves.Select(m=>m.To.Slot).SequenceEqual([1,2]),
+                "gear pickup relocates empty destinations after a venture reward without touching it");
+            var changedSource=cabScope[1].Slots.Reverse().ToArray();
+            var noRoom=received.ToArray();Array.Fill(noRoom,Rock(42),0,6);
+            var duplicate=received.ToArray();duplicate[2]=cabSet.Item;
+            Test(!afterVenture.RefreshPickup(received,changedSource,out _) &&
+                 !afterVenture.RefreshPickup(noRoom,cabScope[1].Slots,out _) &&
+                 !afterVenture.RefreshPickup(duplicate,cabScope[1].Slots,out _) &&
+                 afterVenture.Match(received,cabScope[1].Slots) &&
+                 afterVenture.Path.Goal["bag"][0]==Rock(42),
+                 "gear pickup rejects changed source, lost opening reserve and duplicate without mutating plan");
+            var unrelated=new TransferRun(cabList.Pickup! with{GearIds=null},1,1){Executing=true,UsingPreview=true};
+            afterVenture.Index=1;
+            Test(!unrelated.RefreshPickup(received,cabScope[1].Slots,out _) &&
+                 !afterVenture.RefreshPickup(received,cabScope[1].Slots,out _),
+                 "gear pickup cannot refresh ordinary sorting or mid-visit transfers");
+            var second=cabSet with{From=new Cell("B",0)};
+            var splitPath=GearOrder.Pickups([cabDirect,second],
+                [testBag,cabScope[1] with{Slots=[null,cabDirect.Item]},testSource with{Key="B",Slots=[second.Item]}],5)!;
+            var splitPickup=new TransferRun(splitPath,1,1){Executing=true,UsingPreview=true};
+            splitPickup.Sent(splitPickup.Current.Moves[0],100);
+            Test(!splitPickup.RefreshPickup(received,splitPath.Before["A"],out _),
+                "gear pickup cannot refresh an unconfirmed request");
+            splitPickup.Confirm(500);splitPickup.Visit++;splitPickup.Index=0;
+            var nextBag=splitPickup.Expected["bag"].ToArray();nextBag[1]=Rock(42);
+            Test(splitPickup.RefreshPickup(nextBag,splitPath.Before["B"],out _) &&
+                 splitPickup.Current.Moves.Single().To.Slot==2 && splitPickup.Path.Goal["bag"][0]==cabDirect.Item &&
+                 splitPickup.Path.Goal["bag"][1]==Rock(42) && splitPickup.Path.Goal["bag"][2]==second.Item &&
+                 splitPickup.Path.Goal["A"].All(s=>s==null) && splitPickup.TotalConfirmed==1,
+                 "gear pickup after second bell preserves completed pickup and redirects only remaining item");
+            var cabTight=CabinetBatch.Plan([cabSet,cabDirect],[testBag with{Slots=new Stack?[6]},cabScope[1]],[]);
+            Test(cabTight.Lines.Single()==cabDirect && cabTight.Skipped.Length==1 &&
+                CabinetBatch.Plan([cabDirect with{Item=cabDirect.Item with{Hq=true}}],cabScope,[]).Lines.Length==0,
+                "cabinet aggregate space for pickup and full coffer, HQ excluded");
+            var cabQueue=new CabinetRun(cabList);
+            GearPiece cabSource=new(24999,0,1,false,0,10000,0);
+            var cabChest=cabSource with{Id=20276,Slot=2};
+            Test(cabQueue.Bind(cabSource) && cabQueue.Bind(cabChest) && !cabQueue.Bind(cabSource with{Slot=4}) &&
+                !cabQueue.Allows(cabDirect,GearAction.Open,0,[cabSource],0) && !cabQueue.Allows(cabSet,GearAction.Open,0,[cabChest],0) &&
+                cabQueue.Allows(cabDirect,GearAction.Store,0,[cabSource],5) && cabQueue.Advance(false),
+                "cabinet direct source authorized before boxes");
+            cabQueue.CheckWindow(_=>true);
+            Test(!cabQueue.Allows(cabSet,GearAction.Store,0,[cabChest],5) && cabQueue.Allows(cabSet,GearAction.Open,0,[cabChest],0),
+                "cabinet authorization binds exact source, order and action");
+            var cabPieces=cabSet.Outputs.Select((o,i)=>cabSource with{Id=o.Id,Slot=i}).ToArray();
+            cabQueue.Received(cabSet,cabPieces);
+            cabQueue.BeginDeposit();
+            Test(!cabQueue.Allows(cabSet,GearAction.Open,0,[cabChest],0) && cabQueue.Allows(cabSet,GearAction.Store,0,cabPieces,7) &&
+                !cabQueue.Allows(cabSet,GearAction.Store,1,cabPieces[1..],8) && !cabQueue.Allows(cabSet,GearAction.Store,1,cabPieces[2..],7) &&
+                cabQueue.Allows(cabSet,GearAction.Store,1,cabPieces[1..],7) && !cabQueue.Advance(false) && cabQueue.Stored==7,
+                "cabinet verified remaining pieces and same window, no repeated opening");
+            var worn=new CabinetRun(cabList);
+            var wornSet=cabPieces.Select((p,i)=>p with{Condition=(ushort)(i==2?28400:30000)}).ToArray();
+            Test(worn.Bind(cabSource) && worn.Bind(cabChest) && worn.Advance(false,1) &&
+                worn.Stored==0 && worn.Deferred==1 && worn.Current==cabSet,"cabinet worn direct piece leaves next box available");
+            worn.CheckWindow(_=>true);
+            worn.Received(cabSet,wornSet);
+            worn.BeginDeposit();
+            Test(worn.Allows(cabSet,GearAction.Store,2,wornSet[2..],7) &&
+                 CabinetDurability.NeedsRepair(wornSet[2].Condition) &&
+                 worn.Allows(cabSet,GearAction.Store,3,wornSet[3..],7) &&
+                 !worn.Advance(false,1) && worn.Stored==5 && worn.Deferred==2,
+                 "cabinet worn coffer piece keeps verified suffix and correct stored count");
+            Test(CabinetDurability.Rejected("耐久度未满100%的物品无法放入收藏柜中。") &&
+                 !CabinetDurability.Rejected("操作失败") &&
+                 CabinetDurability.CanDeferRejected(false,wornSet[2],wornSet[2]) &&
+                 !CabinetDurability.CanDeferRejected(null,wornSet[2],wornSet[2]) &&
+                 !CabinetDurability.CanDeferRejected(false,wornSet[2],wornSet[2] with {Slot=99}) &&
+                 !CabinetDurability.CanDeferRejected(false,wornSet[2],null) &&
+                 !CabinetDurability.CanDeferRejected(true,wornSet[2],wornSet[2]) &&
+                 !CabinetDurability.CanDeferRejected(false,wornSet[0],wornSet[0]),
+                 "cabinet durability refusal requires same item and slot plus negative registration");
+            var cabSkip=new CabinetRun(cabList);
+            Test(cabSkip.Advance(true) && cabSkip.Skipped==1 && cabSkip.Stored==0 && cabSkip.Current==cabSet,
+                "cabinet skip registered piece without opening next box early");
+        }
+        Test(takePeace.Pickup!.Visits.Single().Key=="bird" && takePeace.Outputs.Length==6 &&
+            takePeace.Outputs.All(p=>p.Cabinet!=null),"CN cabinet whole set via saddlebag");
+        Test(!takePeace.OpenVerified(true,_=>true) && !takePeace.OpenVerified(false,id=>id!=peace.Uses[2].Id) &&
+             takePeace.OpenVerified(false,_=>true),"CN gear waits for consumed coffer and all expected rewards");
+        Test(!takePeace.StoredVerified(0,null,false) && !takePeace.StoredVerified(0,true,true) &&
+             !takePeace.StoredVerified(6,true,false) && takePeace.StoredVerified(5,true,false) &&
+             !getKnife.StoredVerified(0,true,false),"CN cabinet requires both slot removal and registered cabinet row");
+        Test(!getKnife.HandInVerified(true,false) && !getKnife.HandInVerified(false,true) &&
+             getKnife.HandInVerified(false,false) && !takePeace.HandInVerified(false,false),
+             "CN leve requires removed equipment and closed task");
+        bool BlockedGear(Stack?[] slots)
+        {
+            try{GearOrder.Create(peace,peace.Uses[0],null,null,[testBag with{Slots=slots}]);return false;}
+            catch(InvalidOperationException){return true;}
+        }
+        Test(BlockedGear([Rock(20276)]) && BlockedGear([Rock(20276),Rock(20276),null,null,null,null,null]) &&
+             BlockedGear([Rock(20276) with{Locked=true},null,null,null,null,null]) &&
+             !BlockedGear([Rock(20276),null,null,null,null,null]),"CN gear prevents duplicate, locked and insufficient space");
+        var gloves=gearIndex.Get(30139);
+        var one=GearOrder.Create(gloves,gloves.Uses.First(u=>u.OpeningJob!=null),null,null,
+            [testBag with{Slots=[Rock(30139),null]}]);
+        Test(one.Outputs.Length==1 && one.Pickup==null,"CN cabinet single job reward in bag");
+        {
+            var boots=gearIndex.Get(30141);
+            var carried=testBag with{Slots=[Rock(30141),null,null,null]};
+            var copies=new List<Store>{carried,testSource with{Slots=[Rock(30139)]},
+                testSource with{Key="B",Slots=[null,Rock(30139)]},testSource with{Key="C",Slots=[Rock(30139)]}};
+            var hands=gloves.Uses.Single(u=>u.OpeningJob=="龙骑士");
+            var feet=boots.Uses.Single(u=>u.OpeningJob=="龙骑士");
+            var autoHands=GearOrder.Create(gloves,hands,null,null,copies);
+            var specific=GearOrder.Create(gloves,hands,null,null,copies,new Cell("B",1));
+            var feetOrder=GearOrder.Create(boots,feet,null,null,copies);
+            var pair=CabinetBatch.Plan([feetOrder,specific],copies,[],"龙骑士");
+            Test(autoHands.From==new Cell("A",0) && specific.From==new Cell("B",1) &&
+                pair.Lines.Length==2 && pair.Skipped.Length==0 && pair.Pickup!.Count==1 &&
+                pair.Pickup.Visits.Single().Key=="B" && pair.EstimateWaves(3).SequenceEqual([1,1]),
+                "cabinet copies three retainers, two DRG coffers, one exact pickup");
+            Test(specific.SourceCurrent(copies) && !specific.SourceCurrent([carried,copies[1],copies[3]]) &&
+                 !specific.SourceCurrent([carried,copies[1],copies[2] with{Slots=[Rock(30139),null]}]),
+                 "cabinet copies never redirect a confirmed warehouse or slot");
+            var local=carried with{Slots=[Rock(30141),Rock(30139),null,null]};
+            Test(GearOrder.Create(gloves,hands,null,null,[..copies.Skip(1),local]).Pickup==null &&
+                 !specific.SourceCurrent([local,..copies.Skip(1)]),
+                 "cabinet copies prefer carried box and reject added duplicate before pickup");
+            var pairRun=new CabinetRun(pair);
+            var firstItem=new GearPiece(30141,0,0,false,0,0,0);
+            var otherItem=new GearPiece(30139,0,1,false,0,0,0);
+            pairRun.Bind(firstItem);pairRun.Bind(otherItem);
+            pairRun.CheckWindow(_=>true);
+            pairRun.Received(feetOrder,[firstItem with{Id=feet.Id,Condition=30000}]);
+            Test(pairRun.ContinueBox(3,"龙骑士")==specific,"cabinet copies second job box follows the first");
+            pairRun.Received(specific,[otherItem with{Id=hands.Id,Condition=30000}]);
+            pairRun.BeginDeposit();
+            Test(pairRun.Advance(false) && !pairRun.Advance(false) && pairRun.Stored==2,
+                 "cabinet copies both rewards verified in one deposit wave");
+            {
+                List<uint> professions=[hands.Id,gloves.Uses[0].Id,gloves.Uses[1].Id];
+                var assigned=CabinetCopies.Assign(gloves,professions,copies,
+                    new Dictionary<(uint,uint),Cell>{[(30139,professions[2])]=new("B",1)});
+                Test(assigned.Select(o=>o.From.Key).SequenceEqual(["A","C","B"]) &&
+                     assigned.Select(o=>o.Target.Id).SequenceEqual(professions) &&
+                     assigned.All(o=>o.Outputs.Length==1 && o.Pickup?.Count==1) && items.GetRow(30139).IsUnique,
+                     "cabinet series three different jobs bound to separate retainer sources");
+                var active=new CabinetRun(CabinetBatch.Plan([assigned[0]],copies,[]));
+                active.ScheduleCopies(assigned[1..]);
+                bool Refuses(Action operation)
+                {
+                    try{operation();return false;}
+                    catch(InvalidOperationException){return true;}
+                }
+                Test(Refuses(()=>active.FollowingRound()) &&
+                     Refuses(()=>CabinetCopies.Assign(gloves,[hands.Id,hands.Id],copies,new Dictionary<(uint,uint),Cell>())) &&
+                     Refuses(()=>CabinetCopies.Assign(gloves,[..professions,gloves.Uses[2].Id],copies,new Dictionary<(uint,uint),Cell>())) &&
+                     Refuses(()=>CabinetCopies.Pickup(assigned[1],local.Slots)) &&
+                     Refuses(()=>CabinetCopies.Pickup(assigned[1],[null])),
+                     "cabinet series blocks overlap, duplicate targets, excess copies, occupied bag and missing scratch");
+                for(int i=0;i<3;i++)
+                {
+                    var seriesOrder=active.Current;
+                    var actualBag=carried.Slots.Concat(new Stack?[2]).ToArray();
+                    for(int occupiedSlot=0;occupiedSlot<i;occupiedSlot++)actualBag[occupiedSlot+1]=Rock((uint)(770+occupiedSlot));
+                    var trip=CabinetCopies.Pickup(seriesOrder,actualBag);
+                    var move=trip.Visits.Single().Moves.Single();
+                    var boxPiece=new GearPiece(30139,0,move.To.Slot,false,0,0,0);
+                    var reward=boxPiece with{Id=professions[i],Condition=30000};
+                    Test(active.Round==i+1 && active.RoundCount==3 && seriesOrder==assigned[i] &&
+                         move.From==assigned[i].From && move.To.Slot==i+1 && active.Bind(boxPiece) &&
+                         !active.Allows(seriesOrder,GearAction.Open,0,[boxPiece],0),
+                         $"cabinet series round {i+1} rebuild bag destination and require fresh cabinet read");
+                    active.CheckWindow(_=>true);
+                    Test(active.Allows(seriesOrder,GearAction.Open,0,[boxPiece],0) &&
+                         !active.Allows(assigned[(i+1)%3],GearAction.Open,0,[boxPiece],0),
+                         $"cabinet series round {i+1} only chosen job may open");
+                    active.Received(seriesOrder,[reward]);
+                    Test(Refuses(()=>active.FollowingRound()),$"cabinet series round {i+1} cannot fetch while reward pending");
+                    active.BeginDeposit();
+                    Test(active.Allows(seriesOrder,GearAction.Store,0,[reward],70) && !active.Advance(false) &&
+                         active.Stored==i+1,$"cabinet series round {i+1} confirmed deposit totals");
+                    var next=active.FollowingRound();
+                    if(i==2)Test(next==null,"cabinet series stops after approved sources");
+                    else active=next!;
+                }
+                var plusBag=CabinetCopies.Assign(gloves,professions,[local,..copies.Skip(1)],new Dictionary<(uint,uint),Cell>());
+                Test(plusBag[0].From.Key=="bag" && plusBag[0].Pickup==null &&
+                    plusBag[1].From.Key=="A" && plusBag[1].Pickup!.Before["bag"].All(s=>s?.Id!=30139),
+                    "cabinet series consume carried box before unique pickups");
+                var skipRun=new CabinetRun(CabinetBatch.Plan([assigned[0]],copies,[]));
+                skipRun.ScheduleCopies(assigned[1..]);
+                skipRun.Advance(true);
+                var afterSkip=skipRun.FollowingRound()!;
+                Test(afterSkip.Skipped==1 && afterSkip.Stored==0 && afterSkip.Current==assigned[1] &&
+                    !afterSkip.Allows(assigned[0],GearAction.Open,0,[firstItem],0),
+                    "cabinet series skipped outcome cannot reuse prior approval");
+            }
+        }
+        Test(GearIndex.Candidate(Facts(35676)) && coffer.Box && coffer.ByJob && coffer.Deliverable==4 &&
+            knife.OpeningJob=="忍者" && knife.Leves.Any(l=>l.Id==1581 && l.Crafter=="锻铁匠" &&
+            l.Level==82 && l.Amount==1 && l.Issuer=="旧萨雷安"),"CN coffer white pewter job vs crafting leve #1581");
+        Test(gearIndex.Get(20276) is {Storable:6,Known:6,ByJob:false} && gearIndex.Get(20276).Uses.All(x=>x.Cabinet!=null)
+            && gearIndex.Get(30139) is {Storable:17,ByJob:true},"CN cabinet set differs from job-dependent coffer");
+        Test(gearIndex.Get(24999).Uses.Single().Cabinet is {Row:629} entry && entry.Category.Contains("敏菲利亚"),
+            "CN cabinet uses cabinet row ID and localized category");
+        Test(gearIndex.Get(43278).Uses.Single().Leves.Any(l=>l.Id==1707 && l.Level==98 && l.Issuer=="图莱尤拉") &&
+            gearIndex.Get(10604).Uses.Single().Leves.Any(l=>l.Id==912 && l.Amount==3 && l.Cost==10) &&
+            gearIndex.Get(1825).Uses.Single().Leves.Any(l=>l.Id==49 && l.Rounds==3 && l.Amount==1),
+            "CN leve distinguishes large-scale quantities and repeat turn-ins");
+        Test(gearIndex.Get(48750) is {Known:11,Uses.Length:0,ByJob:true} && gearIndex.Get(26894) is {Known:7,Uses.Length:0} &&
+            gearIndex.Get(52652).Storable==5,"CN coffer Wiki cross-checks for tools, Eden and beastmaster");
+        Test(!GearIndex.Candidate(Facts(4552)) && GearIndex.Candidate(Facts(24999)) &&
+            GearIndex.Wiki("测试#1").EndsWith("%231"),"CN gear filter and Wiki fragment escaping");
+        var hints=items.Where(x=>x.EquipSlotCategory.RowId!=0 || x.ItemAction.Value.Action.RowId is 4647 or 29153)
+            .Where(i=>i.Name.ToString()!="" && GearIndex.Candidate(Facts(i.RowId))).Select(i=>gearIndex.Get(i.RowId)).ToArray();
+        Test(hints.Where(x=>x.Box).All(a=>a.Uses.Length<=a.Known && a.Uses.All(u=>u.Id!=a.Id)) &&
+            hints.Count(x=>x.Box && x.Deliverable>0)>=80 && hints.Count(x=>x.Box && x.Storable>0)>=70,
+            $"CN gear catalog {hints.Count(x=>x.Box && x.Known>0)} indexed coffers, {hints.Count(x=>x.Box && x.Deliverable>0)} leve, {hints.Count(x=>x.Box && x.Storable>0)} cabinet");
+        {
+            var leveExamples=hints.Where(a=>a.Box && a.ByJob && a.Uses.Any(u=>u.OpeningJob!=null &&
+                u.Leves.Any(l=>l.Issuer=="旧萨雷安" && l.Amount==1 && l.Rounds==1 && l.Cost==1))).Take(3).ToArray();
+            var warehouse=new Store("A","A",leveExamples.Select(x=>(Stack?)Rock(x.Id)).ToArray(),default);
+            var issuer=new GearDestination(1037263,"格里格",962,default);
+            LeveLine Example(GearAdvice a,bool accepted)
+            {
+                var output=a.Uses.First(u=>u.OpeningJob!=null && u.Leves.Any(l=>l.Issuer=="旧萨雷安" && l.Amount==1 && l.Rounds==1 && l.Cost==1));
+                var l=output.Leves.First(t=>t.Issuer=="旧萨雷安" && t.Amount==1 && t.Rounds==1 && t.Cost==1);
+                return new(GearOrder.Create(a,output,l,Delivery(l.Id),[testBag,warehouse]),issuer,accepted);
+            }
+            var first=Example(leveExamples[0],false);var existing=Example(leveExamples[1],true);var last=Example(leveExamples[2],false);
+            if(Comparer<string>.Default.Compare(first.Task.Crafter,last.Task.Crafter)>0)(first,last)=(last,first);
+            var list=LeveBatch.Plan([first,existing,last],4,3,962,[testBag,warehouse],[]);
+            Test(list.Spend==1 && list.Lines.SequenceEqual([existing,first]) && list.Skipped.Length==1 &&
+                list.Pickup is {Count:2,Visits.Count:1} jobs && jobs.Goal["A"][last.Order.From.Slot]==last.Order.Item &&
+                jobs.Goal["bag"].Count(x=>x!=null)==2,"CN leve batch reserve, accepted first, one pickup, skipped box untouched");
+            var none=LeveBatch.Plan([first,existing],0,0,962,[testBag,warehouse],[]);
+            Test(none.Spend==0 && none.Lines.Single()==existing,"CN leve existing task works with zero allowances");
+            var limitedPlan=LeveBatch.Plan([first,existing],2,0,962,[testBag with{Slots=new Stack?[2]},warehouse],[]);
+            Test(limitedPlan.Lines.Single()==existing && limitedPlan.Skipped.Length==1,"CN leve retains coffer opening headroom");
+            var runBatch=new LeveRun(list);
+            GearPiece Box(LeveLine line)=>new(line.Order.Item.Id,0,0,false,0,0,0);
+            Test(runBatch.Bind(Box(first)) && runBatch.Bind(Box(existing)) &&
+                 !runBatch.Bind(Box(last)) && !runBatch.Bind(Box(first) with{Slot=3}),
+                 "CN leve refuses changed source slots or unapproved boxes");
+            Test(!runBatch.NeedsIssue && !runBatch.CanIssue(4,true) &&
+                runBatch.Allows(existing.Order,GearAction.Open,4,true,[Box(existing)]) &&
+                runBatch.Complete(existing.Order,false,false) && runBatch.NeedsIssue,
+                "CN leve accepted row does not spend again");
+            Test(!runBatch.CanIssue(3,false) && !runBatch.CanIssue(4,true) && runBatch.CanIssue(4,false) &&
+                 !runBatch.ConfirmIssue(3,false) && !runBatch.ConfirmIssue(4,true) &&
+                 !runBatch.Allows(first.Order,GearAction.Open,4,true,[Box(first)]) &&
+                 runBatch.ConfirmIssue(3,true) && !runBatch.ConfirmIssue(3,true) && runBatch.Spent==1,
+                 "CN leve waits for both allowance debit and exact acceptance, once");
+            var reward=Box(first) with{Id=first.Order.Target.Id};
+            Test(!runBatch.Allows(first.Order,GearAction.Open,2,true,[Box(first)]) &&
+                 !runBatch.Allows(last.Order,GearAction.Open,3,true,[Box(last)]) &&
+                 !runBatch.Allows(first.Order,GearAction.HandIn,3,true,[reward with{Hq=true}]) &&
+                 !runBatch.Allows(first.Order,GearAction.HandIn,3,true,[Box(first)]) &&
+                 !runBatch.Allows(first.Order,GearAction.Store,3,true,[reward]) &&
+                 runBatch.Allows(first.Order,GearAction.HandIn,3,true,[reward]) &&
+                 !runBatch.Complete(first.Order,false,false) && runBatch.Index==2,
+                 "CN leve approval scoped to planned order, quality, amount and destination");
+        }
         Stack Rock(uint id)=>new(id,false,1,Facts(id).Limit,prefs.Classify(Facts(id),false));
         var gems=new uint[]{5669,5674,33932,41772}.Select(Rock).ToArray();
         Test(gems.All(x=>Facts(x.Id).Category==58) && gems.Select(x=>Facts(x.Id).Sub).Distinct().Count()>1,

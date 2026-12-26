@@ -18,7 +18,7 @@ public sealed partial class Plugin
     private string Label(string key)=>key switch {"bag"=>"背包","bird"=>"陆行鸟鞍囊","auto"=>"同类集中",_=>LookupRoster.GetValueOrDefault(key)??retainerCache?.Rows.GetValueOrDefault(key)?.Name??"未读取的雇员"};
     private void Select(uint id,int slot,bool multi=false)
     {
-        bagSelection.Clear();
+        showWarnings=false;bagSelection.Clear();
         if(!multi) selected.Clear();
         if(!selected.Add(id) && multi) selected.Remove(id);
         focus=selected.Contains(id)?id:selected.FirstOrDefault();
@@ -43,8 +43,7 @@ public sealed partial class Plugin
             if(refreshed!=null)stores[store.Key]=store with{Slots=refreshed};
         }
         if(demo || character==0) return;
-        config.Characters[character.ToString()]=settings;
-        pi.SavePluginConfig(config);
+        SavePreferences();
         saved="规则已保存";
     }
     private void UpdateRules(Func<Rule,Rule> update)
@@ -118,7 +117,9 @@ public sealed partial class Plugin
         try
         {
             ulong who=client.IsLoggedIn?player.ContentId:0;
-            if(who!=character) {character=who;Reset(false);}
+            if(who!=character) {character=who;Reset(false);opened=who!=0 && settings.OpenOnLogin;}
+            if(!opened && !Visible("RetainerList"))sortChoice.Reset();
+            if(gearJob is {} gear){Style();DrawGearRun(gear);return;}
             if(native!=null && !Running)
             {
                 if(native.Gathering!=null && !gui.GameUiHidden){Style();DrawProduction();}
@@ -155,8 +156,13 @@ public sealed partial class Plugin
             OrderDialog();
             if(Running || production!=null)return;
             if(!opened){dragging=0;DrawListButtons();return;}
+            if(!sortDialog && !notebook && !demo && character!=0 && Visible("RetainerList"))
+            {
+                DrawListButtons();
+                if(Running)return;
+            }
             var available=ImGui.GetIO().DisplaySize-new Vector2(20);
-            ImGui.SetNextWindowSizeConstraints(Vector2.Min(available,new Vector2(886,580)*Scale),available);
+            ImGui.SetNextWindowSizeConstraints(Vector2.Min(available,new Vector2(800,520)*Scale),available);
             ImGui.SetNextWindowSize(Vector2.Min(available,new Vector2(1140,716)*Scale),ImGuiCond.FirstUseEver);
             if(!ImGui.Begin("跨仓整理###CrossSort04",ref opened)) {ImGui.End();return;}
             try { Contents(); } finally { ImGui.End(); }
@@ -175,11 +181,11 @@ public sealed partial class Plugin
         {
             if(bellSession.Searching)
             {
-                if(Button("停止找铃")) {bellSession.Stop();nextBellPoll=0;}
+                if(Button(bellWalk.Walking!=GearNavigation.Manual?"停止寻路":"停止找铃")) {StopBell();nextBellPoll=0;}
             }
             else if(bellSession.Phase!=BellPhase.Opening)
             {
-                if(Button("自动开铃")) StartBell();
+                if(Button(settings.WalkToBell && settings.GearPath!=GearNavigation.Manual?"寻路并开铃":"自动开铃")) StartBell();
             }
             if(bellSession.Phase!=BellPhase.Opening) Same();
             ImGui.TextColored(bellSession.Phase==BellPhase.Stopped?Amber:Gold,
@@ -368,6 +374,10 @@ public sealed partial class Plugin
     private void Inspector()
     {
         ImGui.TextColored(Gold,selected.Count>1?$"批量设置 {selected.Count} 种物品":Name(focus));
+        if(IsCrossMode && selected.Count==1 && GearIndex.Candidate(Info(focus)) && Included(view))
+        {
+            if(Button("查看装备用途")){Navigate(GearPage,focus);return;}
+        }
         if(RetainerOnlyPreview)
         {
             var info=Info(focus);
@@ -392,18 +402,18 @@ public sealed partial class Plugin
         bool excluded=selected.All(settings.NoBag.Contains);
         bool enabled=selected.All(settings.Rules.ContainsKey);
         bool automatic=selected.All(id=>!settings.NoBag.Contains(id) && !settings.Rules.ContainsKey(id));
-        if(Button("自动",automatic))
+        if(ViewTab("自动分配",automatic))
         {
             foreach(var id in selected){settings.SetNoBag(id,false);settings.Rules.Remove(id);}
             Change();return;
         }
-        Same();if(Button("留在背包（常用）",enabled)){AddFavorites(selected);return;}
-        Same();if(Button("不放入背包",excluded)){MarkNoBag(selected,true);return;}
+        Flow("留在背包");if(ViewTab("留在背包",enabled)){AddFavorites(selected);return;}
+        Flow("不放入背包");if(ViewTab("不放入背包",excluded)){MarkNoBag(selected,true);return;}
         if(ImGui.IsItemHovered())ImGui.SetTooltip("替换常用和固定位置设置，取消同种物品的部分存入计划。");
         if(!enabled)
         {
             if(excluded)NoBagCombo(selected,"首选仓库");
-            ImGui.TextWrapped(excluded?"首选仓满了或不可用时，自动转存到其他参与仓库。选上方「自动」取消规则。":
+            ImGui.TextWrapped(excluded?"首选仓满了或不可用时，自动转存到其他参与仓库。选上方「自动分配」取消规则。":
                 automatic?"按分类和仓库空间分配。选择「留在背包」可设置数量、品质和位置。":"已选物品的规则不同，点击上方按钮统一设置。");
             return;
         }
@@ -421,9 +431,10 @@ public sealed partial class Plugin
             return;
         }
         int amount=rule.Amount;
-        ImGui.SetNextItemWidth(125*Scale);
+        bool compactQuantity=ImGui.GetContentRegionAvail().X<304*Scale;
+        ImGui.SetNextItemWidth((compactQuantity?105:125)*Scale);
         if(ImGui.InputInt("保留数量",ref amount))UpdateRules(r=>r with {Amount=Math.Clamp(amount,0,999999)});
-        Same();
+        if(!compactQuantity)Same();
         if(Button("99")) UpdateRules(r=>r with {Amount=99});
         Same(); if(Button("全部"))UpdateRules(r=>r with {Amount=0});
         if(rule.Amount==0)ImGui.TextDisabled("0 表示保留背包现有数量与品质。");

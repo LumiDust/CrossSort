@@ -18,6 +18,28 @@ internal static class SupplyTests
             [101]=[new(2,101,1,new(){{200,1}})],
             [200]=[new(3,200,3,new(){{400,4}}),new(4,200,1,new(){{500,1}})]
         };
+        {
+            var food=new RecipeBatch(recipes[101][0],20);
+            var options=new Options();
+            var source=S("A",M(200,20),M(300,7));
+            var path=Restock.ForNotebook([S("bag"),source],options,food,N,out _) with{OnDemand=true};
+            foreach(int reward in new[]{8,20})
+            {
+                var run=new TransferRun(path,1,2)
+                    {UsingPreview=true,Executing=true,AutoRecover=false,Notebook=food,RestockIds=[200]};
+                var pack=S("bag",M(200,reward));
+                test(run.BellBagChanged(pack.Slots) && run.TryRecover(500,PreviewDrift.Bell),
+                    "bell refresh recipe rechecks reward "+reward);
+                run.FinishReread(1200);
+                var observedStock=run.RefreshScope(pack.Slots,null);
+                run.BeginReplan(1400);
+                var next=run.Replan(observedStock,Restock.Build([pack,source],options,food.DirectNeeds(),N));
+                test(next.Goal["bag"].OfType<Stack>().Sum(x=>x.Count)==20 &&
+                     next.Goal["A"][0]?.Count==reward && next.Goal["A"][1]==M(300,7) &&
+                     (next.Count==0)==(reward==20) && run.Resume(next).Notebook==food,
+                     "bell refresh recipe only withdraws remaining "+(20-reward));
+            }
+        }
         Options o=new(){Targets=new(){{100,new(1,9)},{101,new(2,1)}}};
         List<Store> scope=[S("bag",M(100,4),M(400,2),M(999)),S("A",M(400,90),M(300,10),M(200,2)),
             S("B",M(400,22)),S("bird",M(300,2))];

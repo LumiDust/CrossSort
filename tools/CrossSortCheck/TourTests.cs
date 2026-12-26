@@ -7,6 +7,25 @@ internal static class TourTests
     {
         var roster=new RetainerRow[]{new("C","丙",0),new("B","乙",1),new("A","甲",2),new("D","丁",3)};
         var list=new TourFrame(List:true);
+        var poll=new RetainerTour(0,101,5,[],["A"],["A"]);
+        poll.WaitForInitialList(true);
+        check(poll.Handoff(200,true,true,false,false)==BellHandoff.Wait &&
+              poll.Handoff(700,true,false,true,false,true)==BellHandoff.Wait &&
+              poll.Handoff(4000,true,true,false,false)==BellHandoff.Wait &&
+              poll.Handoff(4900,true,false,true,false,true)==BellHandoff.Wait &&
+              poll.Handoff(8700,true,true,false,false)==BellHandoff.Wait &&
+              poll.Handoff(10700,true,true,false,false)==BellHandoff.Wait &&
+              poll.Handoff(10900,true,true,false,false)==BellHandoff.Ready &&
+              poll.Step(10900,list,roster)==Choose && poll.Current?.Key=="A",
+              "bell handoff waits through repeated venture polling and transient lists");
+        var closed=new RetainerTour(0,101,5,[]);
+        closed.WaitForInitialList(true);
+        check(closed.Handoff(1,true,false,true,false,true)==BellHandoff.Wait &&
+              closed.Handoff(5000,false,false,false,true)==BellHandoff.Wait &&
+              closed.Handoff(7100,false,false,false,true)==BellHandoff.Reopen &&
+              closed.Handoff(10000,false,false,false,true)==BellHandoff.Wait &&
+              closed.Handoff(120002,true,false,true,false)==BellHandoff.Stop,
+              "bell handoff reopens at most once and polling cannot extend timeout");
         var handoff=new RetainerTour(0,101,5,[],["A","C"],finishAt:"C");
         check(handoff.Step(0,list,roster)==Choose && handoff.Current?.Key=="A" &&
             handoff.Step(500,new(Active:"A",Menu:true))==OpenInventory &&

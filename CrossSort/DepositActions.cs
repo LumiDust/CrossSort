@@ -49,7 +49,7 @@ public sealed partial class Plugin
             if(!Included(key) || key!="bird" && !LookupKeys().Contains(key))
                 return $"请先在仓库分配中勾选「{Label(key)}」。";
             var live=stores["bag"].Slots[p.Slot]!;
-            if(settings.Strict.Contains(key) && settings.Routes.GetValueOrDefault(live.Group)!=key)
+            if(settings.Strict.Contains(key) && !settings.Assigned(live.Group,key))
                 return $"「{Label(key)}」只收指定分类，无法存入「{Name(live.Id)}」。";
         }
         return null;

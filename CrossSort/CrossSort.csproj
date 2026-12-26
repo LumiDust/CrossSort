@@ -2,7 +2,7 @@
   <PropertyGroup>
     <Use_DalamudPackager>false</Use_DalamudPackager>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <AssemblyVersion>$(Version).0</AssemblyVersion>
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
     <DebugType Condition="'$(Configuration)' != 'Release'">embedded</DebugType>
@@ -11,6 +11,7 @@
     <PackageReference Update="DotNet.ReproducibleBuilds" Version="2.0.5" />
     <Reference Include="0Harmony" HintPath="$(DalamudLibPath)0Harmony.dll" Private="false" />
     <None Include="CrossSort.json" CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="CofferHints.csv" LogicalName="CrossSort.CofferHints" />
     <EmbeddedResource Include="preset.bin" LogicalName="CrossSort.preset" />
   </ItemGroup>
 </Project>

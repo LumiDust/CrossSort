@@ -15,13 +15,14 @@ public sealed partial class Plugin
         {
             var dest=Groups.Defaults[i];
             int index=dest[0]-'A';
+            settings.Overflow.Remove(i);settings.RouteModes.Remove(i);
             settings.Routes[i]=dest=="bag"?"bag":index<ids.Count?ids[index]:"auto";
         }
         Change();
     }
     private void Route(int id,string key,int near=0)
     {
-        settings.Routes[id]=key;
+        settings.SetPrimary(id,key);
         if(near!=0 && id!=near)
         {
             int at=settings.Priority.IndexOf(near);
@@ -53,19 +54,14 @@ public sealed partial class Plugin
         }
         else
         {
-            Same();if(Button("全选")) {settings.NoRetainers=false;settings.Exclude.RemoveWhere(k=>k!="bird");Change();}
+            Same();if(Button("全选雇员")) {settings.NoRetainers=false;settings.Exclude.RemoveWhere(k=>k!="bird");Change();}
             Same();if(Button("不选雇员")) {settings.NoRetainers=true;Change();}
-            Same();if(Button("四雇员预设"))ApplyPreset();
         }
-        Same();
-        bool keep=settings.KeepSpace;
-        if(ImGui.Checkbox("优先腾空背包和鸟包",ref keep)){settings.KeepSpace=keep;Change();}
-        if(ImGui.IsItemHovered())ImGui.SetTooltip("未指定去处的物品优先存雇员，鸟包最后借用。\n雇员满仓时优先保留「查找与备料」中设置的物品。");
-        Same();SupplyShortcut();
+        SupplyShortcut();
         if(cacheIssue!="")ImGui.TextColored(Amber,cacheIssue);
         var boxes=LookupKeys().ToList();
         float w=ImGui.GetContentRegionAvail().X;
-        int cols=Math.Min(Math.Max(1,boxes.Count),Math.Clamp((int)((w+7*Scale)/(247*Scale)),2,4));
+        int cols=WorkspaceLayout.Columns(w/Scale,boxes.Count,210,8);
         float width=(w-(cols-1)*7*Scale)/cols;
         float room=ImGui.GetContentRegionAvail().Y;
         float height=Math.Clamp((room-6*Scale)*0.563f,244*Scale,364*Scale);
@@ -75,11 +71,12 @@ public sealed partial class Plugin
             Depot(boxes[i],width,height);
         }
         string[] rest=["bag","bird","auto"];
-        width=(w-14*Scale)/3;
-        float lower=Math.Max(147*Scale,ImGui.GetContentRegionAvail().Y-2*Scale);
+        cols=WorkspaceLayout.Columns(w/Scale,rest.Length,210,3);
+        width=(w-(cols-1)*7*Scale)/cols;
+        float lower=Math.Max(171*Scale,(ImGui.GetContentRegionAvail().Y-2*Scale)/MathF.Ceiling((float)rest.Length/cols));
         for(int i=0;i<rest.Length;i++)
         {
-            if(i>0) Same();
+            if(i%cols>0)Same();
             Depot(rest[i],width,lower);
         }
         if(movingGroup!=0 && ImGui.IsMouseDragging(ImGuiMouseButton.Left))
@@ -91,7 +88,7 @@ public sealed partial class Plugin
     {
         bool auto=key=="auto", bag=key=="bag";
         bool included=!auto && Included(key);
-        var groups=settings.Priority.Where(i=>settings.Routes.GetValueOrDefault(i,"auto")==key).ToArray();
+        var groups=settings.Priority.Where(i=>auto?settings.Routes.GetValueOrDefault(i,"auto")=="auto":settings.Assigned(i,key)).ToArray();
         var start=ImGui.GetCursorScreenPos();
         if(Panel("##warehouse"+key,width,height))
         {
@@ -115,27 +112,27 @@ public sealed partial class Plugin
             if(original?.Cached==true && ImGui.IsItemHovered())ImGui.SetTooltip($"本机缓存 {original.Time:yyyy-MM-dd HH:mm}，访问时核对");
             if(ready)Capacity(slots!);
             else ImGui.Separator();
-            if(Button("+ 分类"))ImGui.OpenPopup("choose");
+            if(Button("选分类"))ImGui.OpenPopup("choose");
             if(!bag && !auto)
             {
                 bool strict=settings.Strict.Contains(key);
-                Same();
-                if(Button(strict?"只收指定":"允许混放",strict))
+                Flow(111*Scale);
+                if(ImGui.Checkbox("只收指定组",ref strict))
                 {
-                    if(strict)settings.Strict.Remove(key);else settings.Strict.Add(key);
+                    if(strict)settings.Strict.Add(key);else settings.Strict.Remove(key);
                     Change();
                 }
                 if(ImGui.IsItemHovered())ImGui.SetTooltip(strict?"只接收指定组，余格不借给其他组":"优先收指定组，余格可接收其他组");
                 if(roster.ContainsKey(key) && ready && !original!.Cached)
                 {
-                    Same();if(ImGui.SmallButton("仅排"))ShowRetainerPreview(key);
+                    Flow("仅排此仓");if(ImGui.SmallButton("仅排此仓"))ShowRetainerPreview(key);
                     if(ImGui.IsItemHovered())ImGui.SetTooltip("仅预览此雇员的仓内换位，其他仓库保持不变");
                 }
             }
             else if(bag)
             {
                 Same();if(Button($"背包规则 {settings.Rules.Count+settings.NoBag.Count}"))OpenFavorites();
-                Same();if(Button(DepositPick.SelectionLabel(deposits.Count),deposits.Count>0))OpenDepositList();
+                if(deposits.Count>0){Flow(DepositPick.SelectionLabel(deposits.Count));if(Button(DepositPick.SelectionLabel(deposits.Count)))OpenDepositList();}
             }
             else {Same();ImGui.TextDisabled("同类尽量集中");}
             if(ImGui.BeginPopup("choose"))
@@ -144,12 +141,17 @@ public sealed partial class Plugin
                 {
                     bool here=groups.Contains(group);
                     ImGui.PushID(group);
-                    if(ImGui.MenuItem(settings.GroupName(group),"",here)) Route(group,here?"auto":key);
+                    if(ImGui.MenuItem(settings.GroupName(group),"",here))
+                    {
+                        if(auto)Route(group,"auto");
+                        else ToggleDestination(group,key);
+                    }
+                    if(!auto && ImGui.IsItemHovered())ImGui.SetTooltip(here?"从本组移除该仓库":"已有首选时追加为备用仓。拖入分类可更换首选。");
                     ImGui.PopID();
                 }
                 ImGui.EndPopup();
             }
-            if(groups.Length==0)ImGui.TextDisabled("拖入分类组或点击「+ 分类」");
+            if(groups.Length==0)ImGui.TextDisabled("拖入分类组或点击「选分类」");
             for(int i=0;i<groups.Length;i++)
             {
                 int group=groups[i];
@@ -160,9 +162,11 @@ public sealed partial class Plugin
                 ImGui.InvisibleButton("group",extent);
                 var list=ImGui.GetWindowDrawList();
                 bool over=ImGui.IsMouseHoveringRect(p,p+extent);
-                list.AddRectFilled(p,p+extent,ImGui.GetColorU32(Rgb(over?colors.Active:colors.Field)),4);
+                if(over)list.AddRectFilled(p,p+extent,ImGui.GetColorU32(Rgb(colors.Field)),4);
                 list.AddRectFilled(p+new Vector2(4,4)*Scale,p+new Vector2(7,24)*Scale,ImGui.GetColorU32(Rgb(Stripes[group%Stripes.Length])),2);
-                var title=$"{i+1}   {settings.GroupName(group)}";
+                var order=settings.Destinations(group).ToList();
+                string rank=order.Count>1?(order[0]==key?"首选  ":$"备{order.IndexOf(key)}  "):"";
+                var title=$"{i+1}   {rank}{settings.GroupName(group)}";
                 float rightInset=6*Scale;
                 if(ready)
                 {
@@ -191,21 +195,21 @@ public sealed partial class Plugin
                             if(n>0)Text($"{Label(dest)}    {n} 格");
                         }
                     }
-                    ImGui.TextDisabled("双击查看物品，右键修改优先级或去向");
+                    if(order.Count>1)Hint(string.Join(" → ",order.Select(Label)));
+                    ImGui.TextDisabled("双击查看物品，右键设置仓库顺序");
                     ImGui.EndTooltip();
                 }
                 if(over && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left)){movingGroup=0;OpenClass(group);largePreview=true;}
                 else if(ImGui.IsItemClicked()) movingGroup=group;
                 if(over && movingGroup!=0 && ImGui.IsMouseReleased(ImGuiMouseButton.Left) && ImGui.GetMouseDragDelta().Length()>4)
-                    Route(movingGroup,key,group);
+                    Route(movingGroup,settings.Assigned(movingGroup,key)?settings.Routes[movingGroup]:key,group);
                 if(ImGui.BeginPopupContextItem("group-actions"))
                 {
                     if(ImGui.MenuItem("编辑分类规则"))OpenClass(group);
-                    if(i>0 && ImGui.MenuItem("提高优先级")) Route(group,key,groups[i-1]);
-                    if(i<groups.Length-1 && ImGui.MenuItem("降低优先级"))Route(group,key,groups[i+1]);
+                    if(i>0 && ImGui.MenuItem("提高优先级")) Route(group,settings.Routes.GetValueOrDefault(group,"auto"),groups[i-1]);
+                    if(i<groups.Length-1 && ImGui.MenuItem("降低优先级"))Route(group,settings.Routes.GetValueOrDefault(group,"auto"),groups[i+1]);
                     ImGui.Separator();
-                    foreach(string dest in LookupKeys().Prepend("bag").Append("auto").Append("bird"))
-                        if(key!=dest && ImGui.MenuItem(dest=="auto"?"自动分配":Label(dest))) Route(group,dest);
+                    DestinationMenu(group);
                     ImGui.EndPopup();
                 }
                 ImGui.PopID();

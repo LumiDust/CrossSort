@@ -5,9 +5,10 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Encodings.Web;
 
-if(args.Length!=2) throw new ArgumentException("Catalog <game directory> <output directory>");
+if(args.Length!=2 && !(args.Length==4 && args[2]=="--coffers")) throw new ArgumentException("Catalog <game directory> <output directory> [--coffers ItemSupplement.csv]");
 var version=File.ReadAllText(Path.Combine(args[0],"ffxivgame.ver")).Trim();
 using var game=new GameData(Path.Combine(args[0],"sqpack"),new LuminaOptions{DefaultExcelLanguage=Language.ChineseSimplified});
+if(args.Length==4){CofferHints.Export(game,args[3],args[1]);return;}
 var ui=game.GetExcelSheet<ItemUICategory>().OrderBy(x=>x.OrderMajor).ThenBy(x=>x.OrderMinor)
     .Select(x=>new {id=x.RowId,name=x.Name.ExtractText(),major=x.OrderMajor,minor=x.OrderMinor}).ToArray();
 var search=game.GetExcelSheet<ItemSearchCategory>().OrderBy(x=>x.Category).ThenBy(x=>x.Order)

@@ -22,11 +22,15 @@ public sealed partial class Plugin
     private readonly BellScan stableInventory=new();
     private long nextTour;
     private string tourNotice="";
+    private int noticePage=-1;
     private bool tourFailed;
-    private bool Running=>tour?.Running==true || run!=null || gate!=null;
+    private bool Running=>gearJob!=null || tour?.Running==true || run!=null || gate!=null;
 
     private void EndTour(string reason="")
     {
+        if(reason!="")sortChoice.Reset();
+        gearPickup=null;
+        if(gearJob!=null){EndGear(reason==""?"任务已取消。":reason);return;}
         if(reason!="" && production is {Phase:Stage.Pickup})EndProduction(reason);
         pendingNote=null;
         bool localSort=BagOnlyPreview && run?.Path.Before.Count==1;
@@ -50,18 +54,20 @@ public sealed partial class Plugin
             run=null;requiresRead=true;
         }
         gate=null;readBird=false;tour=null;stableInventory.Clear();staged.Clear();manual.Clear();
-        bellSession.Stop();nextRead=nextBellPoll=0;
+        StopBell();nextRead=nextBellPoll=0;
         tourFailed=reason!="";
-        tourNotice=reason;
+        tourNotice=reason;noticePage=-1;
         if(tourFailed && !localSort) section=1;
         if(tourFailed && native!=null)StopNative(reason);
     }
 
-    private void StartTour()
+    private bool tourWalkToBell;
+    private void StartTour(bool walkToBell=true)
     {
         if(demo || tour!=null || gate!=null || Moving || !client.IsLoggedIn || character==0) return;
         if(run is not {Recovering:true} && InventoryConflict() is {Length:>0} conflict)
         {EndTour(conflict);return;}
+        StopBell();tourWalkToBell=walkToBell;
         Open();
         selected.Clear();bagSelection.Clear();focus=dragging=0;focusSlot=-1;
         nextTour=0;status=detail=tourNotice="";tourFailed=false;
@@ -161,7 +167,8 @@ public sealed partial class Plugin
             foreach(var (key,store) in staged)note.Verified[key]=store;
         }
         EndTour();requiresRead=false;
-        dirty=true;if(section!=6)section=0;page=0;view="bag";status=detail="";
+        dirty=true;if(section!=6 && section!=SpacePage && !EquipmentPage)section=0;page=0;view="bag";status=detail="";
+        noticePage=section;
         tourNotice=$"读取完成   ·   已更新 {readSummary}   ·   {DateTime.Now:HH:mm:ss}";
         log.Information("CrossSort "+tourNotice);
         if(native is {Reading:true} list)
@@ -275,15 +282,61 @@ public sealed partial class Plugin
         { EndTour("角色或场景状态改变，读取已停止。");return; }
         if(bellFault || bellSession.Phase==BellPhase.Stopped)
         { EndTour(bellSession.Message);return; }
-        if(UnsafeWindow())
-        { EndTour("出现其他操作窗口，已停止读取。请自行处理。");return; }
-
         var manager=RetainerManager.Instance();
         var list=Ready("RetainerList");
         var menu=Ready("SelectString");
         var talk=Ready("Talk");
         bool bell=condition[ConditionFlag.OccupiedSummoningBell];
         bool inv=Ready("InventoryRetainer")!=null || Ready("InventoryRetainerLarge")!=null;
+        bool unsafeWindow=UnsafeWindow();
+        if(job.Phase==TourPhase.List)
+        {
+            bool venture=bell && (inv || menu!=null || talk!=null || Visible("RetainerTaskAsk") ||
+                Visible("RetainerTaskResult") || Visible("RetainerTaskList") || Visible("RetainerTaskSupply"));
+            bool busy=unsafeWindow || now-Interlocked.Read(ref lastInventoryChange)<1000;
+            var inventory=InventoryManager.Instance();
+            if(inventory==null)busy=true;
+            else foreach(ref var op in inventory->PendingOperations)
+                if(!op.IsEmpty){busy=true;break;}
+            bool ready=bell && list!=null && manager!=null && manager->IsReady;
+            bool wasWaiting=job.WaitingForList;
+            Stack?[]? handoffBag=null;
+            if(wasWaiting && ready && !busy && !venture && (run?.AtBellBoundary==true || pendingNote?.Check!=null))
+            {
+                if(!SorterBusy("bag"))handoffBag=Read(Bag,140);
+                busy=handoffBag==null || !Ordered("bag");
+            }
+            switch(job.Handoff(now,BellOpen(),ready,busy,
+                !bellSession.Pending && !bellSession.CoolingDown(now) && BlockingReason()=="",venture))
+            {
+                case BellHandoff.Wait:return;
+                case BellHandoff.Stop:EndTour(job.Failure);return;
+                case BellHandoff.Reopen:
+                    log.Information("CrossSort 雇员轮询已退出，重新打开雇员铃一次");
+                    StartBell(tourWalkToBell);return;
+            }
+            if(wasWaiting)log.Information("CrossSort 雇员名单和库存已稳定，接续任务");
+            if(handoffBag!=null && run is {} moving && moving.BellBagChanged(handoffBag))
+            {
+                RecoverOrStop(moving,"雇员轮询后背包变化，选人前按实况重算。",PreviewDrift.Bell);
+                return;
+            }
+            if(handoffBag!=null && pendingNote is {Refill:true,Check:not null} note)
+            {
+                if(!NoteValid(note)){EndTour("配方或角色改变，已取消补货。");return;}
+                var checks=NextChecks(note,new("bag","背包",handoffBag,DateTime.Now));
+                if(!checks.SetEquals(note.Check))
+                {
+                    note.Check=checks;
+                    readBird=checks.Contains("bird");
+                    log.Information($"CrossSort 轮询后重新核对备料缺口，还需检查 {checks.Count} 个仓库");
+                    tour=NoteTour(checks,now);
+                    return;
+                }
+            }
+        }
+        if(unsafeWindow)
+        { EndTour("出现其他操作窗口，已停止读取。请自行处理。");return; }
         var active=manager!=null && manager->IsReady && bell?manager->GetActiveRetainer():null;
         string? id=active==null || active->RetainerId==0 ? null : active->RetainerId.ToString();
         if(job.Phase==TourPhase.List && inv && bell && list==null && menu==null && talk==null &&

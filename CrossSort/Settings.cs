@@ -18,9 +18,10 @@ public sealed partial class Plugin
         var bag=stores["bag"].Slots;
         var goal=plan.Result.GetValueOrDefault("bag")??bag;
         page=Math.Clamp(page,0,3);
-        float h=Math.Max(420*Scale,ImGui.GetContentRegionAvail().Y-2*Scale);
+        bool stack=ImGui.GetContentRegionAvail().X<696*Scale;
+        float h=stack?360*Scale:Math.Max(420*Scale,ImGui.GetContentRegionAvail().Y-2*Scale);
         float size=Math.Clamp(Math.Min((ImGui.GetContentRegionAvail().X-533*Scale)/5,(h-111*Scale)/7),34*Scale,56*Scale);
-        if(Panel("##favoriteBag",size*5+46*Scale,h))
+        if(Panel("##favoriteBag",stack?0:size*5+46*Scale,h))
         {
             ImGui.TextColored(Gold,$"当前背包    {bag.Count(x=>x!=null)} / {bag.Length}");
             for(int p=0;p<4;p++)
@@ -33,8 +34,8 @@ public sealed partial class Plugin
             ImGui.PopStyleVar();
             ImGui.TextWrapped("Shift + 左键加入常用，Ctrl + 左键多选。「仓」表示不放入背包。");
         }
-        EndPanel();Same();
-        if(Panel("##favoriteRules",0,h))
+        EndPanel();if(!stack)Same();
+        if(Panel("##favoriteRules",0,stack?Math.Max(326*Scale,ImGui.GetContentRegionAvail().Y):h))
         {
             if(bagList!=BagList.Once && bagSelection.Count>0)DepositTargets();
             if(focus!=0 && bagList!=BagList.Once)
@@ -43,13 +44,13 @@ public sealed partial class Plugin
                 if(ImGui.SmallButton("取消选择")){focus=0;selected.Clear();bagSelection.Clear();focusSlot=-1;}
                 ImGui.Separator();
             }
-            if(Button($"常用 {settings.Rules.Count}",bagList==BagList.Favorites))bagList=BagList.Favorites;
-            Same();if(Button($"不放入背包 {settings.NoBag.Count}",bagList==BagList.NoBag))bagList=BagList.NoBag;
-            Same();if(Button(DepositPick.SelectionLabel(deposits.Count),bagList==BagList.Once))bagList=BagList.Once;
+            if(ViewTab($"留在背包 {settings.Rules.Count}",bagList==BagList.Favorites))bagList=BagList.Favorites;
+            Same();if(ViewTab($"不放入背包 {settings.NoBag.Count}",bagList==BagList.NoBag))bagList=BagList.NoBag;
+            Same();if(ViewTab(DepositPick.SelectionLabel(deposits.Count),bagList==BagList.Once))bagList=BagList.Once;
             ImGui.SetNextItemWidth(170*Scale);
             ImGui.InputTextWithHint("##favoriteSearch","物品名或 ID",ref favoriteFilter,64);
-            Same();if(ImGui.SmallButton("清空"))favoriteFilter="";
-            if(bagList==BagList.Favorites && settings.Rules.Count==0)ImGui.TextWrapped("选择左侧物品设置保留数量、品质和位置。");
+            if(favoriteFilter!=""){Same();if(ImGui.SmallButton("清除搜索"))favoriteFilter="";}
+            if(bagList==BagList.Favorites && settings.Rules.Count==0)ImGui.TextWrapped("选择背包物品设置保留数量、品质和位置。");
             if(bagList==BagList.NoBag)ImGui.TextWrapped("每次跨仓整理优先存入所选仓库。放不下的部分自动转存，不留在背包。");
             if(ImGui.BeginChild("##rules"+bagList,new Vector2(0,Math.Max(140*Scale,ImGui.GetContentRegionAvail().Y)),false))
             {

@@ -1,7 +1,7 @@
 namespace CrossSort;
 
 internal enum RecoveryPhase { None, Settling, Reading, Checking, Planning }
-internal enum PreviewDrift { None, Start, Visit }
+internal enum PreviewDrift { None, Start, Visit, Bell }
 
 internal sealed partial class TransferRun
 {
@@ -11,7 +11,13 @@ internal sealed partial class TransferRun
     public int Refreshes {get;private set;}
     public bool Refreshing=>Path.OnDemand && Drift!=PreviewDrift.None;
     public Stack?[]? OriginalBag {get;private init;}
-    public string ObservedKey=>Drift==PreviewDrift.Start?"bag":Current.Key;
+    public string ObservedKey=>Drift is PreviewDrift.Start or PreviewDrift.Bell?"bag":Current.Key;
+
+    // The list has settled, but no retainer has been selected yet. Rebuild
+    // from the observed bag plus the last verified state of all other stores.
+    public bool AtBellBoundary=>Path.OnDemand && Path.GearIds==null && VisitDrift==PreviewDrift.Visit &&
+        Current.Key is not ("bag" or "bird");
+    public bool BellBagChanged(Stack?[] bag)=>AtBellBoundary && !Expected["bag"].SequenceEqual(bag);
 
     // Only a clean visit boundary can combine live observations with the
     // expected post-transfer state of previously visited and untouched stores.
@@ -53,6 +59,7 @@ internal sealed partial class TransferRun
         if(Recovering || (refresh?Refreshes>=Path.Before.Count+1:!AutoRecover || Recoveries-Refreshes>=RecoveryLimit) ||
            (atStart?(!UsingPreview || Executing || Visit!=0 || Completed!=0 || Pending!=null):!Executing) ||
            drift==PreviewDrift.Visit && VisitDrift!=PreviewDrift.Visit ||
+           drift==PreviewDrift.Bell && !AtBellBoundary ||
            Result!=0 || ErrorToast.Length!=0)return false;
         Drift=drift;
         if(atStart)StartedAt=now;
@@ -62,7 +69,7 @@ internal sealed partial class TransferRun
         Recovery=RecoveryPhase.Settling;
         RecoverySince=now;
         stableBag=null;
-        Description="暂停发送，等待游戏库存队列清空";
+        Description=drift==PreviewDrift.Bell?"轮询后背包有变化，正在复核库存":"暂停发送，等待游戏库存队列清空";
         return true;
     }
 
@@ -94,7 +101,9 @@ internal sealed partial class TransferRun
     {
         Recovery=RecoveryPhase.Planning;
         RecoverySince=now;
-        Description="正在根据实读库存重新规划剩余步骤";
+        Description=RestockIds!=null?"正在按已有材料和品质要求重算补货缺口":
+            Path.Quick?"正在重算背包可存余量和入库仓库":
+            Path.Merge!=null?"正在核对所选物品和合堆目标":"正在根据实读库存重新规划剩余步骤";
     }
 
     // Compare full stacks, including quality, count and flags. Only the
@@ -147,6 +156,15 @@ internal sealed partial class TransferRun
     public bool NeedsAllocation(Dictionary<string,Stack?[]> actual)
     {
         CheckScope(actual);
+        if(Path.Quick || Path.Merge!=null || RestockIds!=null && Drift!=PreviewDrift.None)
+        {
+            if(Path.Merge!=null && TotalConfirmed>0 && Drift!=PreviewDrift.None &&
+               !Expected["bag"].SequenceEqual(actual["bag"]))
+                throw new InvalidOperationException("中转期间背包变化，请重新选择合堆物品。");
+            if((Drift==PreviewDrift.None || Pending!=null) && !ExplainedByPending(actual))
+                throw new InvalidOperationException("检测到本次操作以外的变化，已停止。");
+            return true;
+        }
         return Drift!=PreviewDrift.None && Pending==null && (Path.HasDeposits || !ExplainedByPending(actual) ||
             Refreshing && Expected[ObservedKey].Where((x,i)=>x?.Locked==true && x!=actual[ObservedKey][i]).Any());
     }
@@ -162,8 +180,18 @@ internal sealed partial class TransferRun
             throw new InvalidOperationException("发现本次整理以外的物品、品质、堆叠或归属变化。");
         if(!Refreshing && Recoveries-Refreshes>1 && Path.Before.All(e=>e.Value.SequenceEqual(actual[e.Key])))
             throw new InvalidOperationException("连续两次重新读取后库存没有进展，停止自动恢复。");
+        if(Path.Merge!=null)
+        {
+            if(allocation?.Merge==null)throw new InvalidOperationException("合堆续排缺少已确认的合堆方案。");
+            if(allocation.Warnings.Count>0)
+                throw new InvalidOperationException("实读后已无法按确认方案合堆。"+allocation.Warnings[0]);
+        }
         var stores=Path.Before.Keys.Select(k=>new Store(k,k,actual[k],default)).ToList();
         var next=TransferPlanner.Build(stores,allocation??new(Path.Goal,[]));
+        if(Path.Merge is {} request && (next.Merge==null ||
+           next.Merge.Targets.Any(p=>request.Targets.GetValueOrDefault(p.Key)!=p.Value)))
+            throw new InvalidOperationException("合堆续排超出已确认的物品或仓库范围。");
+        if(Path.Quick && !next.Quick)throw new InvalidOperationException("仅存背包余量模式不能切换为全面整理。");
         if(RestockIds!=null)Restock.Validate(next,RestockIds);
         if(OnlyRetainer is {} only && next.Visits.Any(v=>v.Key!=only ||
             v.Moves.Any(m=>m.From.Key!=only || m.To.Key!=only || m.Merging || m.Split!=0)))

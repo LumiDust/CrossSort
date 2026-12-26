@@ -13,6 +13,20 @@
     <Reference Include="Lumina.Excel" HintPath="$(Lib)\Lumina.Excel.dll"/>
     <Reference Include="CommunityToolkit.HighPerformance" HintPath="$(Lib)\CommunityToolkit.HighPerformance.dll"/>
     <Compile Include="../../CrossSort/Deposits.cs" Link="Deposits.cs"/>
+    <Compile Include="../../CrossSort/Routing.cs" Link="Routing.cs"/>
+    <EmbeddedResource Include="../../CrossSort/CofferHints.csv" LogicalName="CrossSort.CofferHints" />
+    <Compile Include="../../CrossSort/LeveBatch.cs" Link="LeveBatch.cs"/>
+    <Compile Include="../../CrossSort/GearJourney.cs" Link="GearJourney.cs"/>
+    <Compile Include="../../CrossSort/SortChoice.cs" Link="SortChoice.cs"/>
+    <Compile Include="../../CrossSort/WorkspaceLayout.cs" Link="WorkspaceLayout.cs"/>
+    <Compile Include="../../CrossSort/CabinetCache.cs" Link="CabinetCache.cs"/>
+    <Compile Include="../../CrossSort/RepairPlan.cs" Link="RepairPlan.cs"/>
+    <Compile Include="../../CrossSort/CabinetBatch.cs" Link="CabinetBatch.cs"/>
+    <Compile Include="../../CrossSort/GearPlan.cs" Link="GearPlan.cs"/>
+    <Compile Include="../../CrossSort/GearAdvice.cs" Link="GearAdvice.cs"/>
+    <Compile Include="../../CrossSort/SpaceBreakdown.cs" Link="SpaceBreakdown.cs"/>
+    <Compile Include="../../CrossSort/MergePlanner.cs" Link="MergePlanner.cs"/>
+    <Compile Include="../../CrossSort/QuickStorage.cs" Link="QuickStorage.cs"/>
     <Compile Include="../../CrossSort/Planner.cs" Link="Planner.cs"/>
     <Compile Include="../../CrossSort/Supplies.cs" Link="Supplies.cs"/>
     <Compile Include="../../CrossSort/Restock.cs" Link="Restock.cs"/>
@@ -26,6 +40,7 @@
     <Compile Include="../../CrossSort/CraftLinks.cs" Link="CraftLinks.cs"/>
     <Compile Include="../../CrossSort/ProductionPlan.cs" Link="ProductionPlan.cs"/>
     <Compile Include="../../CrossSort/InventoryGate.cs" Link="InventoryGate.cs"/>
+    <Compile Include="../../CrossSort/InteractionApproach.cs" Link="InteractionApproach.cs"/>
     <Compile Include="../../CrossSort/BellSession.cs" Link="BellSession.cs"/>
     <Compile Include="../../CrossSort/RetainerTour.cs" Link="RetainerTour.cs"/>
     <Compile Include="../../CrossSort/DisplayOrder.cs" Link="DisplayOrder.cs"/>

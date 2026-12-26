@@ -38,15 +38,21 @@ public sealed partial class Plugin
 
     private void Assignments()
     {
-        if(Button("+ 新建组"))AddClass("新分类组");
-        Same();Text("快捷预设");
-        Same();if(Button(GlamTitle))AddClass(GlamTitle,glam:true);
-        Same();if(Button(ShopTitle))AddClass(ShopTitle,shop:true);
-        Same();ImGui.TextDisabled("单品指定优先，规则自上而下匹配");
+        if(Button("新建分类组…"))ImGui.OpenPopup("newGroup");
+        if(ImGui.BeginPopup("newGroup"))
+        {
+            if(ImGui.MenuItem("空白分类组"))AddClass("新分类组");
+            ImGui.Separator();ImGui.TextDisabled("从预设创建");
+            if(ImGui.MenuItem(GlamTitle))AddClass(GlamTitle,glam:true);
+            if(ImGui.MenuItem(ShopTitle))AddClass(ShopTitle,shop:true);
+            ImGui.EndPopup();
+        }
+        Flow("单品指定优先，分类从上往下匹配");ImGui.TextDisabled("单品指定优先，分类从上往下匹配");
         if(!settings.Classes.ContainsKey(editingGroup))OpenClass(settings.Priority[0]);
-        if(classView==6 && settings.Routes.GetValueOrDefault(editingGroup)!="bird")classView=0;
-        float h=Math.Max(340*Scale,ImGui.GetContentRegionAvail().Y-3*Scale);
-        if(Panel("##list",252*Scale,h))
+        if(classView==6 && !settings.Assigned(editingGroup,"bird"))classView=0;
+        var panes=Panes(252,298,500,0.23f);
+        float h=Math.Max(430*Scale,panes.Detail);
+        if(Panel("##list",panes.Width,panes.Stacked?panes.Height:h))
         {
             ImGui.SetNextItemWidth(166*Scale);
             ImGui.InputTextWithHint("##groupQuery","搜索分类或仓库",ref groupFilter,64);
@@ -58,8 +64,7 @@ public sealed partial class Plugin
             foreach(int id in settings.Priority)
             {
                 n++;
-                var route=settings.Routes.GetValueOrDefault(id,"auto");
-                string dest=settings.Classes[id].Enabled?Label(route):"已停用";
+                string dest=settings.Classes[id].Enabled?DestinationLabel(id):"已停用";
                 if(!(settings.GroupName(id)+" "+dest).Contains(groupFilter,StringComparison.OrdinalIgnoreCase))continue;
                 ImGui.PushID(id);
                 if(ImGui.Selectable($"{n,2}   {settings.GroupName(id)}###class",id==editingGroup))
@@ -68,14 +73,18 @@ public sealed partial class Plugin
                 ImGui.PopID();
             }
         }
-        EndPanel();Same();
+        EndPanel();if(!panes.Stacked)Same();
         ImGui.BeginGroup();
+        float room=ImGui.GetContentRegionAvail().X;
+        bool split=WorkspaceLayout.SideBySideRules(room/Scale);
         if(!largePreview)
         {
-            if(Panel("##edit"+editingGroup,0,h*0.45f))EditClass(editingGroup,settings.Classes[editingGroup]);
+            float editorWidth=split?Math.Min(610*Scale,room*0.48f):0;
+            if(Panel("##edit"+editingGroup,editorWidth,split?h:h*0.45f))EditClass(editingGroup,settings.Classes[editingGroup]);
             EndPanel();
+            if(split)Same();
         }
-        if(Panel("##items"+editingGroup,0,largePreview?h:h*0.55f-6*Scale))
+        if(Panel("##items"+editingGroup,0,largePreview || split?h:h*0.55f-6*Scale))
             MemberList(editingGroup,settings.Classes[editingGroup]);
         EndPanel();ImGui.EndGroup();
     }
@@ -93,7 +102,7 @@ public sealed partial class Plugin
         Same();if(Button("下移") && order+1<settings.Priority.Count)Route(id,settings.Routes.GetValueOrDefault(id,"auto"),settings.Priority[order+1]);
         bool builtin=Options.Builtin(id);
         string reset=builtin?"重置规则":"删除组";
-        Same();if(Button(reset))ImGui.OpenPopup("remove");
+        Flow(reset);if(Button(reset))ImGui.OpenPopup("remove");
         if(ImGui.BeginPopup("remove"))
         {
             Text("本组的单品指定和排除也会清除。");
@@ -105,40 +114,59 @@ public sealed partial class Plugin
             Same();if(Button("取消"))ImGui.CloseCurrentPopup();
             ImGui.EndPopup();
         }
-        Text("优先放入");Same();
+        Text("仓库顺序");Same();
         string dest=settings.Routes.GetValueOrDefault(id,"auto");
         ImGui.SetNextItemWidth(173*Scale);
-        if(ImGui.BeginCombo("##dest",Label(dest)))
+        if(ImGui.BeginCombo("##dest",DestinationLabel(id)))
         {
-            foreach(var key in new[]{"auto","bag","bird"}.Concat(LookupKeys()))
-                if(ImGui.Selectable(Label(key),key==dest)){Route(id,key);dest=key;}
+            DestinationMenu(id);
             ImGui.EndCombo();
         }
         bool birdReady=stores.TryGetValue("bird",out var bird) && (demo ||
             Visible("InventoryBuddy") && DateTime.Now-bird.Time<TimeSpan.FromSeconds(2));
-        if(dest=="bird")
+        if(settings.Assigned(id,"bird"))
         {
-            Same();
+            Flow("只选背包和鸟包");
             if(Button("只选背包和鸟包",Included("bird") && settings.NoRetainers))
             {
                 settings.NoRetainers=true;settings.UseBird=true;settings.Exclude.Remove("bird");Change();
             }
-            if(!Included("bird")) {Same();if(Button("加入鸟包")){settings.UseBird=true;settings.Exclude.Remove("bird");Change();}}
+            if(!Included("bird")) {Flow("加入鸟包");if(Button("加入鸟包")){settings.UseBird=true;settings.Exclude.Remove("bird");Change();}}
             else ImGui.TextDisabled("已选鸟包，读取和整理时会自动分批开窗。");
         }
         else if(dest!="auto" && !Included(dest)){Same();ImGui.TextColored(Amber,"该仓库未参与");}
         ImGui.Separator();
-        ImGui.TextColored(Gold,"符合任一来源");
-        if(builtin){Same();if(Button("原预设 · "+Groups.Names[id],rule.Preset)){rule.Preset=!rule.Preset;Change();}}
-        Same();if(Button("全部物品",rule.All)){rule.All=!rule.All;Change();}
-        if(Button("成品染剂",rule.Dyes)){rule.Dyes=!rule.Dyes;Change();}
-        Same();if(Button("幻化武器候选",rule.Glamour)){rule.Glamour=!rule.Glamour;Change();}
-        Same();if(Button("商城服装候选",rule.Shop)){rule.Shop=!rule.Shop;Change();}
-        Same();if(Button("全部武器和盾",rule.Weapons)){rule.Weapons=!rule.Weapons;Change();}
-        if(Button("紫色武器和盾",rule.Purple)){rule.Purple=!rule.Purple;Change();}
-        Same();if(Button("绝境 / 究极系列",rule.Ultimate)){rule.Ultimate=!rule.Ultimate;Change();}
-        Same();ImGui.TextDisabled("含实战武器，按需选择");
-        if(rule.Glamour || rule.Weapons || rule.Purple || rule.Ultimate || dest=="bird")
+        List<string> sources=[];
+        if(builtin && rule.Preset)sources.Add(Groups.Names[id]);
+        if(rule.All)sources.Add("全部物品");
+        if(rule.Dyes)sources.Add("成品染剂");
+        if(rule.Glamour)sources.Add("幻化武器候选");
+        if(rule.Shop)sources.Add("商城服装候选");
+        if(rule.Weapons)sources.Add("全部武器和盾");
+        if(rule.Purple)sources.Add("紫色武器和盾");
+        if(rule.Ultimate)sources.Add("绝境 / 究极系列");
+        ImGui.AlignTextToFramePadding();ImGui.TextColored(Gold,"快捷来源");Same();
+        ImGui.SetNextItemWidth(Math.Min(300*Scale,ImGui.GetContentRegionAvail().X));
+        string summary=sources.Count switch {0=>"选择预设或物品类型…",1=>sources[0],_=>sources[0]+$" 等 {sources.Count} 项"};
+        if(ImGui.BeginCombo("##sources",summary))
+        {
+            ImGui.TextDisabled("符合任一项即可，武器可能含实战装备");
+            void Option(string title,bool value,Action<bool> set)
+            {
+                if(ImGui.Selectable(title,value,ImGuiSelectableFlags.DontClosePopups)){set(!value);Change();}
+            }
+            if(builtin)Option("内置分类  "+Groups.Names[id],rule.Preset,x=>rule.Preset=x);
+            Option("全部物品",rule.All,x=>rule.All=x);
+            Option("成品染剂",rule.Dyes,x=>rule.Dyes=x);
+            Option("幻化武器候选",rule.Glamour,x=>rule.Glamour=x);
+            Option("商城服装候选",rule.Shop,x=>rule.Shop=x);
+            Option("全部武器和盾",rule.Weapons,x=>rule.Weapons=x);
+            Option("紫色武器和盾",rule.Purple,x=>rule.Purple=x);
+            Option("绝境 / 究极系列",rule.Ultimate,x=>rule.Ultimate=x);
+            ImGui.EndCombo();
+        }
+        if(sources.Count>1)ImGui.TextWrapped(string.Join("、",sources));
+        if(rule.Glamour || rule.Weapons || rule.Purple || rule.Ultimate || settings.Assigned(id,"bird"))
         {
             if(birdReady)
             {
@@ -161,7 +189,7 @@ public sealed partial class Plugin
                 classView=2;classSearch="";Change();
             }
             ImGui.EndDisabled();
-            Same();ImGui.TextDisabled(birdReady?"按编号收录，含高等级武器":"打开鸟包后可收录");
+            Flow(196*Scale);ImGui.TextDisabled(birdReady?"按编号收录，含高等级武器":"打开鸟包后可收录");
             if(rule.Glamour)ImGui.TextWrapped("候选包含复制品、之幻梦系列和物品等级 1 的非白色武器及盾。其余请按用途收录。");
         }
         if(rule.Shop)ImGui.TextWrapped($"Teamcraft 国际服商城名单与国服物品表交集，共 {Groups.ShopClothes.Count} 件。仅作候选，无法判断购买记录。");
@@ -218,7 +246,7 @@ public sealed partial class Plugin
         if(ImGui.Combo("##quality",ref g,grade,grade.Length)){r.Grade=g;Change();}
         Same();ImGui.SetNextItemWidth(134*Scale);
         if(ImGui.Combo("##trade",ref t,trade,trade.Length)){r.Trade=t;Change();}
-        Same();ImGui.TextDisabled("等级填 0 即不限");
+        Flow(125*Scale);ImGui.TextDisabled("等级填 0 即不限");
         int lv=r.MaxLevel,ilv=r.MaxItemLevel;
         ImGui.SetNextItemWidth(110*Scale);
         if(ImGui.InputInt("装备等级上限",ref lv)){r.MaxLevel=Math.Clamp(lv,0,999);Change();}

@@ -21,14 +21,15 @@ public sealed partial class Plugin
     private uint[] stockMatches=[];
     private uint[]? productNames;
     private int indexedNames;
-    private Plan CrossPlan(List<Store> source,Stack?[]? original=null,bool applyingPicks=true)
+    private Plan CrossPlan(List<Store> source,Stack?[]? original=null,bool applyingPicks=true,bool quick=false)
     {
         Plan Allocate(List<Store> input)=>Planner.Build(input,settings,Name,Info,original,
             settings.Targets.Count==0?null:Recipes);
-        if(!applyingPicks || deposits.Count==0 && delivered.Count==0)return Allocate(source);
+        if(!applyingPicks || deposits.Count==0 && delivered.Count==0)
+            return quick?Deposits.Build(source,settings,Name,[],new Dictionary<Cell,Stack>(),facts:Info,recipes:settings.Targets.Count==0?null:Recipes,quick:true):Allocate(source);
         if(!demo && deposits.Values.Any(p=>!Ordered("bag") || displayOrders["bag"].PhysicalAt(p.Slot)!=p.Physical))
             return new(source.ToDictionary(s=>s.Key,s=>s.Slots),["预览未应用，入库格位已变化，请重新选择。"]);
-        return Deposits.Build(source,settings,Name,deposits.Values,delivered,Info,original,settings.Targets.Count==0?null:Recipes);
+        return Deposits.Build(source,settings,Name,deposits.Values,delivered,Info,original,settings.Targets.Count==0?null:Recipes,quick);
     }
 
     private void ResetSupplyWindow()
@@ -62,11 +63,9 @@ public sealed partial class Plugin
         bool ready=!MissingScope && !requiresRead;
         var low=ready?settings.Targets.Keys.Concat(settings.Rules.Keys.Where(id=>Info(id).Category is 44 or 46))
             .Distinct().Where(LowStock).ToArray():[];
-        if(Button(low.Length==0?"查物品与备料":$"成品不足  {low.Length} 种",low.Length>0))
-        {
-            if(low.Length>0)LookUp(low[0]);
-            else section=6;
-        }
+        if(low.Length==0)return;
+        Flow(134*Scale);
+        if(Button($"成品不足  {low.Length} 种",true))LookUp(low[0]);
         if(low.Length>0 && ImGui.IsItemHovered())ImGui.SetTooltip("整理范围内库存不足\n"+string.Join("、",low.Select(Name)));
     }
     private void StockIcon(uint id)
@@ -88,23 +87,15 @@ public sealed partial class Plugin
         {
             showAllSupplies=false;refreshResults=true;stockPage=0;stockItem=backProduct=0;
         }
-        Same();if(Button("清空")){stockQuery="";showAllSupplies=false;stockItem=backProduct=0;stockPage=0;refreshResults=true;}
+        if(stockQuery!=""){Same();if(Button("清除搜索")){stockQuery="";showAllSupplies=false;stockItem=backProduct=0;stockPage=0;refreshResults=true;}}
         string[] filters=["常用食药","全部库存",$"备料中  {settings.Targets.Count}",$"随手  {settings.Handy.Count}"];
         for(int i=0;i<filters.Length;i++)
         {
-            Same();
-            if(Button(filters[i],stockQuery=="" && stockFilter==i))
+            Flow(filters[i]);
+            if(ViewTab(filters[i],stockQuery=="" && stockFilter==i))
             {
                 stockQuery="";stockFilter=i;stockPage=0;showAllSupplies=i==2;stockItem=backProduct=0;refreshResults=true;
             }
-        }
-        bool note=settings.ShowRecipeNote;
-        float remaining=ImGui.GetCursorScreenPos().X+ImGui.GetContentRegionAvail().X-ImGui.GetItemRectMax().X;
-        if(remaining>275*Scale)Same();
-        if(ImGui.Checkbox("制作笔记备料",ref note)){settings.ShowRecipeNote=note;Change();}
-        if(note && settings.NotebookPosition!=NotePosition.Inline)
-        {
-            Same();if(Button("嵌入制作笔记")){settings.NotebookPosition=NotePosition.Inline;CloseInline();Change();}
         }
         var missing=LookupKeys().Where(k=>!stores.ContainsKey(k) && !FromDisk(k)).Select(Label).ToList();
         int cached=LookupStores().Count(s=>s.Cached);
@@ -115,11 +106,10 @@ public sealed partial class Plugin
         if(missing.Count>0 || requiresRead)
             ImGui.TextColored(Amber,(requiresRead?"需重新读取   ":"")+(missing.Count>0?"未读  "+string.Join("、",missing)+"    ":"")+"下方按钮更新勾选范围，未读不代表没有");
         else Hint("查找包含范围外的已读库存    备料只计算勾选范围    点击仓库格位定位");
-        float w=ImGui.GetContentRegionAvail().X;
-        float h=Math.Max(295*Scale,ImGui.GetContentRegionAvail().Y-3*Scale);
-        if(Panel("##supplyItems",Math.Min(355*Scale,w*0.34f),h))StockResults();
-        EndPanel();Same();
-        if(Panel("##supplyDetail",0,h))
+        var panes=Panes(265,450,490,0.34f);
+        if(Panel("##supplyItems",panes.Width,panes.Height))StockResults();
+        EndPanel();if(!panes.Stacked)Same();
+        if(Panel("##supplyDetail",0,panes.Detail))
         {
             if(showAllSupplies && settings.Targets.Count>0)SupplySummary();
             else if(stockItem!=0)SupplyDetail(stockItem);
@@ -293,12 +283,9 @@ public sealed partial class Plugin
     {
         ImGui.Separator();
         ShowLinkNotice();
-        if(Button("配方树",treeMode))treeMode=true;Same();
-        if(Button("材料表",!treeMode))treeMode=false;Same();
-        bool expand=settings.ExpandRecipes;
-        if(ImGui.Checkbox("展开半成品",ref expand)){settings.ExpandRecipes=expand;Change();}
-        if(ImGui.IsItemHovered())ImGui.SetTooltip("所有目标共用。优先扣除已读半成品，只为缺口展开原料。多配方默认使用首个，可点击半成品改选。");
-        Same();ImGui.Checkbox("只看待补",ref missingOnly);
+        if(ViewTab("配方树",treeMode))treeMode=true;Same();
+        if(ViewTab("材料表",!treeMode))treeMode=false;Same();
+        ImGui.Checkbox("只看待补",ref missingOnly);
     }
 
     private void SupplySummary()

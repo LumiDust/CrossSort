@@ -11,6 +11,7 @@ public sealed partial class Plugin
     private void RecoverOrStop(TransferRun job,string reason,PreviewDrift drift=PreviewDrift.None)
     {
         if(run!=job)return;
+        if(gearPickup!=null){EndTour("装备取件与预览不符。"+reason);return;}
         if(!job.TryRecover(Environment.TickCount64,drift))
         {
             EndTour(reason+(job.Recoveries-job.Refreshes>=TransferRun.RecoveryLimit || job.Refreshes>=job.Path.Before.Count+1?"已达到自动恢复次数上限。":""));
@@ -19,7 +20,7 @@ public sealed partial class Plugin
         log.Warning($"CrossSort 自动恢复 {job.Recoveries}，已确认 {job.TotalConfirmed} 步。{reason} {job.Trace}");
         gate=null;readBird=false;planning=null;
         if(!job.Refreshing){tour=null;staged.Clear();}
-        bellSession.Stop();bellFault=false;
+        StopBell();bellFault=false;
         manual.Clear();stableInventory.Clear();
         nextRecoveryPoll=nextBellPoll=nextTour=0;
     }
@@ -27,7 +28,7 @@ public sealed partial class Plugin
     private unsafe bool PollRecovery(TransferRun job,long now)
     {
         if(job.Owner!=player.ContentId || job.Owner!=character || job.Zone!=client.TerritoryType ||
-           gui.GameUiHidden || client.IsGPosing || UnsafeWindow() ||
+           gui.GameUiHidden || client.IsGPosing || job.Recovery!=RecoveryPhase.Reading && UnsafeWindow() ||
            condition.Any(ConditionFlag.InCombat,ConditionFlag.BetweenAreas,ConditionFlag.BetweenAreas51,
                ConditionFlag.LoggingOut,ConditionFlag.TradeOpen,ConditionFlag.Unconscious,ConditionFlag.Casting))
         {EndTour("自动恢复期间角色、场景或操作窗口发生变化。");return true;}
@@ -133,12 +134,18 @@ public sealed partial class Plugin
                 // Resolve game item metadata on the framework thread, just as
                 // in preview. The worker sees only the immutable resulting plan.
                 var scope=job.Path.Before.Keys.Select(k=>new Store(k,Label(k),captured[k],DateTime.Now)).ToList();
-                allocation=job.RestockIds!=null
+                allocation=job.Path.Merge is {} merge
+                    ?job.TotalConfirmed==0 && job.Pending==null
+                        ?MergePlanner.Build(scope,merge.Targets,settings,
+                            settings.Targets.Count==0?new():SupplyTree.Calculate(new StockIndex(scope,_=>true),settings,Recipes),
+                            deposits.Keys,Name)
+                        :MergePlanner.Resume(scope,merge,settings,Name)
+                    :job.RestockIds!=null
                     ?Restock.Build(scope,settings,job.Notebook?.DirectNeeds()??
                         SupplyTree.Calculate(new StockIndex(scope,_=>true),settings,Recipes),Name)
                     :job.OnlyRetainer is {} only
                     ?Planner.RetainerOnly(scope.Single(s=>s.Key=="bag"),scope.Single(s=>s.Key==only),settings,Info)
-                    :CrossPlan(scope,job.TotalConfirmed==0?null:job.OriginalBag??job.Path.Before["bag"],job.Path.HasDeposits);
+                    :CrossPlan(scope,job.TotalConfirmed==0?null:job.OriginalBag??job.Path.Before["bag"],job.Path.HasDeposits,job.Path.Quick);
                 if(allocation.Warnings.FirstOrDefault() is {} warning && warning.StartsWith("预览未应用"))
                 {EndTour(warning);return true;}
                 log.Information("CrossSort 实读物品或堆叠有变化，已按已确认的范围和分类规则重新分配。");
@@ -156,6 +163,13 @@ public sealed partial class Plugin
         run=next;
         if(job.Refreshing && BellOpen())
         {
+            if(Visible("RetainerList") && next.Path.FirstRetainer!=null)
+            {
+                // Reuse the same list even if the first destination changed.
+                // AdvanceVisit arms the common handoff again before selecting.
+                BeginTransfers(bag,next);
+                return true;
+            }
             if(!Visible("RetainerList") && next.Path.FirstRetainer==job.ObservedKey &&
                 tour?.Rebind(now,next.NextRetainers(),roster)==true)
             {

@@ -16,6 +16,9 @@ public sealed partial class Plugin
 
     private void OnTransferError(ref Dalamud.Game.Text.SeStringHandling.SeString message,ref bool isHandled)
     {
+        if(gearJob!=null)ObserveCofferError(message.TextValue);
+        if(gearJob is {Step:GearStep.Verify} gear && CabinetDurability.Rejected(message.TextValue))
+            gear.DurabilityRejected=true;
         // Observe only while a command is in flight. Never suppress a game message.
         if(run is not {} job || job.Trace.Length==0 ||
            !job.Executing && !(job.Recovery==RecoveryPhase.Settling && job.Pending!=null))return;
@@ -24,12 +27,20 @@ public sealed partial class Plugin
     }
     private bool Moving=>run is {Executing:true};
 
-    private TransferRun NewRun(Schedule path,RecipeBatch? batch)=>new(path,character,client.TerritoryType)
+    private TransferRun NewRun(Schedule path,RecipeBatch? batch)
     {
-        Fast=fastSort,Width=batchWidth,LocatePhysical=LocatePhysical,AutoRecover=autoRecover,
-        OnlyRetainer=RetainerOnlyPreview?view:null,
-        RestockIds=batch?.DirectNeeds().Needs.Keys.ToHashSet()??restockIds,Notebook=batch
-    };
+        // Notebook and live-only plans use the same clean visit checks as
+        // forecasts. A polling reward can change the bag after confirmation.
+        var allowed=batch?.DirectNeeds().Needs.Keys.ToHashSet()??restockIds;
+        string? only=batch==null && RetainerOnlyPreview?view:null;
+        if((allowed!=null || only!=null) && path.RetainerVisits>0)path=path with{OnDemand=true};
+        return new(path,character,client.TerritoryType)
+        {
+            Fast=batch==null?fastSort:settings.FastSort,Width=batch==null?batchWidth:settings.BatchWidth,
+            LocatePhysical=LocatePhysical,AutoRecover=batch==null?autoRecover:settings.AutoRecover,
+            OnlyRetainer=only,RestockIds=allowed,Notebook=batch
+        };
+    }
     private void ConfirmSort(Schedule path,RecipeBatch? batch=null)
     {
         if(demo || Running || path.Count==0 || character==0 || player.ContentId!=character)return;
@@ -68,7 +79,7 @@ public sealed partial class Plugin
             return;
         }
         if(job.Recoveries==0)job.StartedAt=Environment.TickCount64;
-        log.Information($"CrossSort 开始整理，共 {job.Path.Count} 步，{job.Path.Visits.Count} 段，快速整理={job.Fast}，每批最多 {job.Limit} 步。");
+        log.Information($"CrossSort 开始整理，共 {job.Path.Count} 步，{job.Path.Visits.Count} 段，批量移动={job.Fast}，每批最多 {job.Limit} 步。");
         job.Executing=true;job.LastProgress=0;
         job.Description="准备移动物品";
         if(continueInPlace)
@@ -93,12 +104,22 @@ public sealed partial class Plugin
         var elapsed=TimeSpan.FromMilliseconds(Environment.TickCount64-job.StartedAt);
         log.Information($"CrossSort 完成整理，已确认 {job.TotalConfirmed} 步，其中 {job.BatchedMoves} 步分 {job.Batches} 批发送，打开雇员物品栏 {job.RetainerOpens} 次，自动恢复 {job.Recoveries} 次，耗时 {elapsed.TotalSeconds:F1} 秒。");
         if(job.Path.HasDeposits)ClearDeposits();
+        if(job.Path.Merge!=null)ResetMergeSelection();
+        var picked=gearPickup;
         run=null;EndTour();
-        if(!BagOnlyPreview && !RetainerOnlyPreview){requiresRead=false;section=job.RestockIds!=null?6:0;}
+        if(picked!=null)
+        {
+            requiresRead=false;dirty=true;status=detail="";
+            gearJob=picked;
+            picked.Deadline=Environment.TickCount64+300000;
+            return;
+        }
+        if(!BagOnlyPreview && !RetainerOnlyPreview){requiresRead=false;section=job.RestockIds!=null?6:job.Path.Merge!=null?SpacePage:0;}
         dirty=true;status=detail="";
         if(RetainerOnlyPreview)ShowRetainerPreview(view);
         else {page=0;view="bag";}
-        tourNotice=$"整理完成，已核对 {storesChecked} 个仓库的格位，确认 {job.TotalConfirmed} 步   ·   用时 {(int)elapsed.TotalMinutes} 分 {elapsed.Seconds} 秒"+
+        noticePage=section;
+        tourNotice=(job.Path.Merge!=null?"合堆完成":"整理完成")+$"，已核对 {storesChecked} 个仓库的格位，确认 {job.TotalConfirmed} 步   ·   用时 {(int)elapsed.TotalMinutes} 分 {elapsed.Seconds} 秒"+
             (job.RetainerOpens>0?$"   ·   打开雇员物品栏 {job.RetainerOpens} 次":"")+
             (job.Recoveries>0?$"   ·   自动恢复 {job.Recoveries} 次":"")+
             (untouched>0?$"   ·   {untouched} 仓未操作，沿用预览":"");
@@ -303,8 +324,25 @@ public sealed partial class Plugin
         var bag=Read(Bag,140);
         if(bag==null || !Ordered("bag") || !Ordered(key))
         {RecoverOrStop(job,"无法核实游戏显示顺序，暂停移动。");return false;}
+        if(job.VisitDrift==PreviewDrift.Visit &&
+           (now-Interlocked.Read(ref lastInventoryChange)<1000 || SorterBusy(key)))
+        {
+            if(now-job.LastProgress>=15000)EndTour("当前仓库库存持续变化，未发送移动。");
+            else job.Description="等待收货和库存更新完成";
+            return false;
+        }
         if(job.Pending==null && !job.Match(bag,remote))
-        {RecoverOrStop(job,"实际库存与当前步骤不符。",job.VisitDrift);return false;}
+        {
+            if(gearPickup==null || job.VisitDrift!=PreviewDrift.Visit)
+            {RecoverOrStop(job,"实际库存与当前步骤不符。",job.VisitDrift);return false;}
+            bool bagChanged=!bag.SequenceEqual(job.Expected["bag"]);
+            bool remoteChanged=remote!=null && !remote.SequenceEqual(job.Expected[key]);
+            if(!job.RefreshPickup(bag,remote,out var problem)){EndTour(problem);return false;}
+            log.Information($"CrossSort 取件前已按实况更新空位 · 背包变化 {bagChanged} · 当前仓变化 {remoteChanged} · 来源格未变");
+            job.Description="已更新取件空位，复核后继续";
+            job.LastProgress=now;
+            return false;
+        }
         if(job.Pending!=null)
         {
             if(job.Expired(now))
@@ -363,7 +401,7 @@ public sealed partial class Plugin
                 foreach(var fix in job.Current.Moves.GetRange(job.Index,align))
                     log.Information("CrossSort 计划归位 "+fix.Describe(Name,Label));
             if(job.TotalConfirmed%100<count)
-                log.Information($"CrossSort 已核对 {job.TotalConfirmed}/{job.PriorConfirmed+job.Path.Count} 步，快速整理={job.Fast}，用时 {(now-job.StartedAt)/1000.0:F1} 秒。");
+                log.Information($"CrossSort 已核对 {job.TotalConfirmed}/{job.PriorConfirmed+job.Path.Count} 步，批量移动={job.Fast}，用时 {(now-job.StartedAt)/1000.0:F1} 秒。");
             if(job.Index<job.Current.Moves.Count && !chain)return false;
         }
         if(job.Index>=job.Current.Moves.Count)

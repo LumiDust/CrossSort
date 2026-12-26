@@ -34,7 +34,7 @@ public sealed partial class Plugin
     {
         if(!deposits.TryGetValue(slot,out var pick))return "";
         if(!ValidPick(pick))return "格位已变化，请取消后重选";
-        var move=plan.Deposits?.Start.FirstOrDefault(m=>m.Pick==pick);
+        var move=(plan.Inbound??plan.Deposits?.Start)?.FirstOrDefault(m=>m.Pick==pick);
         string destination=move!=null?Label(move.To.Key):pick.Target!=null?Label(pick.Target)+"（待核对）":"等待规划";
         return $"×{pick.Amount} → {destination}"+(pick.Partial?$"   留 {pick.Item.Count-pick.Amount}":"");
     }

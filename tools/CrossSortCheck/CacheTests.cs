@@ -3,11 +3,139 @@ using Stack=CrossSort.Stack;
 
 internal static class CacheTests
 {
+    private static void TestCabinet(string root,Action<bool,string> test)
+    {
+        var postBox=new CabinetReopen(1000);
+        test(postBox.Check(1400,0.45f,false,1000,false)==ReopenDecision.Wait,
+            "cabinet post-box action lock prevents immediate interaction at 400ms");
+        test(postBox.Check(2600,0,true,2520,false)==ReopenDecision.Wait &&
+             postBox.Check(2900,0,false,2520,false)==ReopenDecision.Wait &&
+             postBox.Check(3520,0,false,2520,false)==ReopenDecision.Wait &&
+             postBox.Check(3800,0,false,3520,false)==ReopenDecision.Wait &&
+             postBox.Check(4450,0,false,3520,false)==ReopenDecision.Interact && postBox.Attempts==1,
+             "cabinet post-box waits for pending operations, idle samples and last inventory update");
+        test(postBox.Check(4700,0,false,3520,false)==ReopenDecision.Wait &&
+             postBox.Check(8950,0,false,3520,false)==ReopenDecision.Interact &&
+             postBox.Check(13500,0,false,3520,false)==ReopenDecision.Manual &&
+             postBox.Check(24000,0,false,3520,false)==ReopenDecision.Manual && postBox.Attempts==2,
+             "cabinet post-box silent interaction has one bounded retry and manual fallback");
+        foreach(bool shown in new[]{true,false})
+        {
+            var late=new CabinetReopen(0);
+            late.Check(400,0,false,0,false);
+            var first=late.Check(1600,0,false,0,false);
+            if(shown)late.ObserveResponse();
+            late.Check(2200,0,false,0,!shown);
+            test(first==ReopenDecision.Interact && late.Check(6100,0,false,0,false)==ReopenDecision.Manual &&
+                late.Attempts==1,"cabinet post-box transient "+(shown?"window":"occupied state")+" blocks duplicate request");
+        }
+        var motion=new CabinetReopen(0);
+        motion.Check(450,0,false,0,false);
+        test(motion.Check(1700,float.NaN,false,0,false)==ReopenDecision.Wait &&
+             motion.Check(2000,0,false,0,false)==ReopenDecision.Wait &&
+             motion.Check(2500,0.1f,false,0,false)==ReopenDecision.Wait &&
+             motion.Check(2800,0,false,0,false)==ReopenDecision.Wait &&
+             motion.Check(3600,0,false,0,false)==ReopenDecision.Interact,
+             "cabinet post-box unknown and renewed animation locks reset the quiet interval");
+        string[] menu=["放入道具","取出道具","取消"];
+        var dialog=new CabinetDialog();
+        test(dialog.Select(12,menu)==-1,"cabinet manual interaction never chooses a menu entry");
+        dialog.Begin(12);
+        test(dialog.Select(12,["取消","放入道具","取出道具"])==1 && dialog.Select(12,menu)==-1,
+            "cabinet pending auto interaction selects deposit by label once, even after menu reorder");
+        dialog.Begin(12);
+        test(dialog.Select(12,menu)==0,"cabinet window can reopen after a coffer with fresh authorization");
+        dialog.Begin(12);
+        dialog.Disarm();
+        test(!dialog.Pending && dialog.Select(12,menu)==-1,"cabinet post-box manual recovery does not click a late menu");
+        bool Reject(ulong target,string[] labels)
+        {
+            dialog.Begin(12);
+            try{dialog.Select(target,labels);return false;}
+            catch(InvalidOperationException){return dialog.Select(12,menu)==-1;}
+        }
+        test(Reject(14,menu) && Reject(0,menu) && Reject(12,["放入道具","取消"]) &&
+            Reject(12,["放入道具","放入道具","取消"]) && Reject(12,["放入道具","取出道具","其他"]),
+            "cabinet window mismatched object or ambiguous dialog cannot consume authorization later");
+        var cache=new CabinetCache(root,456);
+        cache.Load();
+        uint[] known=[10,20,30];
+        test(cache.ReadAt==null && cache.Contains(10)==null &&
+            !cache.Observe(known,[],0,true) && !cache.Observe(known,[10],100,true) &&
+            !cache.Observe(known,[10],110,true) && cache.ReadAt==null,
+            "cabinet cold start, incomplete and transient empty reads stay unknown");
+        test(cache.Observe(known,[10],200,true) && cache.Count==1 && cache.Contains(10)==true &&
+            cache.Contains(20)==false && cache.Contains(40)==null,
+            "cabinet stable capture distinguishes known, missing and new items");
+        var last=cache.ReadAt;
+        test(cache.Observe(known,[10],700,true) && last==cache.ReadAt,
+            "cabinet unchanged while open avoids repeated saves");
+        var login=new CabinetCache(root,456);
+        login.Load();
+        var other=new CabinetCache(root,457);
+        other.Load();
+        test(login.Contains(10)==true && login.Contains(20)==false && login.ReadAt==last &&
+            other.Contains(10)==null && other.ReadAt==null,"cabinet per-character persistence and timestamp");
+        GearUse Use(uint id)=>new(id,id.ToString(),"",new(id+100,""),[]);
+        GearOrder ForIds(params uint[] ids)
+        {
+            var outputs=ids.Select(Use).ToArray();
+            return new(new GearAdvice(100,true,false,ids.Length,"",outputs),outputs[0],null,outputs,
+                null,new Cell("bag",0),new CrossSort.Stack(100,false,1,1,1),null);
+        }
+        test(!login.ReadThisLogin && !login.CanOpen(ForIds(20,30)) && cache.CanOpen(ForIds(20,30)),
+            "cabinet disk snapshot cannot unlock early opening on next login");
+        test(!login.Observe(known,[10],710,true) && !login.CanOpen(ForIds(20,30)) &&
+             login.Observe(known,[10],810,true) && login.CanOpen(ForIds(20,30)) && !login.CanOpen(ForIds(20,10)) &&
+             !login.CanOpen(ForIds(20,40)) && !other.CanOpen(ForIds(20,30)),
+             "cabinet complete negative snapshot only, never unknown or another character");
+        var piece=new GearAdvice(10,false,false,1,"",[Use(10)]);
+        var box=new GearAdvice(55,true,false,2,"",[Use(10),Use(20)]);
+        bool Eligible(GearAdvice a)=>CabinetCache.Eligible(a,u=>login.Contains(u.Id));
+        test(!Eligible(piece) && !Eligible(box) && Eligible(box with{ByJob=true}) &&
+            Eligible(box with{Uses=[Use(30),Use(40)]}),
+            "cabinet excludes owned item and partial set, allows alternative job or unknown item");
+        test(!login.Observe(known,[20],800,true) && login.Observe(known,[20],900,true) &&
+            Eligible(piece) && login.Contains(20)==true && login.Contains(10)==false,
+            "cabinet manual withdrawal and deposit replace snapshot even when count is unchanged");
+        test(!login.Observe(known,[],1000,false) && !login.Observe(known,[],1100,false) &&
+            login.Contains(20)==true,"cabinet teardown cannot erase cache");
+        test(!login.Observe(known,[],1200,true) && login.Observe(known,[],1300,false) &&
+            login.Count==0 && login.Contains(20)==false,"cabinet empty state witnessed open survives closing");
+        login.ConfirmStored(40);
+        var refreshed=new CabinetCache(root,456);
+        refreshed.Load();
+        test(refreshed.Count==1 && refreshed.Contains(40)==true && refreshed.Contains(20)==false,
+            "cabinet verified storage survives immediate close");
+        test(!refreshed.Observe([10,20,30,40],[40],1400,false) &&
+             refreshed.Observe([10,20,30,40],[40],1500,false) && !refreshed.ReadThisLogin,
+             "cabinet teardown observations do not qualify as a live read");
+        login.InvalidateRead();
+        test(!login.CanOpen(ForIds(20,30)) && !refreshed.CanOpen(ForIds(20,30)),
+            "cabinet logout and verified single deposits cannot authorize early opening");
+        other.ConfirmStored(10);
+        test(other.Contains(10)==true && other.Contains(20)==null,
+            "cabinet isolated confirmed item does not mark unknown items missing");
+        string path=Path.Combine(root,"cabinet","457.json");
+        File.Copy(Path.Combine(root,"cabinet","456.json"),path,true);
+        bool Rejected()
+        {
+            var bad=new CabinetCache(root,457);
+            try{bad.Load();return false;}
+            catch(Exception ex) when(ex is InvalidDataException or System.Text.Json.JsonException)
+            {return bad.Contains(10)==null && bad.ReadAt==null;}
+        }
+        test(Rejected(),"cabinet rejects mismatched owner");
+        File.WriteAllText(path,"{");
+        test(Rejected(),"cabinet rejects incomplete file");
+    }
+
     internal static void Run(Action<bool,string> test)
     {
         string root=Path.Combine(Path.GetTempPath(),"CrossSortCache-"+Guid.NewGuid().ToString("N"));
         try
         {
+            TestCabinet(root,test);
             var now=DateTime.Now.AddDays(-1);
             Stack Oil(int n,bool hq=false)=>new(201,hq,n,999,6);
             Store Ret(string key,params Stack[] content)

@@ -31,6 +31,7 @@ public sealed partial class Plugin : IDalamudPlugin
     private readonly IContextMenu menu;
     private readonly IPluginLog log;
     private readonly IToastGui toasts;
+    private readonly IChatGui chat;
     private readonly Config config;
     private readonly byte[] groupMap;
     private readonly Dictionary<uint,ItemFacts> metadata = new();
@@ -57,7 +58,7 @@ public sealed partial class Plugin : IDalamudPlugin
     private ulong character;
     private long nextRead;
     private string status = "等待读取角色背包", detail="", error="";
-    private bool opened=true, demo, dirty=true;
+    private bool opened, demo, dirty=true;
     private int pagesRead, slotsRead;
     private Options settings=new();
     private Plan plan=new(new(),new());
@@ -66,7 +67,7 @@ public sealed partial class Plugin : IDalamudPlugin
     public Plugin(IDalamudPluginInterface pi, ICommandManager commands, ITextureProvider textures,
         IGameInventory inventory, IDataManager data, IClientState client, IPlayerState player,
         IGameGui gui, ICondition condition, IContextMenu menu, IPluginLog log,
-        IFramework framework, IObjectTable objects, IToastGui toasts)
+        IFramework framework, IObjectTable objects, IToastGui toasts, IChatGui chat)
     {
         this.pi=pi; this.commands=commands; this.textures=textures; this.inventory=inventory;
         this.data=data; this.client=client; this.player=player; this.gui=gui;
@@ -88,6 +89,8 @@ public sealed partial class Plugin : IDalamudPlugin
                 default: Open();break;
             }
         }){HelpMessage="优先使用缓存预览，缺少库存时自动读取。参数 scope 选范围，stop 停止，preview 只看预览"});
+        this.chat=chat;
+        chat.ChatMessage+=OnCofferMessage;
         this.toasts=toasts;
         toasts.ErrorToast+=OnTransferError;
         inventory.InventoryChangedRaw+=OnInventoryChange;
@@ -97,13 +100,16 @@ public sealed partial class Plugin : IDalamudPlugin
         RegisterNative();
         pi.UiBuilder.Draw+=Draw;
         pi.UiBuilder.OpenMainUi+=Open;
-        pi.UiBuilder.OpenConfigUi+=Open;
+        pi.UiBuilder.OpenConfigUi+=OpenDefaults;
         menu.OnMenuOpened+=OnMenu;
     }
 
     public void Dispose()
     {
+        StopBell();
+        EndGear("插件已卸载。");
         UnregisterNative();
+        chat.ChatMessage-=OnCofferMessage;
         toasts.ErrorToast-=OnTransferError;
         inventory.InventoryChangedRaw-=OnInventoryChange;
         framework.Update-=PollManual;
@@ -112,10 +118,18 @@ public sealed partial class Plugin : IDalamudPlugin
         menu.OnMenuOpened-=OnMenu;
         pi.UiBuilder.Draw-=Draw;
         pi.UiBuilder.OpenMainUi-=Open;
-        pi.UiBuilder.OpenConfigUi-=Open;
+        pi.UiBuilder.OpenConfigUi-=OpenDefaults;
         commands.RemoveHandler(Command);
     }
-    private void Open() { opened=true; nextRead=0; error=""; }
+    private void Open()
+    {
+        if(!opened)
+        {
+            dirty=true;
+            if(EquipmentPage && ReviewingGear)Navigate(section,gearSelected);
+        }
+        opened=true;nextRead=0;error="";
+    }
     private void OnMenu(IMenuOpenedArgs args)
     {
         if(args.Target is not MenuTargetInventory {TargetItem: { } item} || item.IsEmpty ||
@@ -188,11 +202,14 @@ public sealed partial class Plugin : IDalamudPlugin
     }
     private void Reset(bool example)
     {
-        EndTour();bellFault=false;nextBellPoll=0;
+        repairReview=null;checkedBagWear=false;cabinetRepairs.Clear();repairNotice="";repairExpanded=false;repairUntil=0;
+        EndTour();ResetCabinet();gearPending=null;leveChoices.Clear();levePreview=null;leveConsent=false;bellFault=false;nextBellPoll=0;
         previewRead=null;
         sessionLocks.Clear();failedStep=null;requiresRead=false;
         warmRows=null;
         ResetSupplyWindow();
+        ResetMergeSelection();
+        gearSelected=0;gearRows=[];gearSnapshot=null;
         ResetNotebook();
         native=null;production=null;proposal=null;productionResult="";probeLinks=!example;
         demo=example; stores.Clear(); roster.Clear(); manual.Clear();ClearDeposits();bagList=BagList.Favorites;manualStatus="";previewStores.Clear(); displayOrders.Clear();orderState.Clear();
@@ -202,7 +219,10 @@ public sealed partial class Plugin : IDalamudPlugin
         dragging=0; saved=""; detail=""; error=""; status="等待角色登录";
         settings=Options.Defaults();
         if(!example && character!=0 && config.Characters.TryGetValue(character.ToString(),out var current))settings=current;
-        settings.Normalize();editingGroup=settings.Priority[0];categorySearch=classSearch=classNotice="";classView=0;
+        settings.Normalize();
+        sortChoice.Reset();LoadSpeedDefaults();showWarnings=false;
+        editingGroup=settings.Priority[0];categorySearch=classSearch=classNotice="";classView=0;
+        LoadCabinetCache();
         retainerCache=null;cacheIssue="";cacheRetry.Clear();
         if(!example && character!=0)
         {
@@ -231,6 +251,9 @@ public sealed partial class Plugin : IDalamudPlugin
         stores["bag"].Slots[10]=Make(5159,false,12);
         stores["bag"].Slots[11]=Make(16593,false,1);
         stores["bag"].Slots[12]=Make(13114,false,4);
+        stores["bag"].Slots[13]=Make(35676,false,1);
+        stores["bag"].Slots[14]=Make(20276,false,1);
+        stores["bag"].Slots[15]=Make(43278,true,1);
         stores["bird"]=new("bird","陆行鸟鞍囊",new Stack?[70],time);
         stores["bird"].Slots[0]=Make(12117,false,1);
         stores["bird"].Slots[1]=Make(1601,false,1);

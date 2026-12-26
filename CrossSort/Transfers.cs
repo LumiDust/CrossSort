@@ -67,7 +67,10 @@ internal sealed record Schedule(Dictionary<string,Stack?[]> Before,Dictionary<st
 {
     public int Count=>Visits.Sum(b=>b.Moves.Count);
     public bool OnDemand {get;init;}
+    public HashSet<uint>? GearIds {get;init;}
     public bool HasDeposits {get;init;}
+    public bool Quick {get;init;}
+    public MergePlan? Merge {get;init;}
     public int SavedSteps {get;init;}
     public int SavedVisits {get;init;}
     public int PreviousRetainerVisits {get;init;}
@@ -338,6 +341,8 @@ internal sealed partial class TransferPlanner
             if(slots.Length!=dest.Length || slots.Where((x,i)=>(x?.Locked==true || dest[i]?.Locked==true) && x!=dest[i]).Any())
                 throw new InvalidOperationException("受保护的格位发生变化。");
         }
+        if(plan.Merge!=null)return MergePlanner.Replay(original,plan);
+        if(plan.Inbound!=null)return QuickStorage.ScheduleInbound(original,plan);
         TransferPlanner? best=null;
         InvalidOperationException? failure=null;
         int baseSteps=0,baseVisits=0,bestSteps=0;

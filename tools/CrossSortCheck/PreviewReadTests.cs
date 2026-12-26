@@ -18,6 +18,23 @@ internal static class PreviewReadTests
         var target=Schedule.Copy(original);
         target["A"][0]=target["bag"][0];target["bag"][0]=null;
         var path=TransferPlanner.Build(Stores(original),new(target,[]));
+        var bell=new TransferRun(path with{OnDemand=true},100,2){UsingPreview=true,Executing=true,AutoRecover=false};
+        var reward=original["bag"].ToArray();
+        reward[1]=Item(18,2,true);
+        test(!bell.BellBagChanged(original["bag"]) && bell.BellBagChanged(reward) &&
+             bell.TryRecover(100,PreviewDrift.Bell) && bell.ObservedKey=="bag",
+             "bell refresh detects reward before selection even with interruption retries off");
+        bell.FinishReread(102);
+        var updated=bell.RefreshScope(reward,null);
+        bell.BeginReplan(105);
+        var rr=bell.Replan(updated,Planner.Build(Stores(updated),new Options{Routes=new(){{1,"A"}}},id=>id.ToString()));
+        test(rr.OnDemand && !rr.Quick && rr.Goal["A"].Contains(Item(18,2,true)) &&
+            rr.Goal["B"][0]==original["B"][0] && rr.Before["bag"][1]==Item(18,2,true),
+            "bell refresh includes HQ reward in cross-sort and preserves protected cells");
+        var activeBell=new TransferRun(path with{OnDemand=true},100,2){UsingPreview=true,Executing=true};
+        activeBell.Sent(activeBell.Current.Moves[0],10);
+        test(!activeBell.BellBagChanged(reward) && !activeBell.TryRecover(11,PreviewDrift.Bell),
+            "bell refresh cannot replace an unconfirmed transfer");
         var receipt=new PreviewRead(100,2,900,original.Keys.ToHashSet());
         test(receipt.Covers(100,2,901,path) && receipt.Covers(100,2,300899,path) &&
             !receipt.Covers(100,2,300900,path) && !receipt.Covers(100,2,899,path),"reuse only recent completed preview");

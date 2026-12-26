@@ -83,6 +83,7 @@ public sealed partial class Options
     internal static bool Builtin(int id)=>id>0 && id<Groups.Names.Length;
     internal void Normalize()
     {
+        ProtectedGear??=[];
         NoBag??=[];
         NoBagTargets??=new();
         foreach(var (id,target) in NoBagTargets.ToArray())
@@ -96,6 +97,7 @@ public sealed partial class Options
         Priority=Priority.Concat(Enumerable.Range(1,Groups.Names.Length-1)).Concat(Classes.Keys)
             .Where(i=>Builtin(i) || i>=1000 && Classes.ContainsKey(i)).Distinct().ToList();
         foreach(int id in Priority)Classes.TryAdd(id,new());
+        NormalizeRouting();
         foreach(var id in ItemGroups.Keys.Where(id=>!Priority.Contains(ItemGroups[id])).ToArray())ItemGroups.Remove(id);
     }
     internal string GroupName(int group)=>
@@ -111,7 +113,7 @@ public sealed partial class Options
     internal void RemoveClass(int group)
     {
         if(Builtin(group))Classes[group]=new();
-        else {Priority.Remove(group);Classes.Remove(group);Routes.Remove(group);}
+        else {Priority.Remove(group);Classes.Remove(group);Routes.Remove(group);Overflow.Remove(group);RouteModes.Remove(group);}
         foreach(var id in ItemGroups.Keys.Where(id=>ItemGroups[id]==group).ToArray())ItemGroups.Remove(id);
     }
     internal void AssignItem(uint id,int group)

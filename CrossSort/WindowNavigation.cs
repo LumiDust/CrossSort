@@ -9,7 +9,7 @@ public sealed partial class Plugin
     private bool readBird;
     private void SwitchWindow(WindowTarget target)
     {
-        bellSession.Stop();bellFault=false;nextTour=0;
+        StopBell();bellFault=false;nextTour=0;
         gate=new(target,character,run?.Zone ?? tour?.Territory ?? client.TerritoryType,Environment.TickCount64);
         log.Information("CrossSort "+gate.Status);
     }
@@ -73,6 +73,13 @@ public sealed partial class Plugin
         job.Description="正在整理陆行鸟鞍囊";
     }
 
+    private RetainerTour NoteTour(HashSet<string> checks,long now)
+    {
+        var targets=checks.Where(k=>k!="bird").ToHashSet();
+        return new(now,character,client.TerritoryType,new(settings.Exclude),targets,
+            finishAt:readBird?null:targets.FirstOrDefault());
+    }
+
     private void BeginBellTour()
     {
         bellFault=false;nextTour=nextBellPoll=0;
@@ -85,15 +92,11 @@ public sealed partial class Plugin
             tour=new(Environment.TickCount64,preflight.Owner,preflight.Zone,new(settings.Exclude),
                 preflight.Path.Before.Keys.Where(k=>k is not ("bag" or "bird")).ToHashSet(),
                 finishAt:readBird || preflight.Recovering?null:preflight.Path.FirstRetainer);
-        else if(pendingNote?.Check is {} checks)
-        {
-            var targets=checks.Where(k=>k!="bird").ToHashSet();
-            tour=new(Environment.TickCount64,character,client.TerritoryType,new(settings.Exclude),targets,
-                finishAt:readBird?null:targets.FirstOrDefault());
-        }
+        else if(pendingNote?.Check is {} checks)tour=NoteTour(checks,Environment.TickCount64);
         else tour=new(Environment.TickCount64,character,client.TerritoryType,new(settings.Exclude),
             roster.Count==0?null:roster.Keys.Where(Included).ToHashSet());
-        StartBell();
+        if(!BellOpen() || Visible("RetainerList"))tour.WaitForInitialList(!BellOpen());
+        StartBell(tourWalkToBell);
     }
 
     private void AdvanceVisit(TransferRun job)
