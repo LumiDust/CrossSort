@@ -11,12 +11,11 @@ public sealed partial class Plugin
     private uint[] cabinetIds=[];
     private long nextCabinetRead,cabinetClosingUntil,cabinetRetry;
     private bool watchingCabinet,cabinetReady;
-    private byte[] lastCabinetState=[];
     private string cabinetWarning="";
 
     private void LoadCabinetCache()
     {
-        cabinetCache=null;watchingCabinet=cabinetReady=false;lastCabinetState=[];
+        cabinetCache=null;watchingCabinet=cabinetReady=false;
         nextCabinetRead=cabinetClosingUntil=cabinetRetry=0;cabinetWarning="";
         if(demo || character==0)return;
         cabinetCache=new(pi.ConfigDirectory.FullName,character);
@@ -30,6 +29,7 @@ public sealed partial class Plugin
 
     private void CabinetSyncFailed(Exception ex)
     {
+        cabinetReady=false;
         cabinetCache?.InvalidateRead();
         cabinetRetry=Environment.TickCount64+5000;
         if(cabinetWarning=="")log.Warning(ex,"CrossSort 收藏柜同步失败");
@@ -64,8 +64,6 @@ public sealed partial class Plugin
                 if(open)
                 {
                     cabinetCache.InvalidateRead();
-                    lastCabinetState=[];
-                    cabinetCache.ResetObservation();
                     log.Debug("CrossSort 收藏柜原生窗口已就绪 · "+(deposit?"放入道具":"取出道具"));
                 }
                 else cabinetClosingUntil=now+800;
@@ -76,14 +74,14 @@ public sealed partial class Plugin
             if(ui==null || !ui->Cabinet.IsCabinetLoaded() || ui->Cabinet.UnlockedItems.Count==0)
             {
                 if(open)cabinetCache.InvalidateRead();
-                cabinetCache.ResetObservation();cabinetReady=false;
+                else cabinetCache.ResetObservation();
+                cabinetReady=false;
                 return;
             }
             // The bytes are a change token only. The SDK resolves membership.
             // Do not call IsItemInCabinet thousands of times for an idle list.
             var state=ui->Cabinet.UnlockedItems.AsSpan();
-            if(!changed && state.SequenceEqual(lastCabinetState))return;
-            lastCabinetState=[];
+            if(!changed && cabinetCache.CanReuse(state,open))return;
             if(cabinetCatalog.Length==0)
             {
                 cabinetCatalog=data.GetExcelSheet<Cabinet>().Where(r=>r.Item.RowId!=0)
@@ -93,14 +91,18 @@ public sealed partial class Plugin
             List<uint> stored=[];
             foreach(var (id,row) in cabinetCatalog)
                 if(ui->Cabinet.IsItemInCabinet(row))stored.Add(id);
-            if(!ui->Cabinet.IsCabinetLoaded() || character!=player.ContentId)return;
-            if(cabinetCache.Observe(cabinetIds,stored.ToArray(),now,open))
+            if(!ui->Cabinet.IsCabinetLoaded() || character!=player.ContentId)
+            {
+                cabinetCache.InvalidateRead();cabinetReady=false;
+                return;
+            }
+            if(cabinetCache.Observe(cabinetIds,stored.ToArray(),now,open,state))
             {
                 if(open && !cabinetReady)
                     log.Information($"CrossSort 收藏柜已同步 · {(deposit?"放入道具":"取出道具")} · 已收录 {stored.Count} 件");
-                lastCabinetState=state.ToArray();
                 cabinetWarning="";cabinetReady=open;
             }
+            else cabinetReady=false;
         }
         catch(Exception ex){CabinetSyncFailed(ex);}
     }

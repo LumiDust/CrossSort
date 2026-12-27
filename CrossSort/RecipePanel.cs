@@ -39,15 +39,15 @@ public sealed partial class Plugin
     private void BeginNotebook(RecipeBatch batch,bool refill)
     {
         if(Running || demo || sortDialog || character==0 || character!=player.ContentId ||
-           native==null && SelectedFormula()?.Id!=batch.Recipe.Id)return;
+           native==null && !batch.External && SelectedFormula()?.Id!=batch.Recipe.Id)return;
         if(condition[ConditionFlag.Crafting]){noteMessage="请先结束制作状态，再访问仓库。";return;}
         if(InventoryConflict() is {Length:>0} conflict){noteMessage=conflict;return;}
         if(BlockingReason() is {Length:>0} reason){noteMessage=reason;return;}
         if(UnsafeWindow()){noteMessage="请先关闭其他物品操作窗口。";return;}
-        returnToNote=!opened;
+        returnToNote=!opened && !batch.External;
         Open();section=6;noteMessage="";noteRefresh=0;
         var request=new NoteRequest(batch,refill,character,client.TerritoryType);
-        if(!refill || requiresRead || MissingLive || Scope().Any(s=>!Ordered(s.Key)) ||
+        if(batch.External || !refill || requiresRead || MissingLive || Scope().Any(s=>!Ordered(s.Key)) ||
            previewRead==null || Environment.TickCount64-previewRead.At>PreviewRead.Minutes*60000 ||
            Scope().Any(s=>!previewRead.Keys.Contains(s.Key)))
         {
@@ -77,7 +77,7 @@ public sealed partial class Plugin
     }
     private bool NoteValid(NoteRequest request)=>opened && !demo && client.IsLoggedIn &&
         request.Owner==player.ContentId && request.Owner==character && request.Zone==client.TerritoryType &&
-        (native is {Picking:true} || !Visible("RecipeNote") || SelectedFormula()?.Id==request.Batch.Recipe.Id);
+        (request.Batch.External || native is {Picking:true} || !Visible("RecipeNote") || SelectedFormula()?.Id==request.Batch.Recipe.Id);
     private bool TryRestockInPlace(RetainerTour job,NoteRequest request,long now)
     {
         if(request.Check==null || request.Verified.Count!=0 || !request.Check.SetEquals(staged.Keys) ||
@@ -135,7 +135,8 @@ public sealed partial class Plugin
                 FinishNotebook(warnings.Count==0?"背包材料已齐，无需补货。":"当前无可取材料。"+warnings[0]);
                 return;
             }
-            log.Information(native!=null?$"CrossSort {native.Partner} 清单补货，{path.Count} 步。":
+            log.Information(batch.External?$"CrossSort IPC 清单补货，{path.Count} 步。":
+                native!=null?$"CrossSort {native.Partner} 清单补货，{path.Count} 步。":
                 $"CrossSort 制作笔记补货，配方 #{batch.Recipe.Id}，制作 {batch.Times} 次，{path.Count} 步。");
             ConfirmSort(path,batch);
         }
@@ -143,6 +144,12 @@ public sealed partial class Plugin
     }
     private void FinishNotebook(string message)
     {
+        bool external=ipcRequest is {State:"running"};
+        if(external && ipcRequest is {} request && stores.TryGetValue("bag",out var bag))
+        {
+            request.Finish(bag,settings);
+            if(request.State=="fulfilled")message="外部清单所需材料已在背包。";
+        }
         if(native is {Picking:true} list)
         {
             list.Recheck();noteRefresh=nextRead=0;returnToNote=false;return;
@@ -151,7 +158,7 @@ public sealed partial class Plugin
         noteRefresh=0;noteMessage=message;nextRead=0;
         // The game can close RecipeNote when a bell is used. Keep this
         // specific result visible until dismissed or another recipe opens.
-        noteResult=production==null && !Visible("RecipeNote");
+        noteResult=!external && production==null && !Visible("RecipeNote");
         if(returnToNote)opened=false;
         else {section=0;view="bag";page=0;tourNotice=message;}
         returnToNote=false;
@@ -368,7 +375,7 @@ public sealed partial class Plugin
         if(ImGui.Selectable(Name(id)+"###part")){Open();LookUp(id);}
         if(ImGui.IsItemHovered())ImGui.SetTooltip($"{Name(id)}    点击查找库存\n"+
             $"{(rule==null?"不限品质":Grades[(int)rule.Quality])}    预计取 HQ {d.Hq} / NQ {d.Nq}"+
-            (rule?.Refill==false?"    禁止补充":""));
+            (!settings.CanRefill(id)?"    禁止补充":""));
         ItemGroupPopup(id,"note");
         ImGui.PopID();
         ImGui.TableNextColumn();Text(need.ToString());
@@ -376,7 +383,7 @@ public sealed partial class Plugin
         ImGui.TableNextColumn();ImGui.TextWrapped(string.Join("  ",sources.DefaultIfEmpty(incomplete?"未读全":"—")));
         if(ImGui.IsItemHovered() && rows.Count!=0)
             ImGui.SetTooltip(string.Join("\n",rows.SelectMany(g=>g.Select(x=>
-                $"{Label(g.Key)}  {x.Slot/35+1} 页 {x.Slot%35+1} 格  {x.Item.Grade} ×{x.Item.Count}"+
+                $"{Label(g.Key)}  {WorkspaceLayout.SlotLabel(g.Key,x.Store.Slots.Length,x.Slot)}  {x.Item.Grade} ×{x.Item.Count}"+
                 (x.Store.Cached?$"  缓存于 {x.Store.Time:yyyy-MM-dd HH:mm}":"")+
                 (x.Item.Locked?" 已保护":"")+(!StockIndex.Allowed(x.Item,rule?.Quality??Quality.Any)?" 品质不符":"")))));
         ImGui.TableNextColumn();ImGui.TextColored(d.Take>0?Gold:Aqua,d.Take.ToString());

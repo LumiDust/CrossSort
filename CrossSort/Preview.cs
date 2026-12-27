@@ -46,7 +46,7 @@ public sealed partial class Plugin
             if(ImGui.Selectable($"{row.Name}    {row.Count} 格    {row.FromRuns} → {row.ToRuns} 段###family{i}",at>=0))
                 page=pages[(at+1)%pages.Length];
             if(ImGui.IsItemHovered())
-                ImGui.SetTooltip($"{settings.GroupName(row.Group)}  ›  {row.Name}\n整理后第 {string.Join("、",pages.Select(p=>p+1))} 页"+
+                ImGui.SetTooltip($"{settings.GroupName(row.Group)}  ›  {row.Name}\n整理后 {string.Join("、",pages.Select(p=>WorkspaceLayout.PageLabel(view,after.Length,p)))}"+
                     (pages.Length>1?"，重复点击切换页面":""));
         }
     }
@@ -68,9 +68,10 @@ public sealed partial class Plugin
     private string FirstSortStore()=>settings.TransitOnly?
         LookupKeys().FirstOrDefault(Included)??(Included("bird")?"bird":"bag"):"bag";
     private bool MissingScope=>!stores.ContainsKey("bag") || Included("bird") && !stores.ContainsKey("bird") && !FromDisk("bird") ||
-        !settings.NoRetainers && (!LookupKeys().Any() || LookupKeys().Any(k=>Included(k) && !stores.ContainsKey(k) && !FromDisk(k)));
+        !settings.NoRetainers && (!rosterVerified && !LookupKeys().Any() ||
+            LookupKeys().Any(k=>Included(k) && !stores.ContainsKey(k) && !FromDisk(k)));
     private bool MissingLive=>!stores.ContainsKey("bag") || Included("bird") && !stores.ContainsKey("bird") ||
-        !settings.NoRetainers && (roster.Count==0 || roster.Keys.Any(k=>Included(k) && !stores.ContainsKey(k)));
+        !settings.NoRetainers && (!rosterVerified && roster.Count==0 || roster.Keys.Any(k=>Included(k) && !stores.ContainsKey(k)));
     private void Contents()
     {
         if(RetainerOnlyPreview && (!stores.ContainsKey(view) || !roster.ContainsKey(view) || !Included(view)))
@@ -362,9 +363,10 @@ public sealed partial class Plugin
             if(p>0) Same();
             int hits=Hits(p);
             if(hits>0)ImGui.PushStyleColor(ImGuiCol.Text,Gold);
-            if(ViewTab($"第 {p+1} 页###page{p}",p==page)) page=p;
+            var pageName=WorkspaceLayout.PageLabel(view,before.Length,p);
+            if(ViewTab($"{pageName}###page{p}",p==page))page=p;
             if(hits>0)ImGui.PopStyleColor();
-            if(ImGui.IsItemHovered())ImGui.SetTooltip($"第 {p+1} 页   {hits} 个"+(search==""?"变化格位":"匹配格位"));
+            if(ImGui.IsItemHovered())ImGui.SetTooltip($"{pageName}   {hits} 个"+(search==""?"变化格位":"匹配格位"));
         }
         Flow(100*Scale);ImGui.Checkbox("突出变化",ref changesOnly);
         if(ImGui.IsItemHovered()) ImGui.SetTooltip("淡化未变化格位。橙角为整理前，青角为整理后。");
@@ -422,7 +424,9 @@ public sealed partial class Plugin
             {
                 Inspector();
                 ImGui.Separator();ImGui.TextColored(Gold,"同名物品总量变化");
-                Movement(focus);
+                ImGui.PushTextWrapPos(0);
+                try { Movement(focus); }
+                finally { ImGui.PopTextWrapPos(); }
                 if(ImGui.SmallButton("取消选择")) {focus=0;selected.Clear();bagSelection.Clear();focusSlot=-1;}
             }
             else
@@ -434,7 +438,7 @@ public sealed partial class Plugin
                     changed++;if(i/35==page)here++;
                 }
                 ImGui.TextColored(Gold,$"{Label(view)}   ·   变化 {changed} 格");
-                ImGui.TextDisabled($"第 {page+1} 页变化 {here} 格    读取 {current.Time:HH:mm:ss}");
+                ImGui.TextDisabled($"{WorkspaceLayout.PageLabel(view,before.Length,page)} 变化 {here} 格    读取 {current.Time:HH:mm:ss}");
                 if(search!="")Hint($"本页匹配 {Hits(page)} 格，悬停页码查看其他页");
                 int freed=before.Count(x=>x!=null)-after.Count(x=>x!=null);
                 if(freed!=0)ImGui.TextColored(freed>0?Aqua:Amber,freed>0?$"腾出 {freed} 格":$"新增占用 {-freed} 格");

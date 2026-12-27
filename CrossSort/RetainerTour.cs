@@ -138,7 +138,8 @@ internal sealed class RetainerTour(long now,ulong character,uint territory,HashS
             return Stop("请先返回雇员名单再开始读取。");
         if((Phase==TourPhase.List || Phase==TourPhase.Returning) && f.List)
         {
-            if(!f.Bell || list==null || list.Count==0 || f.Menu || f.Inventory || f.Talk) return TourAction.None;
+            if(!f.Bell || list==null || f.Menu || f.Inventory || f.Talk) return TourAction.None;
+            if(!RetainerRoster.Valid(list))return Stop("雇员名单重复或不完整，已停止。请重新核对名单。");
             if(!initialized)
             {
                 var available=list.Where(x=>!excluded.Contains(x.Key) && (selected==null || selected.Contains(x.Key))).ToList();
@@ -150,6 +151,9 @@ internal sealed class RetainerTour(long now,ulong character,uint territory,HashS
                 if(visits==null && finishAt!=null)Queue=Queue.OrderBy(row=>row.Key==finishAt).ToList();
                 initialized=true;
             }
+            else if(Queue.Any(planned=>!list.Any(r=>r.Key==planned.Key && r.Name==planned.Name)) ||
+                selected==null && visits==null && list.Count(r=>!excluded.Contains(r.Key))!=Queue.Count)
+                return Stop("雇员名单或可用状态已变化，请重新读取。");
             if(ReadCount==Queue.Count)
                 return Enter(time,TourPhase.Closing,TourAction.CloseList);
             Current=list.SingleOrDefault(x=>x.Key==Queue[ReadCount].Key);

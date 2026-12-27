@@ -6,10 +6,12 @@ internal sealed record Transfer(Cell From,Cell To,Stack Item,Stack? Other,int Sp
     public string? Remote => From.Key!="bag"?From.Key:To.Key!="bag"?To.Key:null;
     public string Operation=>Split>0?$"拆出 {Split} 个":Merging?"合堆":Other!=null?"换位":
         From.Key==To.Key?"移位":From.Key=="bag"?"存入":"取出";
-    public string Describe(Func<uint,string> name,Func<string,string> label)
+    public string Describe(Func<uint,string> name,Func<string,string> label,int birdCapacity=0)
     {
+        if(From is {Key:"bird",Slot:>=SaddleLayout.Standard} || To is {Key:"bird",Slot:>=SaddleLayout.Standard})
+            birdCapacity=SaddleLayout.Expanded;
         string ItemText(Stack s)=>$"{name(s.Id)} {s.Grade} ×{s.Count}";
-        string Slot(Cell c)=>$"{label(c.Key)} 第 {c.Slot/35+1} 页 {c.Slot%35+1} 格";
+        string Slot(Cell c)=>$"{label(c.Key)} {WorkspaceLayout.SlotLabel(c.Key,birdCapacity,c.Slot)}";
         return $"{Operation}  {ItemText(Item)}    {Slot(From)} → {Slot(To)}"+
             (Other==null?"":$"（{ItemText(Other)}）");
     }
@@ -320,7 +322,7 @@ internal sealed partial class TransferPlanner
     public static Schedule Forecast(List<Store> scope,Plan plan)
     {
         if(scope.Any(s=>s.Cached && (!s.Prepared || s.Key=="bag" ||
-            s.Slots.Length!=(s.Key=="bird"?70:175))))
+            !SaddleLayout.Complete(s.Key,s.Slots.Length))))
             throw new InvalidOperationException("缓存不完整或物品分类尚未更新。");
         return BuildCore(scope,plan) with{OnDemand=true};
     }

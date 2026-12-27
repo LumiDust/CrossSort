@@ -226,6 +226,21 @@ internal sealed record CabinetBatch(GearOrder[] Lines,string[] Skipped,Schedule?
     internal static bool NeedsSwitch(GearOrder box,string? job)=>
         box.Source.ByJob && (box.Target.OpeningJob==null || box.Target.OpeningJob!=job);
 
+    // Later copies run FIFO after the initial plan. A job equipped right now
+    // can still require a saved set if another coffer changes jobs first.
+    internal void CheckSwitches(IEnumerable<GearOrder> later,string current,Func<GearUse,string> blocked)
+    {
+        string job=current;
+        foreach(var order in Lines.Concat(later))
+        {
+            if(!NeedsSwitch(order,job))continue;
+            string next=order.Target.OpeningJob??throw new InvalidOperationException("无法确定开箱职业。");
+            if(blocked(order.Target) is {Length:>0} why)
+                throw new InvalidOperationException($"开箱计划需要从{job}切换到{next}，{why}。请调整开箱顺序或套装。若前面的装备已收录，请先开柜同步再重新规划。");
+            job=next;
+        }
+    }
+
     // Move only the first fitting set of confirmed boxes ahead of loose gear.
     // The pickup schedule and its space reservation stay unchanged.
     internal CabinetBatch WithCache(int freeBeforePickup,Func<GearOrder,bool> clear)

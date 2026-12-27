@@ -41,6 +41,29 @@ internal static class SupplyTests
             }
         }
         Options o=new(){Targets=new(){{100,new(1,9)},{101,new(2,1)}}};
+        {
+            var prefs=new Options();
+            prefs.SetNoBag(200,true,"A");
+            var bag=S("bag",M(200,2));
+            var worker=S("A",M(200,5));
+            var bird=S("bird",M(200,5,true));
+            var available=new StockIndex([bag,worker,bird],_=>true);
+            var mix=new MaterialMix(3,2,1,2);
+            var direct=new RecipeBatch(recipes[101][0],8);
+            var native=new NativeStock(direct.Recipe,new(){{200,8}},new(),new(){{200,mix}},new());
+            test(Restock.Count(available,prefs,200,8) is {Bag:2,Take:0,Short:6} &&
+                Restock.Count(available,prefs,200,8,mix) is {Bag:2,Take:0,Short:6},
+                "no-bag counts held materials but blocks ordinary and mixed-grade withdrawals");
+            test(!native.NeedsInventory(new StockIndex([bag],_=>true),prefs) && native.Next(available,prefs)==null &&
+                Restock.CheckSources(direct,prefs,bag,[worker,bird],new Dictionary<string,Store>(),["A","bird"]).Count==0,
+                "no-bag skips retainer and saddlebag checks for blocked native and notebook materials");
+            var plan=Restock.Build([bag,worker,bird],prefs,direct.DirectNeeds(),N);
+            test(Sum(plan,"bag",200)==2 && Sum(plan,"A",200)==5 && Sum(plan,"bird",200)==5 &&
+                plan.Warnings.Count==1,"no-bag leaves both sources intact on a shortage");
+            prefs.SetNoBag(200,false);
+            test(Restock.Count(available,prefs,200,8,mix).Take==6 && native.Next(available,prefs)!=null,
+                "removing no-bag re-enables native ingredient pickup");
+        }
         List<Store> scope=[S("bag",M(100,4),M(400,2),M(999)),S("A",M(400,90),M(300,10),M(200,2)),
             S("B",M(400,22)),S("bird",M(300,2))];
         var stock=new StockIndex(scope,_=>true);

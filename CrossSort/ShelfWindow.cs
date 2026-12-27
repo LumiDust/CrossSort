@@ -13,13 +13,16 @@ public sealed partial class Plugin
     private readonly Dictionary<int,string> shelfEdits=[];
     private long shelfNoticeUntil;
 
-    private void RunShelfAnalysis()
+    private void RunShelfAnalysis(bool assisted=false)
     {
         if(Running || sortDialog || native!=null)
         {
             ShelfNotice("当前任务结束后可重新分析。");
             return;
         }
+        var prior=assisted && adviceTask==null?advice:null;
+        DiscardAdvice();previousAdvice=prior;
+        adviceRequested=assisted;
         ChangeBoardTab(0);Navigate(1);
         shelfMessage=analysisResult="";shelfSaved=moreOffers=false;shelfRequested=true;
         previousAnalysis??=shelfReport;
@@ -44,6 +47,7 @@ public sealed partial class Plugin
             {
                 if(!ready)
                 {
+                    DiscardAdvice();
                     analysisResult=$"第 {++analysisSerial} 次分析   {shelfReport.Analyzed:HH:mm:ss}    "+shelfReport.Summary(previousAnalysis);
                     shelfRequested=false;
                 }
@@ -57,10 +61,9 @@ public sealed partial class Plugin
         if(ViewTab("仓库分工",!shelfSaved))shelfSaved=false;
         if(count>0){Same();if(ViewTab("我的指定  "+count,shelfSaved))shelfSaved=true;}
         Flow("背包常用与限制");if(ViewTab("背包常用与限制",false)){Navigate(2);return;}
-        RightButtons("高级分类","主动分析");
+        RightButtons("高级分类");
         if(Button("高级分类")){OpenAdvancedRoutes();return;}
-        Same();if(Primary("主动分析")){RunShelfAnalysis();return;}
-        if(ImGui.IsItemHovered())ImGui.SetTooltip("重读背包，用已知的雇员和鸟包库存重算。实读各仓请用下方的刷新库存。");
+        if(AdviceBar())return;
         if(analysisResult!="")
         {
             ImGui.PushStyleColor(ImGuiCol.Text,previousAnalysis?.Forecast==true?Aqua:Amber);

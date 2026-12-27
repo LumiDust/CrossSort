@@ -9,7 +9,7 @@ public sealed partial class Plugin
 {
     private Dictionary<string,ClassJob>? openerRows;
 
-    private unsafe string OpenerBlock(GearUse use)
+    private unsafe string OpenerBlock(GearUse use,bool switching=false)
     {
         if(use.OpeningJob is not {} job)return "职业不明确";
         var state=PlayerState.Instance();
@@ -17,7 +17,7 @@ public sealed partial class Plugin
         openerRows??=data.GetExcelSheet<ClassJob>().Where(j=>j.RowId!=0 && !j.Name.IsEmpty)
             .GroupBy(j=>j.Name.ToString()).ToDictionary(g=>g.Key,g=>g.First());
         if(!openerRows.TryGetValue(job,out var row))return "职业不明确";
-        bool current=player.ClassJob.RowId==row.RowId;
+        bool current=!switching && player.ClassJob.RowId==row.RowId;
         if(!GearUse.Unlocked(state->GetClassJobLevel((int)row.RowId,false),current,
             row.UnlockQuest.RowId==0 || QuestManager.IsQuestComplete(row.UnlockQuest.RowId)))return "未解锁";
         if(!current && FindGearset(row.RowId)<0)return "需保存带主手的套装";

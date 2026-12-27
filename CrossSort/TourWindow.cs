@@ -7,7 +7,7 @@ namespace CrossSort;
 public sealed partial class Plugin
 {
     private bool Included(string key)=>key=="bag" || !settings.Exclude.Contains(key) &&
-        (key=="bird"?settings.UseBird || stores.ContainsKey("bird") || FromDisk("bird") || settings.Routes.ContainsValue("bird") || settings.Overflow.Values.Any(x=>x.Contains("bird")):!settings.NoRetainers);
+        (key=="bird"?settings.UseBird || stores.ContainsKey("bird") || retainerCache?.Rows.ContainsKey("bird")==true || settings.Routes.ContainsValue("bird") || settings.Overflow.Values.Any(x=>x.Contains("bird")):!settings.NoRetainers);
     private string StartLabel()
     {
         bool bird=Included("bird");
@@ -22,12 +22,9 @@ public sealed partial class Plugin
     {
         if(demo) Reset(false);
         Open();Navigate(0);
-        if(roster.Count==0 && character!=0)
-        {
-            foreach(var e in AvailableNames(RetainerManager.Instance())) roster[e.Key]=e.Value;
-            if(roster.Count>0){RememberRoster();dirty=true;}
-            // Opening the scope editor is passive. The user can request the roster or open the bell.
-        }
+        // Passive scope checks use the same ID and availability rules as manual updates.
+        if(character!=0 && character==player.ContentId && !Visible("RetainerList") &&
+           ReadRoster(RetainerManager.Instance()) is {} names)PublishRoster(names);
     }
 
     private void DrawListButtons()
@@ -66,6 +63,8 @@ public sealed partial class Plugin
         {
             if(!visible) return;
             if(native!=null)ImGui.TextColored(Gold,$"{native.Partner} 清单备料    取料完成后自动继续原清单");
+            else if(pendingNote?.Batch is {External:true,Pickup:{} items})
+                ImGui.TextColored(Gold,$"外部补货清单    核对 {items.Count} 种材料");
             else if(pendingNote is {Refill:true} request)
                 ImGui.TextColored(Gold,$"读取完成后补货    {Name(request.Batch.Recipe.Product)}    制作 {request.Batch.Times} 次");
             if(Button("停止读取")) {EndTour("已停止。本轮快照未应用。");return;}

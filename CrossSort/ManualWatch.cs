@@ -33,7 +33,7 @@ internal sealed class ManualWatch
     public bool Observe(long now,Stack?[]? slots)
     {
         next=now+50;
-        if(Key==null || slots?.Length!=(Key=="bird"?70:175))
+        if(Key==null || slots==null || !SaddleLayout.Complete(Key,slots.Length))
         {candidate=null;return false;}
         bool same=candidate!=null && candidate.SequenceEqual(slots);
         // A suddenly empty container after closing can be a teardown. An

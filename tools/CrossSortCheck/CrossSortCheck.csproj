@@ -8,6 +8,7 @@
     <OutputType>Exe</OutputType>
   </PropertyGroup>
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
     <Reference Include="Lumina" HintPath="$(Lib)\Lumina.dll"/>
     <Reference Include="Newtonsoft.Json" HintPath="$(Lib)\Newtonsoft.Json.dll"/>
     <Reference Include="Lumina.Excel" HintPath="$(Lib)\Lumina.Excel.dll"/>
@@ -30,6 +31,7 @@
     <Compile Include="../../CrossSort/Planner.cs" Link="Planner.cs"/>
     <Compile Include="../../CrossSort/TransitBag.cs" Link="TransitBag.cs"/>
     <Compile Include="../../CrossSort/Supplies.cs" Link="Supplies.cs"/>
+    <Compile Include="../../CrossSort/StockIpc.cs" Link="StockIpc.cs"/>
     <Compile Include="../../CrossSort/Restock.cs" Link="Restock.cs"/>
     <Compile Include="../../CrossSort/VulcanStock.cs" Link="VulcanStock.cs"/>
     <Compile Include="../../CrossSort/ArtisanStock.cs" Link="ArtisanStock.cs"/>
@@ -42,6 +44,9 @@
     <Compile Include="../../CrossSort/Distribution.cs" Link="Distribution.cs"/>
     <Compile Include="../../CrossSort/ShelfAnalysis.cs" Link="ShelfAnalysis.cs"/>
     <Compile Include="../../CrossSort/ShelfProposal.cs" Link="ShelfProposal.cs"/>
+    <Compile Include="../../CrossSort/Advisor.cs" Link="Advisor.cs"/>
+    <Compile Include="../../CrossSort/AdvisorClient.cs" Link="AdvisorClient.cs"/>
+    <Compile Include="../../CrossSort/AdvisorProviders.cs" Link="AdvisorProviders.cs"/>
     <Compile Include="../../CrossSort/LiveRules.cs" Link="LiveRules.cs"/>
     <Compile Include="../../CrossSort/RelicWeapons.cs" Link="RelicWeapons.cs"/>
     <Compile Include="../../CrossSort/SortingPresets.cs" Link="SortingPresets.cs"/>
@@ -55,6 +60,8 @@
     <Compile Include="../../CrossSort/BellSession.cs" Link="BellSession.cs"/>
     <Compile Include="../../CrossSort/RetainerTour.cs" Link="RetainerTour.cs"/>
     <Compile Include="../../CrossSort/DisplayOrder.cs" Link="DisplayOrder.cs"/>
+    <Compile Include="../../CrossSort/SaddleLayout.cs" Link="SaddleLayout.cs"/>
+    <Compile Include="../../CrossSort/RetainerRoster.cs" Link="RetainerRoster.cs"/>
     <Compile Include="../../CrossSort/Transfers.cs" Link="Transfers.cs"/>
     <Compile Include="../../CrossSort/VisitPlanner.cs" Link="VisitPlanner.cs"/>
     <Compile Include="../../CrossSort/ShuttlePlanner.cs" Link="ShuttlePlanner.cs"/>

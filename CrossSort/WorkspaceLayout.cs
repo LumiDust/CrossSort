@@ -41,5 +41,17 @@ internal static class WorkspaceLayout
     internal static string CapacityLabel(int before,int? after,int total)=>after==null?"未参与":
         before==after?$"{before} / {total}":$"{before} → {after} / {total}";
 
+    // Location labels must match the tabs in the preview, including search results
+    // that point to the last two pages of an expanded saddlebag.
+    internal static string PageLabel(string key,int capacity,int page)=>
+        key=="bird" && capacity==SaddleLayout.Expanded?
+            (page<2?"普通 ":"扩展 ")+(page%2+1):$"第 {page+1} 页";
+    internal static string SlotLabel(string key,int capacity,int slot)
+    {
+        string page=PageLabel(key,capacity,slot/35);
+        return key=="bird" && capacity==SaddleLayout.Expanded?
+            $"{page} · 第 {slot%35+1} 格":$"{page} {slot%35+1} 格";
+    }
+
     internal static float NavigationRow(float height)=>Math.Clamp((height-135)/10,26,36);
 }

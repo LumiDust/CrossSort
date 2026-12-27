@@ -51,6 +51,7 @@ internal sealed record RecipeBatch(Formula Recipe,int Times)
 {
     // A linked job freezes its verified withdrawal targets for transfer recovery.
     internal IReadOnlyDictionary<uint,int>? Pickup {get;init;}
+    internal bool External {get;init;}
     internal IReadOnlyDictionary<uint,MaterialMix>? Mix {get;init;}
     public const int Limit=999;
     internal SupplyTree DirectNeeds()

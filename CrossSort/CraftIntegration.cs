@@ -39,10 +39,10 @@ public sealed partial class Plugin
             log.Information($"CrossSort 制作联动 Artisan={current.Artisan} 忙碌接口={current.ArtisanBusy.HasValue} Vulcan={current.Vulcan} GatherBuddy={current.Gather} 采集状态接口={current.Gathering.HasValue}");
         return links=current;
     }
-    private string InventoryConflict()
+    private string InventoryConflict(bool force=true)
     {
         if(Environment.TickCount64<linkHoldUntil)return "刚提交了外部任务，请稍后再操作。";
-        string busy=Partners(true).Busy;
+        string busy=Partners(force).Busy;
         return busy.Length==0?"":busy+"，请先暂停对应任务再操作仓库。";
     }
     private void Notice(string message)

@@ -105,7 +105,7 @@ public sealed partial class Plugin
     }
 
     private int preferenceTab;
-    private static readonly string[] PreferenceTabs=["整理","寻路与装备","制作备料","窗口与快捷操作","整理预设","高级分类"];
+    private static readonly string[] PreferenceTabs=["整理","寻路与装备","制作备料","窗口与快捷操作","整理预设","高级分类","AI 建议"];
     private bool classicView,advancedRoutes;
     private bool InRoutes=>section==SettingsPage && preferenceTab==5 && advancedRoutes;
     private void OpenAdvancedRoutes()
@@ -121,7 +121,7 @@ public sealed partial class Plugin
             if(i>0)Flow(PreferenceTabs[i]);
             if(ViewTab(PreferenceTabs[i],preferenceTab==i))
             {
-                if(i!=preferenceTab){presetReview=null;presetFiles=null;}
+                if(i!=preferenceTab){presetReview=null;presetFiles=null;LeaveAdvisorSettings();}
                 preferenceTab=i;
             }
         }
@@ -156,6 +156,8 @@ public sealed partial class Plugin
         }
         switch(preferenceTab)
         {
+            case 6:
+                DrawAdvisorSettings();return;
             case 5:
                 if(!stores.ContainsKey("bag")){Hint("请先登录角色。");return;}
                 if(ViewTab("多级分类",!classicView && !advancedRoutes))classicView=advancedRoutes=false;
@@ -220,6 +222,12 @@ public sealed partial class Plugin
                 });
                 break;
             case 2:
+                if(artisanFailed)Row("Artisan 清单未接入",artisanIssue,()=>
+                {
+                    ImGui.BeginDisabled(Running || native!=null || production!=null || order!=null || demo);
+                    if(Button("重新检测")){artisanFailed=false;nextNativeProbe=0;}
+                    ImGui.EndDisabled();
+                });
                 Toggle("制作笔记备料","选中配方后查看材料缺口、所在仓库和补货操作。",
                     settings.ShowRecipeNote,v=>{CloseInline();settings.ShowRecipeNote=v;nextLayout=0;noteExpanded=false;Change();});
                 if(settings.ShowRecipeNote)Row("备料面板位置","内嵌时悬停展开，点击固定。自由拖动时会记住位置。",()=>
@@ -239,7 +247,7 @@ public sealed partial class Plugin
                 Toggle("登录后打开主窗口","登录当前角色时显示跨仓整理。",settings.OpenOnLogin,v=>{settings.OpenOnLogin=v;SavePreferences();});
                 Toggle("雇员铃快捷操作","打开雇员名单时显示整理入口，使用同一套整理默认值。",
                     settings.BellShortcuts,v=>{settings.BellShortcuts=v;SavePreferences();});
-                Row("示例库存","使用四名虚拟雇员试排，不会移动角色物品。",()=>
+                Row("示例库存","使用四名虚拟雇员和 140 格扩展鸟包试排，不会移动角色物品。",()=>
                 {
                     if(Button(demo?"返回角色":"试用示例"))Reset(!demo);
                 });

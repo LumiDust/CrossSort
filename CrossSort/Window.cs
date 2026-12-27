@@ -119,6 +119,13 @@ public sealed partial class Plugin
         {
             ulong who=client.IsLoggedIn?player.ContentId:0;
             if(who!=character) {character=who;Reset(false);opened=who!=0 && settings.OpenOnLogin;revealMain=false;}
+            if(ipcRequest is {State:"running"} ongoing && !Running)ongoing.Stop();
+            if(ipcRequest is {State:"review"} request &&
+               request.Check(who,client.TerritoryType,Environment.TickCount64,!IpcReady || IpcConflict))
+            {
+                if(!gui.GameUiHidden){Style();DrawStockReview(request);}
+                return;
+            }
             if((!opened || !InRoutes && !InClassic) && depotSelection.Count!=0)ClearDepotSelection();
             if(!opened && !Visible("RetainerList"))sortChoice.Reset();
             if(gearJob is {} gear){Style();DrawGearRun(gear);return;}
@@ -277,7 +284,7 @@ public sealed partial class Plugin
                 {
                     ImGui.BeginTooltip();
                     ImGui.TextColored(Gold,$"{Name(x.Id)}   {x.Grade} × {x.Count}   ·   #{x.Id}");
-                    Text($"{settings.GroupName(x.Group)}  ›  {Info(x.Id).FamilyName}    {Label(view)} {DepositPick.Position(slot)}");
+                    Text($"{settings.GroupName(x.Group)}  ›  {Info(x.Id).FamilyName}    {Label(view)} {WorkspaceLayout.SlotLabel(view,slots.Length,slot)}");
                     if(settings.ItemGroups.GetValueOrDefault(x.Id)==x.Group && x.Group!=0)Hint("单品指定分类");
                     else if(x.Group>=1000 && !settings.Classes[x.Group].AfterPreset)
                     {
@@ -469,7 +476,16 @@ public sealed partial class Plugin
                 var positions=after.Select((x,i)=>(x,i)).Where(p=>p.x?.Id==id && p.x.Hq==hq).Select(p=>p.i+1).ToArray();
                 var line=$"{store.Name}   {(hq?"HQ":"NQ")}   {before} → {end}";
                 if(before!=end) line+=$"   ({end-before:+#;-#})";
-                if(positions.Length>0)line+="   第 "+string.Join("、",positions.Take(6))+" 格"+(positions.Length>6?" 等":"");
+                if(positions.Length>0)
+                {
+                    var shown=positions.Take(6);
+                    string destination=store.Key=="bird" && after.Length==SaddleLayout.Expanded?
+                        string.Join("，",shown.GroupBy(slot=>(slot-1)/35).Select(group=>
+                            WorkspaceLayout.PageLabel(store.Key,after.Length,group.Key)+" · 第 "+
+                            string.Join("、",group.Select(slot=>(slot-1)%35+1))+" 格")):
+                        "第 "+string.Join("、",shown)+" 格";
+                    line+="   "+destination+(positions.Length>6?" 等":"");
+                }
                 ImGui.TextColored(end>before?Aqua:end<before?Amber:ImGui.GetStyle().Colors[(int)ImGuiCol.Text],line);
             }
         }

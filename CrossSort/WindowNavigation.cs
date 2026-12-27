@@ -31,15 +31,15 @@ public sealed partial class Plugin
         Stack?[]? slots=null;
         if(!transition.Bell && !blocked && !BellOpen() && active && Ready("InventoryBuddy")!=null && !SorterBusy("bird"))
         {
-            slots=Read(Saddle,70);
-            if(!Ordered("bird"))slots=null;
+            slots=ReadSaddle();
         }
         WindowAction action;
         try { action=transition.Step(now,BellOpen(),visible,active,blocked,slots); }
         catch(InvalidOperationException ex)
         {
-            log.Warning($"CrossSort {ex.Message} visible={visible} active={active} blocked={blocked} slots={slots?.Length}");
-            EndTour(ex.Message);return;
+            log.Warning($"CrossSort {ex.Message} visible={visible} active={active} blocked={blocked} bird={birdSlotsRead}/{birdCapacity} ordered={Ordered("bird")}");
+            EndTour(ex.Message+(!transition.Bell && visible && slots==null?
+                " "+BirdWaiting+"未覆盖原缓存，请在窗口加载完成后刷新库存。":""));return;
         }
         switch(action)
         {
@@ -93,8 +93,9 @@ public sealed partial class Plugin
                 preflight.Path.Before.Keys.Where(k=>k is not ("bag" or "bird")).ToHashSet(),
                 finishAt:readBird || preflight.Recovering?null:preflight.Path.FirstRetainer);
         else if(pendingNote?.Check is {} checks)tour=NoteTour(checks,Environment.TickCount64);
-        else tour=new(Environment.TickCount64,character,client.TerritoryType,new(settings.Exclude),
-            roster.Count==0?null:roster.Keys.Where(Included).ToHashSet());
+        // A normal refresh discovers newly hired and reactivated retainers.
+        // Transfers and pickups above are still bound to the confirmed IDs.
+        else tour=new(Environment.TickCount64,character,client.TerritoryType,new(settings.Exclude));
         if(!BellOpen() || Visible("RetainerList"))tour.WaitForInitialList(!BellOpen());
         StartBell(tourWalkToBell);
     }

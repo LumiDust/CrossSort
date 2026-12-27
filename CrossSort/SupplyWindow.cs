@@ -104,7 +104,7 @@ public sealed partial class Plugin
         int cached=LookupStores().Count(s=>s.Cached);
         if(cached!=0)ImGui.TextColored(Gold,$"含 {cached} 份本机库存缓存，格位和数量以上次读取为准。执行前需核对。");
         if(cacheIssue!="")ImGui.TextColored(Amber,cacheIssue);
-        if(!LookupKeys().Any())missing.Add("雇员名单");
+        if(!settings.NoRetainers && !rosterVerified && !LookupKeys().Any())missing.Add("雇员名单");
         if(!stores.ContainsKey("bird") && !FromDisk("bird"))missing.Add("鸟包");
         if(missing.Count>0 || requiresRead)
             ImGui.TextColored(Amber,(requiresRead?"需重新读取   ":"")+(missing.Count>0?"未读  "+string.Join("、",missing)+"    ":"")+"下方按钮更新勾选范围，未读不代表没有");
@@ -211,7 +211,7 @@ public sealed partial class Plugin
             var first=g.First();
             int nq=g.Where(x=>!x.Item.Hq).Sum(x=>x.Item.Count),hq=g.Sum(x=>x.Item.Count)-nq;
             ImGui.PushID(g.Key);
-            string place=first.Store.Cached || Ordered(g.Key)?$"第 {first.Slot/35+1} 页 {first.Slot%35+1} 格":"原槽 "+(first.Slot+1);
+            string place=first.Store.Cached || Ordered(g.Key)?WorkspaceLayout.SlotLabel(g.Key,first.Store.Slots.Length,first.Slot):"原槽 "+(first.Slot+1);
             string location=$"{Label(g.Key)}  ·  {place}"+(g.Count()>1?$" 等 {g.Count()} 格":"");
             if(Button(location))
             {
@@ -219,7 +219,7 @@ public sealed partial class Plugin
                 Select(id,first.Slot);
             }
             if(ImGui.IsItemHovered())ImGui.SetTooltip(string.Join("\n",g.Select(x=>
-                $"{x.Slot/35+1} 页 {x.Slot%35+1} 格   {x.Item.Grade} ×{x.Item.Count}"+(x.Item.Locked?"  已保护":""))));
+                $"{WorkspaceLayout.SlotLabel(g.Key,x.Store.Slots.Length,x.Slot)}   {x.Item.Grade} ×{x.Item.Count}"+(x.Item.Locked?"  已保护":""))));
             Same();Text($"HQ {hq}    NQ {nq}");
             Same();ImGui.TextDisabled((first.Store.Cached?$"缓存 {first.Store.Time:MM-dd HH:mm}":$"{stores[g.Key].Time:HH:mm:ss}")+(first.Included?"":"   未参与"));
             ImGui.PopID();

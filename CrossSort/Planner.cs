@@ -61,7 +61,7 @@ public sealed partial class Options
         if(!enabled){Handy.Remove(id);return;}
         if(!NoBag.Contains(id)){Handy.Add(id);KeepSpace=true;}
     }
-    internal bool CanRefill(uint id)=>Rules.GetValueOrDefault(id)?.Refill!=false;
+    internal bool CanRefill(uint id)=>!NoBag.Contains(id) && Rules.GetValueOrDefault(id)?.Refill!=false;
 }
 internal sealed record Plan(Dictionary<string,Stack?[]> Result, List<string> Warnings)
 {

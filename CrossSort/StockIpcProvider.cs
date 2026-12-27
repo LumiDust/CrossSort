@@ -1,0 +1,187 @@
+using System.Numerics;
+using Dalamud.Bindings.ImGui;
+using Dalamud.Game.ClientState.Conditions;
+using Dalamud.Plugin.Services;
+using Item=Lumina.Excel.Sheets.Item;
+
+namespace CrossSort;
+
+public sealed partial class Plugin
+{
+    private readonly Stack<Action> stockProviders=new();
+    private RestockReview? ipcRequest;
+    private bool IpcReady=>!demo && character!=0 && client.IsLoggedIn && character==player.ContentId &&
+        !condition.Any(ConditionFlag.BetweenAreas,ConditionFlag.BetweenAreas51,ConditionFlag.LoggingOut);
+    private bool IpcConflict=>Running || native!=null || production!=null || pendingNote!=null ||
+        sortDialog || order!=null || ReviewingGear || repairUntil!=0 || specialDraft!=null ||
+        routeTrial!=null || presetReview!=null || (opened && section==1 && advice!=null) ||
+        bellSession.Searching || bellSession.Phase==BellPhase.Opening;
+    private bool IpcBusy=>!framework.IsInFrameworkUpdateThread || !IpcReady || IpcConflict || ipcRequest?.Active==true;
+
+    // UI drawing may be suspended while the framework and IPC callers still run.
+    // Keep terminal states available to the caller until a new request is accepted.
+    private void PollStockReview(IFramework _)
+    {
+        if(ipcRequest is {Active:true} request)
+            request.Poll(character,client.TerritoryType,Environment.TickCount64,!IpcReady || IpcConflict,Running);
+    }
+
+    private void RegisterStockIpc()
+    {
+        void Getter<T>(string channel,Func<T> get)
+        {
+            var provider=pi.GetIpcProvider<T>("CrossSort."+channel);
+            provider.RegisterFunc(get);
+            stockProviders.Push(provider.UnregisterFunc);
+        }
+        void Call<T,R>(string channel,Func<T,R> call)
+        {
+            var provider=pi.GetIpcProvider<T,R>("CrossSort."+channel);
+            provider.RegisterFunc(call);
+            stockProviders.Push(provider.UnregisterFunc);
+        }
+        try
+        {
+            Getter("IsBusy",()=>IpcBusy);
+            Call<uint,string>("GetStock",id=>StockQuery(null,false,id));
+            Call<string,string>("PlanRestock",json=>StockQuery(json,false));
+            Call<string,string>("RequestRestock",json=>StockQuery(json,true));
+            Call<string,string>("GetRequestStatus",id=>
+                !framework.IsInFrameworkUpdateThread || !IpcReady || ipcRequest is not {} request || request.Id!=id
+                    ?"unknown":request.State);
+            Call<uint,bool>("OpenItem",id=>OpenStockPage(id));
+            Getter("OpenPreview",()=>OpenStockPage(null));
+            framework.Update+=PollStockReview;
+            stockProviders.Push(()=>framework.Update-=PollStockReview);
+            // Publish the version last and remove it first on unload.
+            Getter("ApiVersion",()=>StockIpc.Version);
+            log.Information($"CrossSort IPC v{StockIpc.Version} 已就绪。");
+        }
+        catch(Exception e)
+        {
+            UnregisterStockIpc();
+            log.Warning(e,"CrossSort IPC 注册失败，已停用外部调用。");
+        }
+    }
+    private void UnregisterStockIpc()
+    {
+        ipcRequest=null;
+        while(stockProviders.TryPop(out var unregister))
+        {
+            try{unregister();}
+            catch(Exception e){log.Warning(e,"CrossSort IPC 注销失败。");}
+        }
+    }
+    private bool StockItemExists(uint id)=>id is >19 and <1000000 &&
+        data.GetExcelSheet<Item>().GetRowOrDefault(id) is {} item && !item.Name.IsEmpty && item.Icon!=0;
+
+    private bool OpenStockPage(uint? item)
+    {
+        try
+        {
+            if(IpcBusy || gui.GameUiHidden || item.HasValue && !StockItemExists(item.Value))return false;
+            Open();
+            if(item is {} id){Navigate(6);LookUp(id);}
+            else Navigate(0);
+            return true;
+        }
+        catch(Exception e){log.Warning(e,"CrossSort IPC 打开界面失败。");return false;}
+    }
+    private string StockQuery(string? json,bool submit,uint? item=null)
+    {
+        try
+        {
+            if(!framework.IsInFrameworkUpdateThread)return StockIpc.Error("wrongThread");
+            if(!IpcReady)return StockIpc.Error("notReady");
+            if(IpcConflict || ipcRequest?.Active==true)return StockIpc.Error("busy");
+            StockIpc.Goal[]? goals=item is {} id
+                ?StockItemExists(id)?[new(id,0)]:null
+                :StockIpc.Parse(json,StockItemExists);
+            if(goals==null)return StockIpc.Error("invalidRequest");
+            if(submit)
+            {
+                if(goals.Any(x=>StockIpc.Blocked(settings,x.ItemId)))return StockIpc.Error("blocked");
+                if(BlockingReason()!="" || UnsafeWindow())return StockIpc.Error("busy");
+            }
+            var slots=ReadContents(Bag,140,stackalloc int[Bag.Length],out _,out _);
+            if(slots==null)return StockIpc.Error("notReady");
+            var scope=LookupStores().Where(s=>s.Key!="bag" && Included(s.Key))
+                .Prepend(new("bag","背包",slots,DateTime.Now)).ToArray();
+            bool incomplete=!settings.NoRetainers && !rosterVerified && LookupRoster.Count==0 ||
+                LookupKeys().Append("bird").Any(k=>Included(k) && !scope.Any(s=>s.Key==k));
+            var report=StockIpc.Inspect(goals,settings,scope,incomplete);
+            if(!submit)return report.Reply();
+            var request=new RestockReview(report,character,client.TerritoryType,Environment.TickCount64);
+            string reply=report.Reply(request.Id);
+            ipcRequest=request;
+            return reply;
+        }
+        catch(Exception e)
+        {
+            log.Warning(e,"CrossSort IPC 库存查询失败。");
+            return StockIpc.Error("unavailable");
+        }
+    }
+
+    private void DrawStockReview(RestockReview request)
+    {
+        bool show=true;
+        var report=request.Report;
+        var screen=ImGui.GetIO().DisplaySize;
+        ImGui.SetNextWindowSize(Vector2.Min(screen-new Vector2(12),
+            new Vector2(585,160+Math.Min(12,report.Items.Length)*28)*Scale),ImGuiCond.Always);
+        if(ImGui.Begin("跨仓整理 · 外部补货请求###CrossSortRestock",ref show,
+            ImGuiWindowFlags.NoCollapse|ImGuiWindowFlags.NoResize))
+        {
+            try
+            {
+                ImGui.TextColored(Gold,$"共 {report.Items.Length} 种材料  ·  目标为背包最终数量");
+                ImGui.TextWrapped("确认后按当前范围核对雇员和鸟包，取出可用部分。实际取量可能随库存变化。");
+                if(report.Incomplete)ImGui.TextColored(Amber,"部分仓库未读取，缺口仅供参考。");
+                float height=Math.Max(52*Scale,ImGui.GetContentRegionAvail().Y-ImGui.GetFrameHeightWithSpacing()*2);
+                if(ImGui.BeginTable("##ipc",5,ImGuiTableFlags.RowBg|ImGuiTableFlags.ScrollY,new(0,height)))
+                {
+                    ImGui.TableSetupScrollFreeze(0,1);
+                    ImGui.TableSetupColumn("材料",ImGuiTableColumnFlags.WidthStretch);
+                    foreach(string label in new[]{"目标","背包可用","预计取","仍缺"})
+                        ImGui.TableSetupColumn(label,ImGuiTableColumnFlags.WidthFixed,68*Scale);
+                    ImGui.TableHeadersRow();
+                    foreach(var row in report.Items)
+                    {
+                        ImGui.TableNextRow();ImGui.TableNextColumn();Text(Name(row.ItemId));
+                        if(ImGui.IsItemHovered())ImGui.SetTooltip($"#{row.ItemId}   预计取 NQ {row.TakeNq} / HQ {row.TakeHq}");
+                        ImGui.TableNextColumn();Text(row.Target.ToString());
+                        ImGui.TableNextColumn();Text(row.Bag.ToString());
+                        ImGui.TableNextColumn();Hint((row.TakeHq+row.TakeNq).ToString());
+                        ImGui.TableNextColumn();ImGui.TextColored(row.Short>0?Amber:Aqua,row.Short.ToString());
+                    }
+                    ImGui.EndTable();
+                }
+                if(Button("取消"))show=false;
+                Same();
+                var reason=BlockingReason();
+                if(reason=="" && UnsafeWindow())reason="请先关闭其他物品操作窗口。";
+                if(reason=="")reason=InventoryConflict(false);
+                if(reason!="")ImGui.TextWrapped(reason);
+                else if(Primary("核对并补货") && show)StartStockRequest(request);
+            }
+            finally{ImGui.End();}
+        }
+        else ImGui.End();
+        if(!show)request.Stop();
+    }
+    private void StartStockRequest(RestockReview request)
+    {
+        var batch=request.Confirm(settings,player.ContentId,client.TerritoryType,Environment.TickCount64,
+            !IpcReady || IpcConflict || request!=ipcRequest);
+        if(batch==null)return;
+        var slots=Read(Bag,140);
+        if(slots==null || !Ordered("bag"))
+        {
+            request.Stop();Open();EndTour("背包格位尚未就绪，外部补货已停止。");return;
+        }
+        Remember("bag","背包",slots);
+        BeginNotebook(batch,true);
+        if(!Running && request.Active)request.Stop();
+    }
+}

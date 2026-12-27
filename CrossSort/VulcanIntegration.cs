@@ -93,7 +93,7 @@ public sealed partial class Plugin
     }
     private void QueueNative(IDisposable? entry,object snapshot)
     {
-        if(native!=null || Running || production!=null || order!=null || sortDialog || demo || !client.IsLoggedIn ||
+        if(native!=null || Running || ipcRequest?.Active==true || production!=null || order!=null || sortDialog || demo || !client.IsLoggedIn ||
             character==0 || character!=player.ContentId || entry==null)
         {
             productionResult="已有任务或角色未就绪，未重复启动清单。";return;
@@ -133,6 +133,7 @@ public sealed partial class Plugin
             catch(Exception e)
             {
                 artisanFailed=true;DetachArtisan();
+                artisanIssue=e is InvalidOperationException ? e.Message : "未能接入清单，请在 Dalamud 日志中查看 CrossSort 记录。";
                 log.Warning(e,"CrossSort 未接入 Artisan。保留原生清单行为。");
             }
         }

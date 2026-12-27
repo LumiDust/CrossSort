@@ -18,10 +18,32 @@ public sealed partial class Plugin
         else log.Warning($"CrossSort {container} 等待有效的游戏显示顺序");
     }
     private bool Ordered(string key)=>demo || displayOrders.ContainsKey(key);
+    private static unsafe bool CopySorter(ItemOrderModuleSorter* sorter,Span<SourceSlot> entries)
+    {
+        if(sorter==null || sorter->Items.LongCount!=entries.Length)return false;
+        for(int i=0;i<entries.Length;i++)
+        {
+            var entry=sorter->Items[i].Value;
+            if(entry==null)return false;
+            entries[i]=new(entry->Page,entry->Slot);
+        }
+        return true;
+    }
     private unsafe DisplayOrder? GameOrder(Inv first, ReadOnlySpan<int> lengths,int capacity,out string key)
     {
         key=first==Inv.Inventory1?"bag":"bird";
         var module=ItemOrderModule.Instance();
+        Span<SourceSlot> entries=stackalloc SourceSlot[capacity];
+        if(first==Inv.SaddleBag1)
+        {
+            if(module==null || !SaddleLayout.Complete("bird",capacity))return null;
+            var main=entries[..SaddleLayout.Standard];
+            var extra=entries[SaddleLayout.Standard..];
+            if(!CopySorter(module->SaddleBagSorter,main) ||
+                !extra.IsEmpty && (module->SaddleBagSorter==module->PremiumSaddleBagSorter ||
+                    !CopySorter(module->PremiumSaddleBagSorter,extra)))return null;
+            return SaddleLayout.Order(lengths,entries);
+        }
         ItemOrderModuleSorter* sorter=null;
         if(first==Inv.RetainerPage1)
         {
@@ -31,17 +53,8 @@ public sealed partial class Plugin
             if(module==null || owner==0 || module->ActiveRetainerId!=owner) return null;
             sorter=module->GetActiveRetainerSorter();
         }
-        else if(module!=null)
-            sorter=first==Inv.Inventory1?module->InventorySorter:module->SaddleBagSorter;
-        if(sorter==null || sorter->Items.LongCount!=capacity) return null;
-        Span<SourceSlot> entries=stackalloc SourceSlot[capacity];
-        for(int i=0;i<capacity;i++)
-        {
-            var entry=sorter->Items[i].Value;
-            if(entry==null) return null;
-            entries[i]=new(entry->Page,entry->Slot);
-        }
-        return DisplayOrder.Create(lengths,entries);
+        else if(module!=null)sorter=module->InventorySorter;
+        return CopySorter(sorter,entries)?DisplayOrder.Create(lengths,entries):null;
     }
     private void FocusBagItem(uint id,int physical)
     {

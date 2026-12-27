@@ -25,7 +25,11 @@ TransitTests.Run(Test);
 ShuttleTests.Run(Test);
 PreviewReadTests.Run(Test);
 SupplyTests.Run(Test);
+StockIpcTests.Run(Test);
+AdvisorTests.Run(Test);
 CacheTests.Run(Test);
+RetainerRosterTests.Run(Test);
+LargeInventoryTests.Run(Test);
 WorkspaceTests.Run(Test);
 CabinetWaveTests.Run(Test);
 StorageTests.Run(Test);
@@ -355,11 +359,11 @@ if(args.Length==1)
     var repairAction=sheets.GetExcelSheet<Lumina.Excel.Sheets.GeneralAction>()!.Single(a=>a.Name.ToString()=="修理");
     Test(repairAction.RowId==6,"CN repair window action "+repairAction.RowId);
     var recipes=Formula.Index(sheets.GetExcelSheet<Lumina.Excel.Sheets.Recipe>()!);
-    var pepper=recipes.Values.SelectMany(x=>x).First(x=>items.GetRow(x.Product).Name.ExtractText()=="酿柿子椒");
+    var pepper=recipes.Values.SelectMany(x=>x).First(x=>items.GetRow(x.Product).Name.ToString()=="酿柿子椒");
     var gatherable=sheets.GetExcelSheet<Lumina.Excel.Sheets.GatheringItem>()!.Select(x=>x.Item.RowId).ToHashSet();
     var fishable=sheets.GetExcelSheet<Lumina.Excel.Sheets.FishParameter>()!.Select(x=>x.Item.RowId).ToHashSet();
     Test(pepper.Yield==3 && pepper.Materials.Count==5 && pepper.Materials.Keys.Any(gatherable.Contains) &&
-        fishable.Count>100,"CN GatherBuddy routes for 酿柿子椒 "+string.Join("、",pepper.Materials.Keys.Where(gatherable.Contains).Select(id=>items.GetRow(id).Name.ExtractText())));
+        fishable.Count>100,"CN GatherBuddy routes for 酿柿子椒 "+string.Join("、",pepper.Materials.Keys.Where(gatherable.Contains).Select(id=>items.GetRow(id).Name.ToString())));
     Test(recipes.Count>1000 && recipes.Values.SelectMany(x=>x).All(x=>x.Yield>0 && x.Materials.Keys.All(i=>i>19)),
         $"CN recipes with regular inventory materials for {recipes.Count} products");
     foreach(int cat in new[]{44,46})
@@ -372,7 +376,7 @@ if(args.Length==1)
         new(){{pepper.Product,new(pepper.Id,1)}},pepperBatch);
     var pepperTargets=ProductionPlan.Split(pepperTree,emptyStock,new Options(),gatherable.Contains);
     Test(pepperTree.Error=="" && pepperTree.Crafts[pepper.Product]==10 &&
-        pepperTargets.Gather.Where(p=>items.GetRow(p.Key).Name.ExtractText() is "柿子椒" or "星外洋葱")
+        pepperTargets.Gather.Where(p=>items.GetRow(p.Key).Name.ToString() is "柿子椒" or "星外洋葱")
             .Count(p=>p.Value==20)==2,"CN GatherBuddy batch for 10 酿柿子椒 crafts, both pepper and onion target 20");
     foreach(uint id in consumables)
     {
@@ -381,8 +385,8 @@ if(args.Length==1)
         var tree=SupplyTree.Calculate(emptyStock,requested,recipes);
         if(tree.Error!="" || tree.Crafts[id]!=2 || tree.Needs.Count==0)throw new Exception($"recipe {id} {tree.Error}");
         if(examples.Contains(id.ToString()))
-            Console.WriteLine($"{items.GetRow(id).Name.ExtractText()} ×{source.Yield}  "+string.Join("、",source.Materials.Select(p=>
-                $"{items.GetRow(p.Key).Name.ExtractText()} ×{p.Value}"))+$"  DAG {tree.Formulas.Count}");
+            Console.WriteLine($"{items.GetRow(id).Name.ToString()} ×{source.Yield}  "+string.Join("、",source.Materials.Select(p=>
+                $"{items.GetRow(p.Key).Name.ToString()} ×{p.Value}"))+$"  DAG {tree.Formulas.Count}");
     }
     Test(consumables.Count>100,"real CN consumable trees and yields");
     var sheet=sheets.GetExcelSheet<Lumina.Excel.Sheets.Recipe>()!;
@@ -399,10 +403,10 @@ if(args.Length==1)
     }
     Test(true,"notebook reads CN Recipe by id, separates crystals, checks max craft quantity");
     {
-        var food=consumables.First(id=>items.GetRow(id).Name.ExtractText()=="焦糖爆米花");
+        var food=consumables.First(id=>items.GetRow(id).Name.ToString()=="焦糖爆米花");
         var batch=new RecipeBatch(recipes[food][0],10);
         var needs=batch.DirectNeeds().Needs;
-        var oil=needs.Keys.Single(id=>items.GetRow(id).Name.ExtractText()=="图拉尔玉米油");
+        var oil=needs.Keys.Single(id=>items.GetRow(id).Name.ToString()=="图拉尔玉米油");
         Stack Ingredient(uint id,int n)=>new(id,false,n,999,6);
         var sources=needs.Keys.Where(id=>id!=oil).Select(id=>Ingredient(id,99)).ToArray();
         var stores=new List<Store>{Make("bag",140,Ingredient(oil,3),Ingredient(food,90)),
@@ -923,7 +927,7 @@ if(args.Length==1)
         Test(gear.Result["B"].OfType<Stack>().Count()==3,"subtype affinity also consolidates different gear coffers");
     }
     {
-        var invitations=items.Where(x=>x.Name.ExtractText().Contains("请柬")).ToArray();
+        var invitations=items.Where(x=>x.Name.ToString().Contains("请柬")).ToArray();
         foreach(var invite in invitations)
         {
             var pref=new Options();
@@ -1166,13 +1170,13 @@ if(args.Length==1)
             "after reload all 19 assigned weapons precede 51 dyes, five dyes remain outside saddlebag");
         Test(TransferPlanner.Build(six,preview).Count>0,"six-store restoration can be rehearsed via bag");
     }
-    Test(scale.Name.ExtractText()=="火龙的鳞" && scale.StackSize>=45 && !scale.IsUnique,"CN dragon scale #22599 supports 10+35");
+    Test(scale.Name.ToString()=="火龙的鳞" && scale.StackSize>=45 && !scale.IsUnique,"CN dragon scale #22599 supports 10+35");
     Test(items.Any(item=>item.IsUnique && item.StackSize==1) && !items.GetRow(4552).IsUnique,
         "CN item sheet distinguishes unique items from stackable potions");
     var text=sheets.GetExcelSheet<Lumina.Excel.Sheets.Addon>()??throw new InvalidOperationException("Addon sheet unavailable");
     foreach(uint row in new uint[]{2378,2379,2383})
-        Console.WriteLine($"Addon {row}   {text.GetRow(row).Text.ExtractText()}");
+        Console.WriteLine($"Addon {row}   {text.GetRow(row).Text}");
     string[] names=["金币管理　[现保管金币：100]","道具管理　[现使用栏位：139/175]","让雇员返回"];
-    Test(RetainerTour.MenuIndex(names,text.GetRow(2378).Text.ExtractText())==1 &&
-         RetainerTour.MenuIndex(names,text.GetRow(2383).Text.ExtractText())==2,"live CN sheet labels match simulated menus");
+    Test(RetainerTour.MenuIndex(names,text.GetRow(2378).Text.ToString())==1 &&
+         RetainerTour.MenuIndex(names,text.GetRow(2383).Text.ToString())==2,"live CN sheet labels match simulated menus");
 }

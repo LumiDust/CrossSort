@@ -51,6 +51,9 @@ public sealed partial class Plugin
     {
         bool changed=Interlocked.Exchange(ref inventoryPulse,0)!=0;
         ObserveCabinet(changed);
+        if(!demo && character!=0 && character==player.ContentId && client.IsLoggedIn &&
+           !condition.Any(ConditionFlag.BetweenAreas,ConditionFlag.BetweenAreas51,ConditionFlag.LoggingOut))
+            UpdateBirdCapacity();
         if(Running || demo || character==0 || !client.IsLoggedIn || character!=player.ContentId ||
             condition.Any(ConditionFlag.BetweenAreas,ConditionFlag.BetweenAreas51,ConditionFlag.LoggingOut))
         {
@@ -93,22 +96,20 @@ public sealed partial class Plugin
         }
         if(manual.Key!=key){manual.Clear();manualStatus="";return;}
         var manager=InventoryManager.Instance();
-        if(manager==null || SorterBusy(key)){manual.Observe(now,null);return;}
+        if(manager==null || SorterBusy(key)){manual.Observe(now,null);if(saddle)manualStatus=BirdWaiting;return;}
         foreach(ref var op in manager->PendingOperations)
             if(!op.IsEmpty){manual.Observe(now,null);return;}
-        var slots=saddle?Read(Saddle,70):Read(RetainerPages,175);
-        if(!Ordered(key) || !saddle && (rm->LastSelectedRetainerId.ToString()!=key ||
-            active->RetainerId.ToString()!=key || slots?.Count(x=>x!=null)!=active->ItemCount))
+        var slots=saddle?ReadSaddle():Read(RetainerPages,175);
+        if(!Ordered(key) || !saddle && (!RetainerInventoryOwner(rm,key,name) ||
+            slots?.Count(x=>x!=null)!=active->ItemCount))
             slots=null;
-        if(!manual.Observe(now,slots) || slots==null){manualStatus="正在核对"+name+"的库存";return;}
+        if(!manual.Observe(now,slots) || slots==null){manualStatus=saddle?BirdWaiting:"正在核对"+name+"的库存";return;}
 
-        if(!saddle && roster.GetValueOrDefault(key)!=name)
+        if(!saddle)
         {
-            var names=AvailableNames(rm);
-            if(names.GetValueOrDefault(key)!=name){manual.Clear();return;}
-            roster.Clear();
-            foreach(var entry in names)roster.Add(entry.Key,entry.Value);
-            RememberRoster();dirty=true;
+            var names=ReadRoster(rm);
+            if(names==null || names.GetValueOrDefault(key)!=name){manual.Clear();return;}
+            PublishRoster(names);
         }
         bool update=!stores.TryGetValue(key,out var old) || !old.Slots.SequenceEqual(slots) || old.Name!=name;
         if(!settings.SuggestPreferences || native!=null || sortDialog || !bird && !employee)
@@ -129,7 +130,8 @@ public sealed partial class Plugin
         Remember(key,name,slots,manual.First?DateTime.Now:null);
         if(update || manual.First || manualStatus.StartsWith("正在核对"))
         {
-            manualStatus=$"已同步 {name}    {slots.Count(x=>x!=null)}/{slots.Length} 格    {DateTime.Now:HH:mm:ss}";
+            manualStatus=$"已同步 {name}    {slots.Count(x=>x!=null)}/{slots.Length} 格    {DateTime.Now:HH:mm:ss}"+
+                (saddle?SaddleNotice:"");
             if(update || manual.First)log.Debug("CrossSort 手动存取 "+manualStatus);
         }
         manual.Published();

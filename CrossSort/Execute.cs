@@ -9,7 +9,6 @@ namespace CrossSort;
 public sealed partial class Plugin
 {
     private TransferRun? run;
-    private static readonly Inv[] Saddle=[Inv.SaddleBag1,Inv.SaddleBag2];
     private bool requiresRead;
     private readonly HashSet<uint> sessionLocks=[];
     private Transfer? failedStep;
@@ -53,6 +52,8 @@ public sealed partial class Plugin
     // still has to pass TickBatch's live comparison before the first call.
     private unsafe void BeginTransfers(Stack?[] bag,TransferRun job,bool continueInPlace=false)
     {
+        if(!SaddleLayout.PlanFits(job.Expected,CurrentBirdCapacity()))
+        {EndTour("鸟包可用格数与预览不符，未开始本轮移动。请刷新库存。");return;}
         if(job.Owner!=player.ContentId || job.Owner!=character || job.Zone!=client.TerritoryType ||
            job.Path.Before.Keys.Any(k=>(k=="bag" || !job.UsingPreview || !job.Path.OnDemand) && !Ordered(k)))
         {EndTour("角色、场景或显示格位已改变，请重新读取。");return;}
@@ -146,7 +147,7 @@ public sealed partial class Plugin
         if(job.Current.Key=="bird")
         {
             if(!Visible("InventoryBuddy")){EndTour("鞍囊已关闭。");return;}
-            if((remote=Read(Saddle,70))==null)
+            if((remote=ReadSaddle())==null)
             {RecoverOrStop(job,"鞍囊未加载完整。");return;}
         }
         if(TickBatch(job,now,job.Current.Key,remote))
@@ -167,11 +168,13 @@ public sealed partial class Plugin
     private static unsafe bool Owned(InventoryManager* manager,uint id)=>
         manager->GetInventoryItemCount(id,false,true,true)>0 || manager->GetInventoryItemCount(id,true,true,true)>0;
 
-    private static unsafe bool SorterBusy(string key)
+    private unsafe bool SorterBusy(string key)
     {
         var order=ItemOrderModule.Instance();
         if(order==null || order->InventorySorter==null || order->InventorySorter->SortFunctionIndex!=-1)return true;
         if(key=="bag")return false;
+        if(key=="bird" && (birdCapacity==0 || birdCapacity==SaddleLayout.Expanded &&
+            (order->PremiumSaddleBagSorter==null || order->PremiumSaddleBagSorter->SortFunctionIndex!=-1)))return true;
         var sorter=key=="bird"?order->SaddleBagSorter:order->GetActiveRetainerSorter();
         return sorter==null || sorter->SortFunctionIndex!=-1;
     }
@@ -243,6 +246,9 @@ public sealed partial class Plugin
     private static unsafe int IssueMove(MoveSlots pair)=>InventoryManager.Instance()->MoveItemSlot(
         (InventoryType)pair.From,pair.I,(InventoryType)pair.To,pair.J,true);
 
+    private string DescribeMove(TransferRun job,Transfer move)=>
+        move.Describe(Name,Label,job.Path.Before.GetValueOrDefault("bird")?.Length??0);
+
     private unsafe bool DispatchBatch(TransferRun job,long now,string key)
     {
         if(job.Limit==1 || !job.Current.Moves[job.Index].Ordinary)return false;
@@ -259,12 +265,11 @@ public sealed partial class Plugin
                 if(key is not ("bag" or "bird"))
                 {
                     var rm=RetainerManager.Instance();
-                    var active=rm==null?null:rm->GetActiveRetainer();
-                    if(active==null || active->RetainerId.ToString()!=key || rm->LastSelectedRetainerId!=active->RetainerId ||
+                    if(tour?.Current is not {} row || row.Key!=key || !RetainerInventoryOwner(rm,key,row.Name) ||
                        !condition[ConditionFlag.OccupiedSummoningBell])
                         throw new InvalidOperationException("批量移动时雇员已改变，已停止发送。");
                 }
-                details.Add($"{move.Describe(Name,Label)} #{move.Item.Id} [{pair.From},{pair.I}]→[{pair.To},{pair.J}]");
+                details.Add($"{DescribeMove(job,move)} #{move.Item.Id} [{pair.From},{pair.I}]→[{pair.To},{pair.J}]");
                 job.Trace=$"第 {job.TotalConfirmed+1} 步起  "+string.Join(" | ",details);
                 return IssueMove(pair);
             });
@@ -287,14 +292,16 @@ public sealed partial class Plugin
            condition.Any(ConditionFlag.InCombat,ConditionFlag.BetweenAreas,ConditionFlag.BetweenAreas51,
                ConditionFlag.LoggingOut,ConditionFlag.TradeOpen,ConditionFlag.Unconscious,ConditionFlag.Casting))
             throw new InvalidOperationException("角色、场景或窗口状态改变。");
-        if(key=="bird" && (BellOpen() || Ready("InventoryBuddy")==null || remote==null))
+        if(!SaddleLayout.PlanFits(job.Expected,CurrentBirdCapacity()))
+            throw new InventoryDriftException("鸟包可用格数已变化，请重新读取。");
+        if(key=="bird" && (BellOpen() || Ready("InventoryBuddy")==null || remote==null ||
+            !SaddleLayout.Matches(remote.Length,job.Expected[key].Length)))
             throw new InvalidOperationException("鸟包窗口状态已改变。");
         if(key is not ("bag" or "bird"))
         {
             var rm=RetainerManager.Instance();
-            var active=rm==null?null:rm->GetActiveRetainer();
-            if(!condition[ConditionFlag.OccupiedSummoningBell] || active==null ||
-               active->RetainerId.ToString()!=key || rm->LastSelectedRetainerId!=active->RetainerId ||
+            if(!condition[ConditionFlag.OccupiedSummoningBell] || tour?.Current is not {} row ||
+               row.Key!=key || !RetainerInventoryOwner(rm,key,row.Name) ||
                remote==null || Visible("RetainerList") || Visible("Talk") || Visible("SelectString") ||
                (Ready("InventoryRetainer")==null && Ready("InventoryRetainerLarge")==null))
                 throw new InvalidOperationException("当前雇员身份或物品栏状态改变。");
@@ -315,7 +322,7 @@ public sealed partial class Plugin
             }
         if(job.Pending!=null && now-job.SentAt<job.MinCheckMs)return false;
         var checking=job.Pending ?? job.Current.Moves[job.Index];
-        if((job.PendingCount>1 || checking.Merging || checking.Alignment ||
+        if((key=="bird" || job.PendingCount>1 || checking.Merging || checking.Alignment ||
             checking.Ordinary && (job.Limit>1 || checking.Other==null)) && SorterBusy(key))
         {
             job.ResetObservation();job.ResetMergeDelay();
@@ -356,7 +363,7 @@ public sealed partial class Plugin
                     var expected=job.Expected[store];
                     for(int i=0;i<actual.Length && diff.Count<2;i++)
                         if(actual[i]!=expected[i])
-                            diff.Add($"{Label(store)} 第 {i/35+1} 页 {i%35+1} 格，预计 {Item(expected[i])}，实读 {Item(actual[i])}。");
+                            diff.Add($"{Label(store)} {WorkspaceLayout.SlotLabel(store,actual.Length,i)}，预计 {Item(expected[i])}，实读 {Item(actual[i])}。");
                 }
                 Compare("bag",bag);
                 if(remote!=null)Compare(key,remote);
@@ -371,7 +378,7 @@ public sealed partial class Plugin
                     var pair=ResolvePair(job.Pending);
                     if(job.RetryMerge(bag,remote,pair,now,()=>IssueMove(pair)))
                     {
-                        job.Description=job.Pending.Describe(Name,Label)+"  ·  已自动补发一次，等待核对";
+                        job.Description=DescribeMove(job,job.Pending)+"  ·  已自动补发一次，等待核对";
                         log.Information($"CrossSort 合堆返回 6，库存与格位未变，自动补发结果 {job.Result}。{job.Trace}");
                     }
                 }
@@ -401,7 +408,7 @@ public sealed partial class Plugin
             }
             if(align>0)
                 foreach(var fix in job.Current.Moves.GetRange(job.Index,align))
-                    log.Information("CrossSort 计划归位 "+fix.Describe(Name,Label));
+                    log.Information("CrossSort 计划归位 "+DescribeMove(job,fix));
             if(job.TotalConfirmed%100<count)
                 log.Information($"CrossSort 已核对 {job.TotalConfirmed}/{job.PriorConfirmed+job.Path.Count} 步，批量移动={job.Fast}，用时 {(now-job.StartedAt)/1000.0:F1} 秒。");
             if(job.Index<job.Current.Moves.Count && !chain)return false;
@@ -414,7 +421,7 @@ public sealed partial class Plugin
         }
         var move=job.Current.Moves[job.Index];
         if(move.Remote!=null && move.Remote!=key)throw new InvalidOperationException("计划超出当前仓库。");
-        job.Description=(move.Alignment?"落格修正   ":"")+move.Describe(Name,Label);
+        job.Description=(move.Alignment?"落格修正   ":"")+DescribeMove(job,move);
         if(!move.RowsReady(NativeRow))
         {
             job.ResetMergeDelay();
@@ -450,7 +457,7 @@ public sealed partial class Plugin
         job.Sent(move,now,result,slots);
         if(result!=0)
         {
-            string previous=job.Index>0?job.Current.Moves[job.Index-1].Describe(Name,Label):"本批第一步";
+            string previous=job.Index>0?DescribeMove(job,job.Current.Moves[job.Index-1]):"本批第一步";
             log.Warning($"CrossSort 返回 {result}，等待库存核对。{job.Trace}  上一步 {previous}，间隔 {now-job.LastProgress} ms");
             job.Description+=$"  ·  返回 {result}，正在核对库存";
         }
@@ -468,6 +475,9 @@ public sealed partial class Plugin
 
     private (InventoryType,ushort) Resolve(Cell cell,Stack? expected)
     {
+        if(cell.Key=="bird" && (!SaddleLayout.Matches(birdCapacity,CurrentBirdCapacity()) ||
+            (uint)cell.Slot>=birdCapacity))
+            throw new InventoryDriftException("鸟包容量已变化，请重新读取。");
         var pages=StorePages(cell.Key);
         var loc=displayOrders[cell.Key].PhysicalAt(cell.Slot);
         var container=pages[loc.Page];

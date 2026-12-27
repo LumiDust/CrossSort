@@ -11,6 +11,10 @@ public sealed class ClassRule
     public bool FollowParent {get;set;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool AfterPreset {get;set;}
+    // Rules created from a suggestion must also respect later manual edits,
+    // including for items which weren't owned when the suggestion was made.
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool RespectManual {get;set;}
     // A placement preference only. It never changes classification priority.
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool ReserveSpace {get;set;}
@@ -185,8 +189,17 @@ public sealed partial class Options
     {
         bool builtin=InitialGroups.Nodes.TryGetValue(id,out var node) && node.Match(item,hq);
         if(!Classes.TryGetValue(id,out var rule))return builtin;
-        return rule.Matches(item,hq,builtin,rule.Preset && node!=null) && (rule.Parent==0 ||
-            Classes[rule.Parent].UseChildren && MatchesGroup(rule.Parent,item,hq));
+        if(!rule.Matches(item,hq,builtin,rule.Preset && node!=null))return false;
+        if(id>=1000 && rule.RespectManual)
+        {
+            if(ItemGroups.ContainsKey(item.Id) || ItemHomes.ContainsKey(item.Id) || NoBag.Contains(item.Id) ||
+                Rules.ContainsKey(item.Id) || Handy.Contains(item.Id))return false;
+            var preset=PresetMatch(item,hq);
+            if(preset!=0 && (AvoidStores.ContainsKey(RouteOwner(preset)) ||
+                !rule.AfterPreset && ManualRoute(preset)))return false;
+        }
+        return rule.Parent==0 ||
+            Classes[rule.Parent].UseChildren && MatchesGroup(rule.Parent,item,hq);
     }
     internal int Classify(ItemFacts item,bool hq)
     {
@@ -206,6 +219,8 @@ public sealed partial class Options
         foreach(int id in customIndex??Priority.Where(i=>i>=1000))
         {
             if(!MatchesGroup(id,item,hq))continue;
+            // A suggested primary must not bypass an existing manual overflow group.
+            if(later!=0 && !Classes[later].RespectManual && Classes[id].RespectManual)continue;
             if(!Classes[id].AfterPreset)return id;
             if(later==0)later=id;
         }

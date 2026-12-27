@@ -130,12 +130,106 @@ internal static class CacheTests
         test(Rejected(),"cabinet rejects incomplete file");
     }
 
+    private static void CheckSaddle(Action<bool,string> test)
+    {
+        test(SaddleLayout.Capacity(true,456,456,false)==70 &&
+             SaddleLayout.Capacity(true,456,456,true)==140 &&
+             SaddleLayout.Capacity(false,456,456,true)==0 &&
+             SaddleLayout.Capacity(true,123,456,true)==0 &&
+             SaddleLayout.Capacity(true,0,0,true)==0,
+             "Audit only current loaded character can enable the expanded saddlebag");
+        var physical=Enumerable.Range(0,140).ToArray();
+        SourceSlot[] Slots(int[] indices)=>indices.Select(i=>new SourceSlot(i/35,i%35)).ToArray();
+        var main=physical[..70];
+        var extra=physical[..70];
+        var basic=SaddleLayout.Order([35,35],Slots(main));
+        test(basic!=null && basic.Apply(main).SequenceEqual(main) &&
+            basic.PhysicalAt(69)==new SourceSlot(1,34),"Audit ordinary bird has two 35-slot containers");
+        var invalid=Slots(extra);
+        invalid[69]=invalid[0];
+        test(SaddleLayout.Order([35,35,35,35],Slots(main))==null &&
+            SaddleLayout.Order([35,35,35],[..Slots(main),..Slots(extra)])==null &&
+            SaddleLayout.Order([35,35,34,36],[..Slots(main),..Slots(extra)])==null &&
+            SaddleLayout.Order([35,35,35,35],[..Slots(main),..invalid])==null &&
+            SaddleLayout.Order([35,35,35,35],[..Slots(main),..Slots(physical[70..])])==null &&
+            SaddleLayout.Order([35,35],[..Slots(main),..Slots(extra)])==null &&
+            SaddleLayout.Order([35,35,35,35,35,35],[..Slots(main),..Slots(extra),..Slots(extra)])==null,
+            "Audit reject missing, duplicate, malformed or wrongly based premium pages");
+        var random=new Random(140);
+        bool roundTrip=true;
+        for(int pass=0;pass<200 && roundTrip;pass++)
+        {
+            if(pass>0){random.Shuffle(main);random.Shuffle(extra);}
+            var order=SaddleLayout.Order([35,35,35,35],[..Slots(main),..Slots(extra)]);
+            if(order==null){roundTrip=false;break;}
+            var rendered=order.Apply(physical);
+            roundTrip=physical.All(i=>
+            {
+                int raw=i<70?main[i]:70+extra[i-70];
+                var coordinate=new SourceSlot(raw/35,raw%35);
+                return rendered[i]==raw && order.PhysicalAt(i)==coordinate &&
+                       order.DisplayAt(coordinate)==i && order.DisplayAt(raw)==i;
+            });
+        }
+        test(roundTrip,"Audit 200 independent 70+70 saddlebag display permutations round-trip to the right containers");
+        var gate=new InventoryGate(WindowTarget.ReadBird,1,1,0);
+        var watch=new ManualWatch();
+        var full=new Stack?[140];
+        full[139]=new Stack(201,true,3,999,0);
+        var scope=new Dictionary<string,Stack?[]>{{"bag",new Stack?[140]}};
+        test(SaddleLayout.PlanFits(scope,0),"Audit unrelated transfers require no saddlebag access");
+        scope["bird"]=full;
+        test(SaddleLayout.PlanFits(scope,140) && !SaddleLayout.PlanFits(scope,70) &&
+             !SaddleLayout.PlanFits(scope,0) && !SaddleLayout.PlanFits(scope,210) &&
+             !SaddleLayout.Matches(210,210),
+             "Audit expiry, unavailable state or unknown layouts invalidate planned moves across warehouses");
+        test(gate.Step(50,false,true,true,false,null)==WindowAction.Wait &&
+             gate.Step(100,false,true,true,false,full)==WindowAction.Wait &&
+             gate.Step(250,false,true,true,false,full)==WindowAction.Ready &&
+             watch.Due("bird",0,false) && !watch.Observe(0,full) &&
+             !watch.Observe(50,new Stack?[105]) && !watch.Observe(100,full) && watch.Observe(150,full),
+             "Audit manual and automatic bird reads require complete stable snapshots");
+    }
+
+    private static void CheckRosterCache(string root,Action<bool,string> test)
+    {
+        const ulong owner=7001;
+        var cache=new RetainerCache(root,owner);
+        var now=DateTime.Now;
+        var ids=Enumerable.Range(1,10).Reverse().ToDictionary(i=>i.ToString(),i=>"雇员"+i);
+        for(int n=100;n<170;n++)cache.Save(new Store(n.ToString(),"旧"+n,new Stack?[175],now));
+        foreach(var pair in ids)cache.Save(new Store(pair.Key,pair.Value,new Stack?[175],now));
+        cache.Save(new Store("bird","鸟包",new Stack?[140],now));
+        cache.SaveRoster(ids);
+        var live=new Dictionary<string,Store>();
+        Store[] Read()=>RetainerCache.Lookup(live,cache.Roster,cache.Rows,140,cache.HasRoster || cache.InvalidRoster).ToArray();
+        test(cache.Load()==0 && cache.HasRoster && Read().Select(s=>s.Key).SequenceEqual(ids.Keys.Append("bird")),
+            "Audit load all ten current retainer IDs in order and expanded bird before obsolete snapshots");
+        test(!RetainerCache.LegacyKeys(cache.Rows).Any(),"Audit ambiguous legacy archives require roster refresh");
+        cache.SaveRoster(new(){{"5","改名后"},{"1","雇员1"}});
+        cache.Load();
+        test(Read().Select(x=>x.Name).SequenceEqual(["改名后","雇员1","鸟包"]),
+            "Audit renaming and suspended contracts preserve ID-bound inventory");
+        cache.SaveRoster(new(){{"1","同名"},{"2","同名"}});
+        cache.Load();
+        test(Read().First().Key=="5","Audit duplicate names cannot replace a verified list");
+        cache.SaveRoster(new());
+        cache.Load();
+        test(cache.HasRoster && Read().Single().Key=="bird",
+            "Audit a verified empty roster prevents resurrecting archived retainers");
+        File.WriteAllText(Path.Combine(root,"retainers",owner.ToString(),"roster.json"),"{");
+        test(cache.Load()==1 && cache.InvalidRoster && Read().Single().Key=="bird",
+            "Audit invalid roster cannot revive archived retainers or hide the saddlebag");
+    }
+
     internal static void Run(Action<bool,string> test)
     {
+        CheckSaddle(test);
         string root=Path.Combine(Path.GetTempPath(),"CrossSortCache-"+Guid.NewGuid().ToString("N"));
         try
         {
             TestCabinet(root,test);
+            CheckRosterCache(root,test);
             var now=DateTime.Now.AddDays(-1);
             Stack Oil(int n,bool hq=false)=>new(201,hq,n,999,6);
             Store Ret(string key,params Stack[] content)
@@ -218,11 +312,40 @@ internal static class CacheTests
             try{file.Save(new("14","incomplete",new Stack?[25],now));}catch(InvalidDataException){rejected=true;}
             test(rejected,"reject incomplete retainer snapshot");
             var bird=new Store("bird","陆行鸟鞍囊",new Stack?[70],now);
+            var expanded=bird with{Slots=new Stack?[140]};
+            expanded.Slots[70]=Oil(8,false);
+            expanded.Slots[139]=Oil(22,true);
+            var scan=new BellScan();
+            test(!scan.Accept("bird",expanded.Slots) && scan.Accept("bird",expanded.Slots),
+                "Audit expanded bird must accept two stable 140-slot snapshots");
+            file.Save(expanded);
+            login.Load();
+            test(login.Rows["bird"].Slots is {Length:140} extended &&
+                 extended[70] is {Count:8,Hq:false} && extended[139] is {Count:22,Hq:true},
+                 "Audit extended bird preserves the first and last slots of premium storage");
+            bool ArchivedBird(int capacity)=>RetainerCache.Lookup(live,new Dictionary<string,string>(),
+                login.Rows,capacity).Any(x=>x.Key=="bird");
+            test(ArchivedBird(140) && !ArchivedBird(70) && !ArchivedBird(0),
+                "Audit ignore premium bird cache on expiry or when character state is unavailable");
+            var extraReady=login.Rows["bird"].ForPreview(x=>x with{Limit=999,Group=9});
+            var extraBag=new Store("bag","背包",new Stack?[140],now);
+            var extraGoal=new Dictionary<string,Stack?[]>{{"bag",extraBag.Slots.ToArray()},{"bird",extraReady.Slots.ToArray()}};
+            extraGoal["bag"][0]=extraGoal["bird"][139];
+            extraGoal["bird"][139]=null;
+            var extraPlan=TransferPlanner.Forecast([extraBag,extraReady],new(extraGoal,[]));
+            test(extraPlan.OnDemand && extraPlan.Count==1 &&
+                extraPlan.Visits.Single().Moves.Single().From==new Cell("bird",139),
+                "Audit cached bird move can withdraw from the last premium container");
+            file.Save(bird with{Slots=new Stack?[140]});
+            login.Load();
+            test(ArchivedBird(140) && login.Rows["bird"].Slots.All(x=>x==null),
+                "Audit empty expanded bird persists all 140 slots");
             bird.Slots[69]=Oil(21,true);
             file.Save(bird);
             test(login.Load()==2 && login.Rows["bird"].Slots.Length==70 &&
                  login.Rows["bird"].Slots[69] is {Hq:true,Count:21} && login.Rows["bird"].Cached &&
                  other.Load()==0 && !other.Rows.ContainsKey("bird"),"saddlebag persists across login for this character only");
+            test(ArchivedBird(70) && !ArchivedBird(140),"Audit ordinary bird cache needs refresh after upgrade");
             var all=RetainerCache.Lookup(live,new Dictionary<string,string>(),login.Rows).ToList();
             test(all.Count(s=>s.Key=="bird")==1 && all.Last().Key=="bird" &&
                 all.Any(s=>s.Key=="13"),"no duplicate bird in fallback roster");

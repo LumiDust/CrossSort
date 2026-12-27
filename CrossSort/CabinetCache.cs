@@ -10,6 +10,7 @@ internal sealed class CabinetCache(string directory,ulong owner)
     private string FileName=>Path.Combine(directory,"cabinet",owner+".json");
     private Snapshot? saved;
     private uint[]? candidate;
+    private byte[] observedState=[];
     private long observedAt;
     private bool first=true;
     internal DateTimeOffset? ReadAt=>saved?.ReadAt;
@@ -19,7 +20,11 @@ internal sealed class CabinetCache(string directory,ulong owner)
 
     // This flag is deliberately absent from the serialized snapshot.
     internal bool ReadThisLogin {get;private set;}
-    internal void InvalidateRead()=>ReadThisLogin=false;
+    internal void InvalidateRead()
+    {
+        ReadThisLogin=false;
+        ResetObservation();
+    }
     internal bool CanOpen(GearOrder box)=>ReadThisLogin && box.Leve==null && box.Source.Box && box.Outputs.Length>0 &&
         box.Outputs.All(x=>x.Cabinet!=null && Contains(x.Id)==false);
 
@@ -54,13 +59,19 @@ internal sealed class CabinetCache(string directory,ulong owner)
 
     internal void ResetObservation()
     {
-        first=true;candidate=null;
+        first=true;candidate=null;observedState=[];
     }
+
+    // The byte vector only skips work within an uninterrupted observation.
+    // A reloaded window must pass both reads again, even for identical bytes.
+    internal bool CanReuse(ReadOnlySpan<byte> state,bool open)=>
+        (!open || ReadThisLogin) && !state.IsEmpty && state.SequenceEqual(observedState);
 
     // Two matching reads protect against a partially loaded game window.
     // Ignore an empty vector first seen during teardown.
-    internal bool Observe(uint[] known,uint[] stored,long now,bool open)
+    internal bool Observe(uint[] known,uint[] stored,long now,bool open,ReadOnlySpan<byte> state=default)
     {
+        observedState=[];
         if(candidate==null || !candidate.AsSpan().SequenceEqual(stored))
         {
             if(open || stored.Length!=0 && (saved==null || !stored.AsSpan().SequenceEqual(saved.Stored)))
@@ -73,6 +84,7 @@ internal sealed class CabinetCache(string directory,ulong owner)
         if(first || saved==null || !stored.AsSpan().SequenceEqual(saved.Stored) || !known.AsSpan().SequenceEqual(saved.Known))
             Publish(known,stored);
         if(open)ReadThisLogin=true;
+        observedState=state.ToArray();
         return true;
     }
 

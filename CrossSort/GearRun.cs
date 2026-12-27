@@ -590,7 +590,9 @@ public sealed partial class Plugin
                 return;
             }
             if(!ChangeGear(job,target.OpeningJob))return;
-            if(cabinet && !job.CabinetChecked && !CofferReady(job,now))return;
+            // Only a live-checked cabinet already passed the guard above.
+            // Leve coffers also need the action and inventory to be idle.
+            if((!cabinet || !job.CabinetChecked) && !CofferReady(job,now))return;
             var bag=Read(Bag,140);
             if(bag==null || !Ordered("bag") || SorterBusy("bag"))
             {

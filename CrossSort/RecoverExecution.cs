@@ -62,8 +62,7 @@ public sealed partial class Plugin
                 var rm=RetainerManager.Instance();
                 var active=rm==null || !rm->IsReady?null:rm->GetActiveRetainer();
                 if(!BellOpen() || tour?.Current?.Key!=key || active==null ||
-                   active->RetainerId.ToString()!=key || active->NameString!=tour.Current.Name ||
-                   rm->LastSelectedRetainerId!=active->RetainerId ||
+                   !RetainerInventoryOwner(rm,key,tour.Current.Name) ||
                    (!Visible("InventoryRetainer") && !Visible("InventoryRetainerLarge")))
                 {EndTour("重新规划时雇员身份或窗口发生变化。");return true;}
                 if(!SorterBusy(key))observed=Read(RetainerPages,175);
@@ -72,7 +71,7 @@ public sealed partial class Plugin
             else if(key=="bird")
             {
                 if(BellOpen() || !Visible("InventoryBuddy")){EndTour("重新规划时鸟包已关闭。");return true;}
-                if(!SorterBusy(key))observed=Read(Saddle,70);
+                if(!SorterBusy(key))observed=ReadSaddle();
             }
             else if(BellOpen()?!Visible("RetainerList"):BlockingReason()!="")return true;
 
@@ -102,9 +101,7 @@ public sealed partial class Plugin
             else if(BellOpen())
             {
                 var rm=RetainerManager.Instance();
-                var active=rm==null || !rm->IsReady?null:rm->GetActiveRetainer();
-                if(active==null || active->RetainerId.ToString()!=job.Current.Key ||
-                   rm->LastSelectedRetainerId!=active->RetainerId ||
+                if(!roster.TryGetValue(job.Current.Key,out var name) || !RetainerInventoryOwner(rm,job.Current.Key,name) ||
                    (!Visible("InventoryRetainer") && !Visible("InventoryRetainerLarge")))
                 {EndTour("无法确认中断时的雇员身份。");return true;}
                 if(SorterBusy(job.Current.Key))return true;
@@ -118,7 +115,7 @@ public sealed partial class Plugin
         if(!job.Refreshing && staged.TryGetValue("bird",out var bird))
         {
             if(!Visible("InventoryBuddy") || SorterBusy("bird"))return true;
-            var fresh=Read(Saddle,70);
+            var fresh=ReadSaddle();
             if(fresh==null || !Ordered("bird") || !fresh.SequenceEqual(bird.Slots))
             {EndTour("重新规划时鸟包库存发生变化。");return true;}
         }

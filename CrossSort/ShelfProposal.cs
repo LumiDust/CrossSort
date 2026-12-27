@@ -47,7 +47,7 @@ internal sealed class ShelfProposal
     {
         Picks.Remove(id);Excluded.RemoveWhere(x=>x.Group==id);NeedsAnalysis=true;
     }
-    private void ManualEdits(Options o)
+    internal void ManualEdits(Options o)
     {
         foreach(var (id,key) in Excluded)
             if(o.Classes.ContainsKey(id))o.RemoveFromStore(id,key);

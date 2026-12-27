@@ -1,0 +1,103 @@
+# CrossSort IPC v1
+
+自 CrossSort v1.2.3 起提供，适用于国服 Dalamud API 15。通过 [Dalamud 的 GetIpcSubscriber](https://dalamud.dev/api/Dalamud.Plugin/Interfaces/IDalamudPluginInterface/) 调用，无需引用 CrossSort.dll。接入时请检测接口版本。
+
+## 推荐流程
+
+1. 在制作清单开始前，把相同物品的需求合在一起。传入背包应达到的**总数**。例如需要 99 个、背包已有 35 个，仍传 99，预计补 64 个。
+2. 用 `PlanRestock` 看预计可取量和缺口。只看库存时到这一步就可以结束。此时不会开雇员铃、寻路、取料或修改常用规则。
+3. 玩家选择由 CrossSort 取料时，暂停原插件的开铃、取料、采集和制作动作，再调用一次 `RequestRestock`。返回的 `requestId` 表示已提交确认窗口，物品尚未移动。
+4. 保留请求编号，用 `GetRequestStatus` 查询状态。在 `review` 和 `running` 期间，让 CrossSort 独占本轮库存操作。收到 `fulfilled` 或 `short` 后重新读取实际背包，只为还差的数量安排采集。玩家取消、超时或中断时停止这轮任务，避免自动重提。
+
+## 接口
+
+全部是同步函数，请在 Dalamud 框架更新线程调用。耗时的游戏操作通过确认后的任务执行。可以按 0.5 至 1 秒间隔查状态，避免每帧反复检查库存。
+
+| 完整通道名 | C# 签名 | 作用 |
+| --- | --- | --- |
+| `CrossSort.ApiVersion` | `Func<int>` | 当前返回 1 |
+| `CrossSort.IsBusy` | `Func<bool>` | 角色未就绪、线程不符、有任务或待确认请求时返回 true。提交时还会检查游戏交互状态 |
+| `CrossSort.GetStock` | `Func<uint,string>` | 查询一个基础物品 ID，返回 JSON。此时 target 为 0 |
+| `CrossSort.PlanRestock` | `Func<string,string>` | 输入目标数组 JSON，返回预计补货结果 JSON |
+| `CrossSort.RequestRestock` | `Func<string,string>` | 输入相同的目标数组，成功时返回带 requestId 的预计结果 JSON |
+| `CrossSort.GetRequestStatus` | `Func<string,string>` | 传入 requestId，返回状态文本 |
+| `CrossSort.OpenItem` | `Func<uint,bool>` | 打开「查找与备料」并定位物品，界面无法切换时返回 false |
+| `CrossSort.OpenPreview` | `Func<bool>` | 展开整理预览，不自动开铃或执行整理 |
+
+## 输入和结果
+
+目标数组为 1 至 64 行，总长不超过 8192 个字符。仅接受下列两个大小写精确的整数属性，物品不可重复。使用游戏 Item 表的基础编号，排除水晶栏和带 HQ 偏移的编号。目标范围为 1 至 99999。此接口接收已算好的材料需求，配方展开和水晶检查由调用方完成。
+
+```json
+[{"itemId":4552,"target":99}]
+```
+
+下面是预估结果示例。背包已有 35 个，已知雇员库存可补 60 个，还差 4 个。
+
+```json
+{
+  "ok": true,
+  "requestId": null,
+  "incomplete": false,
+  "items": [{
+    "itemId": 4552, "target": 99, "bag": 35,
+    "takeNq": 40, "takeHq": 20, "short": 4, "blocked": false,
+    "sources": [
+      {"kind":"bag","cached":false,"readAtUtc":"2026-12-27T10:00:00Z","nq":35,"hq":0},
+      {"kind":"retainer","cached":true,"readAtUtc":"2026-12-26T19:00:00Z","nq":40,"hq":20}
+    ]
+  }]
+}
+```
+
+- `sources` 按有此物品的仓库列出实物数量。类型为 `bag`、`bird` 或 `retainer`。多名雇员分行列出，省略角色、雇员名称和 ID、格位与配置。只统计背包和当前范围内的仓库。
+- 背包在调用时读取。远端的 `cached=true` 表示磁盘缓存，`false` 也可能是本次登录较早的快照，时间看 `readAtUtc`。`incomplete=true` 表示雇员名单或部分范围缺少快照。即使快照齐全，也要在取料前实读。
+- `bag` 是符合品质和保护规则的可用数量，可能比实物总数少。`takeNq`、`takeHq` 和 `short` 为预估值。实际结果受库存变化、唯一物品和背包空位影响。
+- `blocked=true` 表示玩家设置了「不放入背包」或关闭补充。提交含这些物品的清单会整单拒绝。调用方可提示玩家调整清单后再提交。
+- 错误示例为 `{"ok":false,"error":"busy"}`。其他错误有 `wrongThread`、`notReady`、`invalidRequest`、`blocked` 和 `unavailable`。失败不会创建新任务。
+
+## 状态
+
+| 状态 | 含义 |
+| --- | --- |
+| `review` | 等待玩家在 CrossSort 内确认，最多 120 秒 |
+| `running` | 已确认，正在核对或取料 |
+| `fulfilled` | 已核对背包，所有目标满足 |
+| `short` | 本轮已结束，仍有材料不足，可能只补到一部分 |
+| `cancelled` / `expired` | 未执行，确认被取消或已过期 |
+| `stopped` | 确认后中断，可能已有物品移动，请复核 |
+| `unknown` | 编号失效、角色未就绪或线程不符。不要据此继续制作 |
+
+仅保留当前角色最近一次受理的请求。受理新请求、切换角色、进入示例或重载插件会让旧编号失效。插件卸载时 IPC 通道也会注销。调用失败时保留玩家清单，等待再次操作。接口不提供自动确认、静默取料或替其他插件停止任务的功能。
+
+## C# 示例
+
+在框架更新线程按玩家操作调用一次下方函数。调用方应在插件卸载、调用抛错或 JSON 解析失败时停止这次联动。
+
+```csharp
+using System.Text.Json;
+using Dalamud.Plugin;
+
+static string? Submit(IDalamudPluginInterface pi)
+{
+    var api = pi.GetIpcSubscriber<int>("CrossSort.ApiVersion");
+    if (!api.HasFunction || api.InvokeFunc() != 1) return null;
+    if (pi.GetIpcSubscriber<bool>("CrossSort.IsBusy").InvokeFunc()) return null;
+
+    string goals = JsonSerializer.Serialize(new[] { new { itemId = 4552u, target = 99 } });
+    var plan = pi.GetIpcSubscriber<string, string>("CrossSort.PlanRestock");
+    using var preview = JsonDocument.Parse(plan.InvokeFunc(goals));
+    var root = preview.RootElement;
+    if (!root.GetProperty("ok").GetBoolean() ||
+        root.GetProperty("items").EnumerateArray().Any(x => x.GetProperty("blocked").GetBoolean()))
+        return null;
+
+    var submit = pi.GetIpcSubscriber<string, string>("CrossSort.RequestRestock");
+    using var result = JsonDocument.Parse(submit.InvokeFunc(goals));
+    var reply = result.RootElement;
+    return reply.GetProperty("ok").GetBoolean() ? reply.GetProperty("requestId").GetString() : null;
+}
+
+static string Poll(IDalamudPluginInterface pi, string requestId) =>
+    pi.GetIpcSubscriber<string, string>("CrossSort.GetRequestStatus").InvokeFunc(requestId);
+```

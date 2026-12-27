@@ -17,8 +17,70 @@ internal static class CabinetWaveTests
     private static GearPiece[] Live(GearOrder o)=>o.Outputs.Select((x,i)=>
         new GearPiece(x.Id,1,o.From.Slot*6+i,false,0,30000,0)).ToArray();
 
+    private static void ReloadCabinet(Action<bool,string> test)
+    {
+        var root=Directory.CreateTempSubdirectory("CrossSortCabinet-");
+        try
+        {
+            var cache=new CabinetCache(root.FullName,123);
+            byte[] state=[1,0];
+            bool Read(long now)=>cache.Observe([10,20],[10],now,true,state);
+            test(!Read(100) && Read(200) && cache.ReadThisLogin && cache.CanReuse(state,true) &&
+                !cache.CanReuse([2,0],true),"cabinet unchanged stable bitmap skips idle scans only");
+            cache.InvalidateRead();
+            test(!cache.CanReuse(state,true) && !cache.CanReuse(state,false) && !cache.ReadThisLogin &&
+                cache.Contains(10)==true && !Read(300) && !cache.ReadThisLogin && !cache.CanReuse(state,true),
+                "cabinet same bitmap after temporary unload starts a fresh observation without an inventory event");
+            test(!Read(369) && !cache.ReadThisLogin && Read(400) && cache.ReadThisLogin && cache.CanReuse(state,true),
+                "cabinet recovered bitmap requires two stable reads before becoming reusable");
+            cache.InvalidateRead();
+            bool first=Read(500);
+            cache.InvalidateRead();
+            test(!first && !Read(600) && !cache.ReadThisLogin && Read(700),
+                "cabinet interruption between samples discards the first sample");
+        }
+        finally{root.Delete(true);}
+    }
+
+    private static void JobSwitches(Action<bool,string> test)
+    {
+        var knight=new GearUse(11,"骑士手套","骑士",new CabinetEntry(1,"套装"),[]);
+        var warrior=new GearUse(12,"战士手套","战士",new CabinetEntry(2,"套装"),[]);
+        var box=new GearAdvice(10,true,true,2,"职业箱",[knight,warrior]);
+        var item=new CrossSort.Stack(box.Id,false,1,1,1,Unique:true);
+        List<Store> scope=[new("bag","背包",[item,null,null],default),new("A","雇员",[item],default)];
+        GearOrder[] Assign(params uint[] targets)=>CabinetCopies.Assign(box,[..targets],scope,new Dictionary<(uint,uint),Cell>());
+        var pair=Assign(warrior.Id,knight.Id);
+        var plan=CabinetBatch.Plan([pair[0]],scope,[],"骑士");
+        List<uint> checkedJobs=[];
+        string OnlyWarrior(GearUse u)
+        {
+            checkedJobs.Add(u.Id);
+            return u==warrior?"":"无套装";
+        }
+        bool blocked=false;
+        try{plan.CheckSwitches(pair[1..],"骑士",OnlyWarrior);}
+        catch(InvalidOperationException ex){blocked=ex.Message.Contains("战士切换到骑士") && ex.Message.Contains("无套装");}
+        test(blocked && checkedJobs.SequenceEqual([warrior.Id,knight.Id]),
+            "cabinet copies reject missing return gearset before consuming first box");
+        checkedJobs.Clear();
+        var localFirst=Assign(knight.Id,warrior.Id);
+        var reordered=CabinetBatch.Plan([localFirst[0]],scope,[],"骑士");
+        reordered.CheckSwitches(localFirst[1..],"骑士",OnlyWarrior);
+        test(checkedJobs.SequenceEqual([warrior.Id]),"cabinet current job first needs no saved set");
+        checkedJobs.Clear();
+        reordered.CheckSwitches(localFirst[1..],"战士",u=>{checkedJobs.Add(u.Id);return "";});
+        test(checkedJobs.SequenceEqual([knight.Id,warrior.Id]),
+            "cabinet confirmation checks switches from the actual current job, not the preview job");
+        checkedJobs.Clear();
+        reordered.CheckSwitches([],"骑士",OnlyWarrior);
+        test(checkedJobs.Count==0,"cabinet plans without a job change need no saved gearset");
+    }
+
     internal static void Run(Action<bool,string> test)
     {
+        ReloadCabinet(test);
+        JobSwitches(test);
         var a=Box(1);var b=Box(2);var c=Box(3);
         var plan=new CabinetBatch([a,b,c],[],null);
         test(plan.EstimateWaves(10).SequenceEqual([1,1,2]) &&
@@ -69,6 +131,12 @@ internal static class CabinetWaveTests
         walking.Received(a,Live(a));
         test(walking.WalkingCandidate(5,"战士")==null && walking.WalkingCandidate(5,"骑士")==walking.Plan.Lines[1],
              "cabinet walking never changes jobs on the move");
+        var leve=new CofferUse();
+        test(!leve.Ready(100,false) && !leve.Ready(1200,false) && leve.Attempts==0 && leve.Ready(1400,true),
+            "coffer guard without cabinet close still waits for idle before first leve use");
+        leve.Sent(1400,100);
+        test(leve.Attempts==1 && !leve.RetryPending && !leve.Retry(9200,100,true,false,true),
+            "coffer guard no replay after an unconfirmed first use");
         var use=new CofferUse();
         use.Closing(100);
         test(!use.Ready(500,true) && !use.Ready(1600,true) && !use.Ready(2000,false) &&

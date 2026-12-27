@@ -13,6 +13,7 @@ namespace CrossSort;
 
 public sealed class Config : IPluginConfiguration
 {
+    public AdvisorSettings Advisor {get;set;}=new();
     public int Version { get; set; } = 1;
     public Dictionary<string, Options> Characters { get; set; } = new();
 }
@@ -41,10 +42,11 @@ public sealed partial class Plugin : IDalamudPlugin
     private RetainerCache? retainerCache;
     private string cacheIssue="";
     private readonly Dictionary<string,long> cacheRetry=new();
-    private IReadOnlyDictionary<string,string> LookupRoster=>roster.Count==0 && retainerCache!=null?retainerCache.Roster:roster;
+    private IReadOnlyDictionary<string,string> LookupRoster=>!rosterVerified && roster.Count==0 && retainerCache!=null?retainerCache.Roster:roster;
+    private bool UseRosterOnly=>rosterVerified || roster.Count!=0 || retainerCache is {HasRoster:true} or {InvalidRoster:true};
     private void RememberRoster()
     {
-        if(retainerCache==null || character!=player.ContentId)return;
+        if(retainerCache==null || character!=player.ContentId || !rosterVerified && roster.Count==0)return;
         InitializeLayout();
         try {retainerCache.SaveRoster(roster);}
         catch(Exception e)
@@ -54,9 +56,11 @@ public sealed partial class Plugin : IDalamudPlugin
         }
     }
     private IEnumerable<Store> LookupStores()=>retainerCache==null?OrderedStores():
-        RetainerCache.Lookup(stores,LookupRoster,retainerCache.Rows);
-    private bool FromDisk(string key)=>!stores.ContainsKey(key) && retainerCache?.Rows.ContainsKey(key)==true;
-    private IEnumerable<string> LookupKeys()=>LookupRoster.Count>0?LookupRoster.Keys:retainerCache?.Rows.Keys.Where(k=>k!="bird")??[];
+        RetainerCache.Lookup(stores,LookupRoster,retainerCache.Rows,birdCapacity,UseRosterOnly);
+    private bool FromDisk(string key)=>!stores.ContainsKey(key) && retainerCache!=null &&
+        retainerCache.Rows.TryGetValue(key,out var cached) && (key!="bird" || SaddleLayout.Matches(cached.Slots.Length,birdCapacity));
+    private IEnumerable<string> LookupKeys()=>UseRosterOnly?LookupRoster.Keys:
+        retainerCache==null?[]:RetainerCache.LegacyKeys(retainerCache.Rows);
     private ulong character;
     private long nextRead;
     private string status = "等待读取角色背包", detail="", error="";
@@ -83,6 +87,7 @@ public sealed partial class Plugin : IDalamudPlugin
             ()=>data.GetExcelSheet<Recipe>(),()=>data.GetExcelSheet<SpecialShop>(),
             e=>log.Warning(e,"CrossSort 部分用途表不可用，使用游戏原生分类"));
         config=pi.GetPluginConfig() as Config ?? new();
+        config.Advisor??=new();
         commands.AddHandler(Command,new CommandInfo((_,args)=>{
             if(native!=null && !args.Trim().Equals("stop",StringComparison.OrdinalIgnoreCase))return;
             switch(args.Trim().ToLowerInvariant())
@@ -107,10 +112,13 @@ public sealed partial class Plugin : IDalamudPlugin
         pi.UiBuilder.OpenMainUi+=Open;
         pi.UiBuilder.OpenConfigUi+=OpenDefaults;
         menu.OnMenuOpened+=OnMenu;
+        RegisterStockIpc();
     }
 
     public void Dispose()
     {
+        ResetAdvisor();advisorHttp.Dispose();
+        UnregisterStockIpc();
         shelfItemReader?.Dispose();
         StopBell();
         EndGear("插件已卸载。");
@@ -218,6 +226,8 @@ public sealed partial class Plugin : IDalamudPlugin
     }
     private void Reset(bool example)
     {
+        ResetAdvisor();
+        ipcRequest=null;
         ClearSuggestion();
         repairReview=null;checkedBagWear=false;cabinetRepairs.Clear();repairNotice="";repairExpanded=false;repairUntil=0;
         EndTour();ResetCabinet();gearPending=null;leveChoices.Clear();levePreview=null;leveConsent=false;bellFault=false;nextBellPoll=0;
@@ -229,7 +239,7 @@ public sealed partial class Plugin : IDalamudPlugin
         gearSelected=0;gearRows=[];gearSnapshot=null;
         ResetNotebook();
         native=null;production=null;proposal=null;productionResult="";probeLinks=!example;
-        demo=example; stores.Clear(); roster.Clear(); manual.Clear();ClearDeposits();bagList=BagList.Favorites;manualStatus="";previewStores.Clear(); displayOrders.Clear();orderState.Clear();
+        demo=example; stores.Clear(); roster.Clear(); rosterVerified=false; manual.Clear();ClearDeposits();bagList=BagList.Favorites;manualStatus="";previewStores.Clear(); displayOrders.Clear();orderState.Clear();
         movingGroup=0;search=favoriteFilter=groupFilter="";changesOnly=false;sortDialog=false;
         selected.Clear();bagSelection.Clear();dropItems=[];editingDeposits=[];editRequested=false;collapseSlot=-1;
         focus=0;section=0;view="bag";page=0;nextRead=0;dirty=true;
@@ -241,6 +251,7 @@ public sealed partial class Plugin : IDalamudPlugin
         CollapseClasses();ResetDepotTree();
         LoadCabinetCache();
         retainerCache=null;cacheIssue="";cacheRetry.Clear();
+        birdCapacity=0;UpdateBirdCapacity();
         if(!example && character!=0)
         {
             try
@@ -275,15 +286,18 @@ public sealed partial class Plugin : IDalamudPlugin
         stores["bag"].Slots[13]=Make(35676,false,1);
         stores["bag"].Slots[14]=Make(20276,false,1);
         stores["bag"].Slots[15]=Make(43278,true,1);
-        stores["bird"]=new("bird","陆行鸟鞍囊",new Stack?[70],time);
+        settings.UseBird=true;
+        stores["bird"]=new("bird","陆行鸟鞍囊",new Stack?[SaddleLayout.Expanded],time);
         stores["bird"].Slots[0]=Make(12117,false,1);
         stores["bird"].Slots[1]=Make(1601,false,1);
         stores["bird"].Slots[2]=Make(5729,false,2);
+        stores["bird"].Slots[SaddleLayout.Standard]=Make(5159,false,4);
+        stores["bird"].Slots[^1]=Make(5111,false,8);
         stores["A"].Slots[0]=Make(4552,true,32);
         stores["C"].Slots[0]=Make(4552,false,75);
         settings.Rules[4552]=new(99,Quality.HqFirst,true,true);
         Select(4552,0);
-        status="示例库存  /  背包 HQ 40、NQ 80，雇员 A 有 HQ 32，雇员 C 有 NQ 75";
+        status="示例库存  /  扩展鸟包 140 格，背包 HQ 40、NQ 80，雇员 A 有 HQ 32，雇员 C 有 NQ 75";
     }
     private bool Visible(string name)
     {
@@ -293,13 +307,29 @@ public sealed partial class Plugin : IDalamudPlugin
     private static readonly Inv[] Bag=[Inv.Inventory1,Inv.Inventory2,Inv.Inventory3,Inv.Inventory4];
     private static readonly Inv[] RetainerPages=[Inv.RetainerPage1,Inv.RetainerPage2,Inv.RetainerPage3,
         Inv.RetainerPage4,Inv.RetainerPage5,Inv.RetainerPage6,Inv.RetainerPage7];
-    private unsafe Stack?[]? Read(Inv[] pages,int expected)
+    private Stack?[]? Read(Inv[] pages,int expected)
     {
-        pagesRead=0; slotsRead=0;
+        Span<int> lengths=stackalloc int[pages.Length];
+        var slots=ReadContents(pages,expected,lengths,out pagesRead,out slotsRead);
+        if(slots==null)return null;
+        var order=GameOrder(pages[0],lengths[..pagesRead],expected,out var key);
+        ReportOrder(key,order);
+        if(order==null)
+        {
+            displayOrders.Remove(key);
+            return slots;
+        }
+        displayOrders[key]=order;
+        return order.Apply(slots);
+    }
+    // Read-only IPC needs quantities, without changing the current display
+    // mapping, preview or the scan progress shown in the main window.
+    private unsafe Stack?[]? ReadContents(Inv[] pages,int expected,Span<int> lengths,out int loaded,out int count)
+    {
+        loaded=0;count=0;
         var manager=InventoryManager.Instance();
         if(manager==null) return null;
         var slots=new Stack?[expected];
-        Span<int> lengths=stackalloc int[pages.Length];
         int n=0;
         foreach(var type in pages)
         {
@@ -316,19 +346,10 @@ public sealed partial class Plugin : IDalamudPlugin
                 }
                 n++;
             }
-            lengths[pagesRead++]=contents.Length; slotsRead=n;
+            lengths[loaded++]=contents.Length;count=n;
             if(n==expected) break;
         }
-        if(n!=expected) return null;
-        var order=GameOrder(pages[0],lengths[..pagesRead],expected,out var key);
-        ReportOrder(key,order);
-        if(order==null)
-        {
-            displayOrders.Remove(key);
-            return slots;
-        }
-        displayOrders[key]=order;
-        return order.Apply(slots);
+        return n==expected?slots:null;
     }
     private void Remember(string key,string name,Stack?[] slots,DateTime? observed=null)
     {
@@ -373,27 +394,17 @@ public sealed partial class Plugin : IDalamudPlugin
         bool openedInventory=Visible("InventoryRetainer") || Visible("InventoryRetainerLarge");
         detail=$"雇员铃 {(bell?"交互中":"未交互")}    雇员列表 {(list?"打开":"关闭")}    雇员物品栏 {(openedInventory?"打开":"关闭")}";
         status=Visible("InventoryBuddy")?manualStatus:"";
-        if(!bell && !list)
+        var manager=RetainerManager.Instance();
+        if(list)
         {
-            if(roster.Count==0)
-            {
-                foreach(var entry in AvailableNames(RetainerManager.Instance())) roster[entry.Key]=entry.Value;
-                if(roster.Count!=0){dirty=true;RememberRoster();}
-            }
+            // A partial or ambiguous list must never replace a good roster.
+            status=Rows(Ready("RetainerList"),manager)==null?"正在核对雇员名单":
+                roster.Count==0?"当前没有可用雇员。":"可直接查看预览或刷新所选库存。";
             return;
         }
-        var manager=RetainerManager.Instance();
-        if(manager==null || !manager->IsReady){ status="正在等候雇员名单";return; }
-        var names=AvailableNames(manager);
-        if(names.Count>0 && (!list || Rows(Ready("RetainerList"),manager)==null) &&
-            (!names.Keys.ToHashSet().SetEquals(roster.Keys) || names.Any(kv=>roster[kv.Key]!=kv.Value)))
-        {
-            roster.Clear();
-            foreach(var entry in names) roster.Add(entry.Key,entry.Value);
-            RememberRoster();
-            dirty=true;
-        }
-        if(list || !bell) {status="可直接查看预览或刷新所选库存。";return;}
+        if(ReadRoster(manager) is {} names)PublishRoster(names);
+        else if(bell){status="正在等候雇员名单";return;}
+        if(!bell)return;
         if(tourFailed && !openedInventory) {status="请返回雇员列表，再重新读取。";return;}
         status=!openedInventory?"手动打开雇员物品栏将自动更新库存":
             manualStatus==""?"正在确认当前雇员身份":manualStatus;

@@ -30,6 +30,9 @@ internal static class WorkspaceTests
                 Math.Abs(prefs.Label+prefs.Control+24-body)<0.01f,$"UI layout {width} settings label and control");
             int stores=WorkspaceLayout.Columns(body,6,132,8);
             int board=WorkspaceLayout.Columns(body,4,210,8);
+            int fullScope=WorkspaceLayout.Columns(body,12,146,6);
+            test(fullScope is >=1 and <=6 && (body-7*(fullScope-1))/fullScope>=146 && 12%fullScope==0,
+                $"UI layout {width} ten retainers plus bag and saddlebag fill balanced rows");
             test(stores==(width<=886?3:6) && (body-7*(stores-1))/stores>=132,
                 $"UI layout {width} store buttons fit without a single orphan");
             test(board==(width<=886?2:4) && (body-7*(board-1))/board>=210,
@@ -65,5 +68,18 @@ internal static class WorkspaceTests
             "UI layout resize across equipment breakpoint");
         test(WorkspaceLayout.Columns(890,0,210,4)==1 && WorkspaceLayout.Columns(890,9,132,8)==5,
             "UI layout no retainers and extra retainers");
+        test(WorkspaceLayout.SlotLabel("bird",140,69)=="普通 2 · 第 35 格" &&
+             WorkspaceLayout.SlotLabel("bird",140,70)=="扩展 1 · 第 1 格" &&
+             WorkspaceLayout.SlotLabel("bird",140,139)=="扩展 2 · 第 35 格" &&
+             WorkspaceLayout.SlotLabel("bird",70,69)=="第 2 页 35 格" &&
+             WorkspaceLayout.SlotLabel("bag",140,139)=="第 4 页 35 格" &&
+             WorkspaceLayout.SlotLabel("10",175,174)=="第 5 页 35 格",
+             "UI lookup and preview use the same tab labels through the last slot");
+        var fromExtra=new Transfer(new("bird",139),new("bag",70),new(4552,false,1,999,6),null);
+        var toMain=new Transfer(new("bag",70),new("bird",69),fromExtra.Item,null);
+        test(fromExtra.Describe(_=>"药水",k=>k).Contains("bird 扩展 2 · 第 35 格 → bag 第 3 页 1 格") &&
+             toMain.Describe(_=>"药水",k=>k,140).Contains("bird 普通 2 · 第 35 格") &&
+             toMain.Describe(_=>"药水",k=>k,70).Contains("bird 第 2 页 35 格"),
+             "Transfer diagnostics agree with preview for both tabs and the normal saddlebag");
     }
 }

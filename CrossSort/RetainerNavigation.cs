@@ -3,6 +3,7 @@ using Dalamud.Memory;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
+using FFXIVClientStructs.FFXIV.Client.UI.Misc;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using Lumina.Excel.Sheets;
 
@@ -28,6 +29,7 @@ public sealed partial class Plugin
 
     private void EndTour(string reason="")
     {
+        if(reason!="")ipcRequest?.Stop();
         if(reason!="")sortChoice.Reset();
         gearPickup=null;
         if(gearJob!=null){EndGear(reason==""?"任务已取消。":reason);return;}
@@ -46,7 +48,7 @@ public sealed partial class Plugin
                 if(run.Path.Transit!=null)
                     reason+="\n请先核对背包里的中转物品。重新开始会保护当时背包中的所有物品。";
                 if(run.PendingCount>1)reason+=$"\n当前批次 {run.PendingCount} 步尚未全部核实，部分物品可能已经移动。";
-                if(failedStep!=null)reason+=$"\n第 {run.TotalConfirmed+1} 步未确认    {failedStep.Describe(Name,Label)}";
+                if(failedStep!=null)reason+=$"\n第 {run.TotalConfirmed+1} 步未确认    {DescribeMove(run,failedStep)}";
                 if(run.ErrorToast!="")reason+=$"\n同期游戏提示    {run.ErrorToast}";
                 foreach(var k in run.Path.Before.Keys.Where(k=>k!="bag"))stores.Remove(k);
                 dirty=true;view="bag";page=0;
@@ -135,6 +137,8 @@ public sealed partial class Plugin
 
     private void PublishTour()
     {
+        if(staged.TryGetValue("bird",out var snapshot) && !SaddleLayout.Matches(snapshot.Slots.Length,CurrentBirdCapacity()))
+        {EndTour("读取期间鸟包可用格数发生变化，请刷新库存。");return;}
         if(run is {Recovery:RecoveryPhase.Reading} recovering)
         {
             tour=null;gate=null;readBird=false;
@@ -153,7 +157,8 @@ public sealed partial class Plugin
             EndTour("库存数据不完整，请重新读取。");return;
         }
         int count=staged.Count-(readBird?1:0);
-        string readSummary= (count>0?$"{count} 名雇员、":"")+(readBird?"鸟包和":"")+"背包";
+        string readSummary= (count>0?$"{count} 名雇员、":"")+
+            (readBird?$"{staged["bird"].Slots.Length} 格鸟包和":"")+"背包"+(readBird?SaddleNotice:"");
         failedStep=null;
         Remember("bag","背包",bag);
         foreach(var s in staged.Values) Remember(s.Key,s.Name,s.Slots,s.Time);
@@ -190,43 +195,73 @@ public sealed partial class Plugin
         return p!=null && p->IsVisible && p->IsReady?p:null;
     }
 
-    private static unsafe Dictionary<string,string> AvailableNames(RetainerManager* manager)
+    private bool rosterVerified;
+    private static unsafe Dictionary<string,string>? ReadRoster(RetainerManager* manager)
     {
-        var names=new Dictionary<string,string>();
-        if(manager==null || !manager->IsReady) return names;
-        foreach(ref readonly var entry in manager->Retainers)
+        if(manager==null || !manager->IsReady)return null;
+        var slots=manager->Retainers;
+        var entries=new RetainerIdentity[slots.Length];
+        for(int i=0;i<slots.Length;i++)
         {
-            if(entry.RetainerId==0 || !entry.Available || string.IsNullOrWhiteSpace(entry.NameString)) continue;
-            names[entry.RetainerId.ToString()]=entry.NameString;
+            ref readonly var entry=ref slots[i];
+            entries[i]=new(entry.RetainerId,entry.RetainerId==0 || !entry.Available?"":entry.NameString,entry.Available);
         }
-        return names;
+        return RetainerRoster.Available(entries,manager->MaxRetainerEntitlement,manager->DisplayOrder);
+    }
+
+    private void PublishRoster(Dictionary<string,string> names,bool displayed=false)
+    {
+        if(rosterVerified && (displayed?roster.SequenceEqual(names):
+            roster.Count==names.Count && names.All(p=>roster.GetValueOrDefault(p.Key)==p.Value)))return;
+        foreach(var key in roster.Keys)
+        {
+            if(!names.TryGetValue(key,out var name))
+            {
+                stores.Remove(key);displayOrders.Remove(key);orderState.Remove(key);
+            }
+            else if(stores.TryGetValue(key,out var store) && store.Name!=name)
+                stores[key]=store with{Name=name};
+        }
+        roster.Clear();
+        foreach(var entry in names)roster.Add(entry.Key,entry.Value);
+        rosterVerified=true;
+        previewRead=null;dirty=true;noteRefresh=0;
+        RememberRoster();
+    }
+
+    // GetActiveRetainer is based on the last selection. The independent
+    // inventory sorter must have switched to that same owner as well.
+    private static unsafe bool RetainerInventoryOwner(RetainerManager* manager,string key,string name)
+    {
+        if(manager==null || !manager->IsReady)return false;
+        var active=manager->GetActiveRetainer();
+        var order=ItemOrderModule.Instance();
+        return active!=null && active->Available && active->RetainerId!=0 &&
+            active->RetainerId.ToString()==key && active->NameString==name &&
+            manager->LastSelectedRetainerId==active->RetainerId && order!=null &&
+            order->ActiveRetainerId==active->RetainerId;
     }
 
     // The list order can differ from the manager's storage order. Read the actual displayed names.
     private unsafe List<RetainerRow>? Rows(AtkUnitBase* list,RetainerManager* manager)
     {
-        var names=AvailableNames(manager);
-        if(names.Count==0 || list==null || list->AtkValues==null) return null;
-        var rows=new List<RetainerRow>();
+        var names=ReadRoster(manager);
+        if(names==null || list==null || list->AtkValues==null) return null;
+        var visible=new List<(string Name,int Index)>();
         var values=list->AtkValuesSpan;
-        for(int i=0;i<10 && 3+i*10+8<values.Length;i++)
+        for(int i=0;i<RetainerRoster.Capacity && 3+i*10+8<values.Length;i++)
         {
             int start=3+i*10;
             ref var label=ref values[start];
             ref var available=ref values[start+8];
             if(available.Type!=AtkValueType.Bool || available.Byte==0) continue;
             if(label.Type is not (AtkValueType.String or AtkValueType.ManagedString or AtkValueType.ConstString)
-               || label.String.Value==null) continue;
+               || label.String.Value==null) return null;
             var display=MemoryHelper.ReadSeStringNullTerminated((nint)label.String.Value).TextValue.Trim();
-            var matches=names.Where(kv=>kv.Value==display).ToArray();
-            if(matches.Length!=1 || rows.Any(x=>x.Key==matches[0].Key)) return null;
-            rows.Add(new(matches[0].Key,display,i));
+            visible.Add((display,i));
         }
-        if(rows.Count!=names.Count) return null;
-        if(!roster.Keys.SequenceEqual(rows.Select(r=>r.Key)))dirty=true;
-        roster.Clear();
-        foreach(var row in rows) roster[row.Key]=row.Name;
-        RememberRoster();
+        var rows=RetainerRoster.Bind(names,visible);
+        if(rows!=null)PublishRoster(rows.ToDictionary(r=>r.Key,r=>r.Name),true);
         return rows;
     }
 
@@ -258,8 +293,8 @@ public sealed partial class Plugin
             entries.Add(MemoryHelper.ReadSeStringNullTerminated((nint)s).TextValue);
         }
         var labels=data.GetExcelSheet<Addon>();
-        return (RetainerTour.MenuIndex(entries,labels.GetRow(2378).Text.ExtractText()),
-                RetainerTour.MenuIndex(entries,labels.GetRow(2383).Text.ExtractText()));
+        return (RetainerTour.MenuIndex(entries,labels.GetRow(2378).Text.ToString()),
+                RetainerTour.MenuIndex(entries,labels.GetRow(2383).Text.ToString()));
     }
 
     private static unsafe void AdvanceGreeting(AtkUnitBase* talk)
@@ -340,10 +375,10 @@ public sealed partial class Plugin
         if(unsafeWindow)
         { EndTour("出现其他操作窗口，已停止读取。请自行处理。");return; }
         var active=manager!=null && manager->IsReady && bell?manager->GetActiveRetainer():null;
-        string? id=active==null || active->RetainerId==0 ? null : active->RetainerId.ToString();
+        string? id=active==null || !active->Available || active->RetainerId==0 ||
+            manager->LastSelectedRetainerId!=active->RetainerId?null:active->RetainerId.ToString();
         if(job.Phase==TourPhase.List && inv && bell && list==null && menu==null && talk==null &&
-            !Moving && id!=null && manager->LastSelectedRetainerId==active->RetainerId &&
-            roster.TryGetValue(id,out var known) && known==active->NameString)
+            !Moving && id!=null && roster.TryGetValue(id,out var known) && RetainerInventoryOwner(manager,id,known))
         {
             var inventoryManager=InventoryManager.Instance();
             var currentAgent=AgentRetainer.Instance();
@@ -363,7 +398,7 @@ public sealed partial class Plugin
         if(bell && job.Phase==TourPhase.Greeting && job.Current!=null && (talk!=null || menu!=null))
         {
             var actors=objects.Where(x=>x.ObjectKind==Dalamud.Game.ClientState.Objects.Enums.ObjectKind.Retainer)
-                .Select(x=>x.Name.TextValue).Distinct().Take(2).ToArray();
+                .Select(x=>x.Name.TextValue).Take(2).ToArray();
             if(actors.Length==1 && actors[0]==job.Current.Name) dialogueOwner=job.Current.Key;
         }
         var rows=list!=null && job.Phase is TourPhase.List or TourPhase.Returning ? Rows(list,manager):null;
@@ -373,10 +408,10 @@ public sealed partial class Plugin
         Stack?[]? snapshot=null;
         bool stable=false;
         if(job.Phase==TourPhase.Inventory && bell && inv && !Visible("RetainerList") &&
-            active!=null && id!=null && id==job.Current?.Key && active->NameString==job.Current.Name)
+            active!=null && id!=null && id==job.Current?.Key && RetainerInventoryOwner(manager,id,job.Current.Name))
         {
             snapshot=Read(RetainerPages,175);
-            if(snapshot==null || manager->LastSelectedRetainerId.ToString()!=id ||
+            if(snapshot==null || !Ordered(id) || !RetainerInventoryOwner(manager,id,job.Current.Name) ||
                snapshot.Count(s=>s!=null)!=active->ItemCount) stableInventory.Clear();
             else stable=stableInventory.Accept(id,snapshot);
             nextTour=now+450;
@@ -386,7 +421,7 @@ public sealed partial class Plugin
         {
             if(executing.Pending!=null || executing.Index!=0 || stable)
             {
-                if(id==null || job.Current?.Key!=id || !inv || !bell || active==null || manager->LastSelectedRetainerId!=active->RetainerId)
+                if(id==null || job.Current?.Key!=id || !inv || !bell || !RetainerInventoryOwner(manager,id,job.Current.Name))
                 { EndTour("雇员库存不可用。");return; }
                 if(snapshot==null){RecoverOrStop(executing,"雇员库存未加载完整。");return;}
                 if(!TickBatch(executing,now,id,snapshot))

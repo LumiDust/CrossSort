@@ -28,6 +28,7 @@ public sealed partial class Options
     // A manual destination is never marked, including in older profiles.
     public Dictionary<int,bool> RecommendedRoutes {get;set;}=[];
     internal bool Recommended(int group)=>RecommendedRoutes.ContainsKey(RouteOwner(group));
+    internal bool ManualRoute(int group)=>HasOverflow(group) || PrimaryOf(group)!="auto" && !Recommended(group);
     internal void ClearRecommendations(string? onlyStore=null)
     {
         foreach(var (id,follow) in RecommendedRoutes.ToArray())

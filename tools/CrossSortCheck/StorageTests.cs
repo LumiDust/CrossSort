@@ -76,6 +76,29 @@ internal static class StorageTests
         p=Quick(stores,o,[pick]);path=Verify(stores,p);
         check(path.HasDeposits && p.Result["bag"][0]==X(1,62,true) &&
             path.Visits.SelectMany(b=>b.Moves).Count(m=>m.Pick!=null)==1,"explicit partial pick retains its remainder and accepts strict backup");
+        foreach(var (quality,preferred) in new[]{(Quality.HqFirst,true),(Quality.NqFirst,false)})
+        {
+            var rules=new Options();
+            rules.SetDestinations(1,["A"]);
+            rules.KeepInBag(1,new(99,quality,Pin:0));
+            List<Store> mixed=[S("bag",X(1,99,!preferred),X(1,99,preferred),null),S("A",null,null)];
+            var gradePlan=Quick(mixed,rules);
+            check(Verify(mixed,gradePlan).Count==0 && gradePlan.Result["bag"].SequenceEqual(mixed[0].Slots),
+                $"{quality} keeps preferred stock without vacating the other grade's pinned slot");
+            mixed=[S("bag",X(1,41,!preferred),X(1,75,!preferred),X(1,82,preferred),null),S("A",null,null)];
+            gradePlan=Quick(mixed,rules);
+            Verify(mixed,gradePlan);
+            check(gradePlan.Result["bag"][0]==X(1,17,!preferred) && gradePlan.Result["bag"][1]==null &&
+                gradePlan.Result["bag"][2]==X(1,82,preferred),
+                $"{quality} fills only the shortfall from the pinned slot before larger stacks of the same grade");
+            rules.KeepInBag(1,new(99,quality));
+            mixed=[S("bag",X(1,99,!preferred),X(1,99,preferred),null),S("A",null,null)];
+            var explicitPick=new DepositPick(0,new(0,0),mixed[0].Slots[0]!,20,"A");
+            gradePlan=Quick(mixed,rules,[explicitPick]);
+            check(Verify(mixed,gradePlan).HasDeposits && gradePlan.Result["bag"][0]==X(1,79,!preferred) &&
+                gradePlan.Result["bag"][1]==X(1,99,preferred) && gradePlan.Result["A"].OfType<Stack>().Single()==X(1,20,!preferred),
+                $"{quality} preserves the explicit deposit remainder without releasing preferred stock");
+        }
         o.Targets[5]=new(7,2);
         stores=[S("bag",X(1,20),null),S("B",null,null)];
         p=Quick(stores,o,recipes:new(){[5]=[new Formula(7,5,1,new(){[1]=4})]});

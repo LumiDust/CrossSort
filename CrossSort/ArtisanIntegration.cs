@@ -6,6 +6,7 @@ public sealed partial class Plugin
 {
     private ArtisanEntry? artisanEntry;
     private bool artisanFailed;
+    private string artisanIssue="";
     private void DetachArtisan()
     {
         try{artisanEntry?.Dispose();}
@@ -16,7 +17,7 @@ public sealed partial class Plugin
     {
         if(!CommandAvailable("/artisan"))
         {
-            DetachArtisan();artisanFailed=false;return;
+            DetachArtisan();artisanFailed=false;artisanIssue="";return;
         }
         if(artisanFailed)return;
         if(artisanEntry!=null)
@@ -31,9 +32,11 @@ public sealed partial class Plugin
         if(active.Length!=1)return;
         if(active[0].GetName().Version!=ArtisanEntry.Supported)
         {
-            artisanFailed=true;log.Warning("CrossSort 当前 Artisan 版本未经验证，保留原生行为。");return;
+            artisanIssue="当前 Artisan 版本未经验证，保留原生行为。";
+            artisanFailed=true;log.Warning("CrossSort "+artisanIssue);return;
         }
         artisanEntry=new(active[0],o=>QueueNative(artisanEntry,o),e=>FailNative(e,"Artisan"));
+        artisanIssue="";
         log.Information($"CrossSort 已接入 Artisan 原生清单开始事件 {ArtisanEntry.Supported}。");
     }
     private NativeStock? ResolveArtisan(NativeList task,StockIndex stock,Func<uint,Formula?> read)

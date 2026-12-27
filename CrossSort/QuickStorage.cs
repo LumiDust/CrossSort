@@ -32,7 +32,10 @@ internal static class QuickStorage
             var quality=keep?.Quality??Quality.Any;
             int need=away?0:Math.Max(keep?.Amount??0,supplies.Needs.GetValueOrDefault(id));
             bool hqFirst=quality==Quality.HqFirst || quality==Quality.Any && bag[group.First()]!.Hq;
-            foreach(int i in group.OrderByDescending(i=>held.Contains(new("bag",i)) || keep?.Pin==i)
+            // Protecting a slot must not consume the quota ahead of the requested grade.
+            bool preferGrade=quality is Quality.HqFirst or Quality.NqFirst;
+            foreach(int i in group.OrderByDescending(i=>preferGrade && bag[i]!.Hq==hqFirst)
+                .ThenByDescending(i=>held.Contains(new("bag",i)) || keep?.Pin==i)
                 .ThenByDescending(i=>bag[i]!.Hq==hqFirst).ThenByDescending(i=>bag[i]!.Count))
             {
                 var item=bag[i]!;

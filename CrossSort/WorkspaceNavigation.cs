@@ -14,7 +14,7 @@ public sealed partial class Plugin
     {
         if(Running || sortDialog)return;
         if(section!=id){ClearDepotSelection();specialDraft=null;routeTrial=null;}
-        if(section==SettingsPage && id!=section){presetReview=null;presetFiles=null;}
+        if(section==SettingsPage && id!=section){presetReview=null;presetFiles=null;LeaveAdvisorSettings();}
         if(id!=section && bellSession.Searching)StopBell();
         if(id!=CabinetPage && repairUntil!=0){repairUntil=0;repairNotice="已取消打开修理。";}
         showWarnings=false;
@@ -163,9 +163,6 @@ public sealed partial class Plugin
         }
         if(section==0)
         {
-            Flow("主动分析");
-            if(Button("主动分析")){RunShelfAnalysis();return true;}
-            if(ImGui.IsItemHovered())ImGui.SetTooltip("用现有库存和细分预设重算分工，查看可加入的特殊分类。不会存取物品。");
             Flow("整理建议");
             if(Button("整理建议")){ChangeBoardTab(2);Navigate(1);return true;}
         }
@@ -176,6 +173,7 @@ public sealed partial class Plugin
             if(Button(label,showWarnings))showWarnings=!showWarnings;
         }
         else showWarnings=false;
+        if(section==0 && AdviceBar())return true;
         return false;
     }
 }

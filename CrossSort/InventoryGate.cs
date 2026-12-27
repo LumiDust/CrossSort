@@ -11,7 +11,7 @@ internal sealed class InventoryGate(WindowTarget target,ulong owner,uint zone,lo
     public readonly ulong Owner=owner;
     public readonly uint Zone=zone;
     public bool Bell=>Target==WindowTarget.Retainers;
-    public string Status=>Bell?"关闭鸟包，等待雇员铃就绪":"打开陆行鸟鞍囊，核对 70 格库存";
+    public string Status=>Bell?"关闭鸟包，等待雇员铃就绪":"打开陆行鸟鞍囊，核对全部可用格位";
     private bool requested;
     private readonly BellScan scan=new();
 

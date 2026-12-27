@@ -10,6 +10,7 @@ public sealed partial class Plugin
 
     private void ProposalActions(ShelfProposal draft)
     {
+        if(adviceRequested || advice!=null){AdvisorActions(draft);return;}
         ImGui.AlignTextToFramePadding();
         int count=draft.SelectedCount,manual=draft.ManualCount;
         ImGui.TextDisabled(draft.Pending?"正在重算所选方案…":count+manual==0?"勾选推荐或拖动分类后即可应用":
@@ -33,6 +34,7 @@ public sealed partial class Plugin
     private void DrawShelfProposal()
     {
         var draft=shelfProposal??=new();
+        if(adviceRequested || advice!=null){DrawAdvisor(draft);return;}
         if(shelfRequested || draft.Pending || !ReferenceEquals(proposalSource,plan))
         {
             var scope=PreviewScope();
@@ -61,9 +63,7 @@ public sealed partial class Plugin
         if(ImGui.IsItemHovered())ImGui.SetTooltip("只取消本次推荐。保留已保存的去向和本次手动调整。");
         string hint=depotSelection.Count>1?$"待拖动 {depotSelection.Count} 组":"勾选采纳 · 拖动改为手动指定";
         Flow(hint);ImGui.TextDisabled(hint);
-        RightButtons("重新分析");
-        if(Button("重新分析")){RunShelfAnalysis();return;}
-        if(ImGui.IsItemHovered())ImGui.SetTooltip("重读背包，保留手动调整和去向未变的勾选。新推荐需另行勾选。");
+        if(AdviceBar())return;
         ImGui.TextWrapped($"第 {analysisSerial} 次 · {data.Analyzed:HH:mm:ss}    "+analysisResult);
         if(quickMode)ImGui.TextDisabled("草案按全面整理估算。仅存背包余量不会调整其他仓库中的物品。");
         if(!data.Forecast)

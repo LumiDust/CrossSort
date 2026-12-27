@@ -31,9 +31,12 @@ internal sealed class ArtisanEntry : IDisposable
             [list,typeof(bool),typeof(Dictionary<uint,int>)])??throw new MissingMethodException("Artisan.ListPlan.Examine");
         ingredient=assembly.GetType("CraftingListHelpers",true)!.GetMethod("GetIngredientRecipe",Static,[typeof(uint),typeof(int)])
             ??throw new MissingMethodException("Artisan.GetIngredientRecipe");
-        if(start.ReturnType!=typeof(bool) || examine.ReturnType.GetProperty("Gaps")==null ||
-            Harmony.GetPatchInfo(start)?.Owners.Contains(Owner)==true)
-            throw new InvalidOperationException("Artisan 清单接口不可用。");
+        if(start.ReturnType!=typeof(bool))
+            throw new InvalidOperationException("Artisan 清单启动接口的返回类型已改变。");
+        if(examine.ReturnType.GetProperty("Gaps")==null)
+            throw new InvalidOperationException("Artisan 清单预检结果缺少材料缺口字段 Gaps。");
+        if(Harmony.GetPatchInfo(start)?.Owners.Contains(Owner)==true)
+            throw new InvalidOperationException("已有 CrossSort 接入 Artisan 清单。请检查是否同时加载了正式版和开发版。");
         this.receive=receive;this.failed=failed;
         harmony.Patch(start,prefix:new HarmonyMethod(prefix));
         current=this;

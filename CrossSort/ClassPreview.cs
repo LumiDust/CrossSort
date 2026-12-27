@@ -18,7 +18,7 @@ public sealed partial class Plugin
             var file=new FileInfo(Path.Combine(pi.AssemblyLocation.DirectoryName!,"BirdWeapons.txt"));
             if(!file.Exists || file.Length>4096)return [];
             return File.ReadLines(file.FullName).Select(line=>uint.TryParse(line.Trim(),out var id)?id:0)
-                .Where(id=>id>0).Distinct().Take(70).ToArray();
+                .Where(id=>id>0).Distinct().Take(SaddleLayout.Expanded).ToArray();
         }
         catch(Exception ex) when(ex is IOException or UnauthorizedAccessException)
         {log.Warning("CrossSort 无法读取可选的鸟包收藏清单。");return [];}

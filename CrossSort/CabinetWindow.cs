@@ -95,6 +95,7 @@ public sealed partial class Plugin
             var inn=batch.Lines.Length==0?null:ChooseInn();
             var trip=PlanTrip(inn==null?[]:[(1,inn.Clerk)]);
             cabinetReview=new(batch,inn,trip,character,Environment.TickCount64,settings.GearPath,run,later.ToArray());
+            CheckCabinetSwitches(cabinetReview);
         }
         catch(Exception ex){cabinetProblem=ex.Message;}
     }
@@ -103,6 +104,9 @@ public sealed partial class Plugin
         review.Trip.Current(client.TerritoryType,settings) && Environment.TickCount64-review.Started<60000 &&
         review.Batch.Lines.Take(review.Batch.CachedBoxes).All(CachedBox) &&
         !review.Batch.Lines.Concat(review.Later).Any(o=>o.Outputs.Any(u=>KnownCabinet(u)==true));
+
+    private void CheckCabinetSwitches(CabinetReview review)=>
+        review.Batch.CheckSwitches(review.Later,CurrentJob(),use=>OpenerBlock(use,switching:true));
 
     private void StartCabinet(CabinetReview review,List<Store> scope)
     {
@@ -124,6 +128,7 @@ public sealed partial class Plugin
                 throw new InvalidOperationException("后续箱子来源已变化，请重新规划。");
             CheckGearStart(o,batch.Lines.Any(p=>p.Item.Id==o.Item.Id && p.From.Key=="bag"));
         }
+        CheckCabinetSwitches(review);
         var all=batch.Lines.Concat(review.Later).ToArray();
         log.Information($"CrossSort 收藏柜计划 · 已选 {cabinetChoices.Count} 种 · 开箱 {all.Count(o=>o.Source.Box)} 个 · 未安排 {batch.Skipped.Length} 项");
         foreach(var o in all.Where(o=>o.Source.Box))
