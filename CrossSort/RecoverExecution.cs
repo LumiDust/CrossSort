@@ -19,7 +19,7 @@ public sealed partial class Plugin
         }
         log.Warning($"CrossSort 自动恢复 {job.Recoveries}，已确认 {job.TotalConfirmed} 步。{reason} {job.Trace}");
         gate=null;readBird=false;planning=null;
-        if(!job.Refreshing){tour=null;staged.Clear();}
+        if(!job.Refreshing && !job.CanResumeHere){tour=null;staged.Clear();}
         StopBell();bellFault=false;
         manual.Clear();stableInventory.Clear();
         nextRecoveryPoll=nextBellPoll=nextTour=0;
@@ -46,11 +46,11 @@ public sealed partial class Plugin
         var manager=InventoryManager.Instance();
         if(manager==null){EndTour("无法核对库存服务。");return true;}
         foreach(ref var op in manager->PendingOperations)
-            if(!op.IsEmpty){job.StableBag(null,now);return true;}
-        if(SorterBusy("bag")){job.StableBag(null,now);return true;}
+            if(!op.IsEmpty){stableInventory.Clear();job.StableBag(null,now);return true;}
+        if(SorterBusy("bag")){stableInventory.Clear();job.StableBag(null,now);return true;}
         var bag=Read(Bag,140);
-        if(bag==null || !Ordered("bag")){job.StableBag(null,now);return true;}
-        if(!job.StableBag(bag,now))return true;
+        if(bag==null || !Ordered("bag")){stableInventory.Clear();job.StableBag(null,now);return true;}
+        if(!job.StableBag(bag,now)){stableInventory.Clear();return true;}
         Stack?[]? observed=null;
         if(job.Refreshing)
         {
@@ -104,9 +104,32 @@ public sealed partial class Plugin
                 if(!roster.TryGetValue(job.Current.Key,out var name) || !RetainerInventoryOwner(rm,job.Current.Key,name) ||
                    (!Visible("InventoryRetainer") && !Visible("InventoryRetainerLarge")))
                 {EndTour("无法确认中断时的雇员身份。");return true;}
-                if(SorterBusy(job.Current.Key))return true;
+                if(SorterBusy(job.Current.Key)){stableInventory.Clear();return true;}
+                if(job.CheckOpenWindow(now) && tour is {Phase:TourPhase.Inventory,Current:{} row} open &&
+                    row.Key==job.Current.Key && row.Name==name && SaddleLayout.PlanFits(job.Expected,CurrentBirdCapacity()))
+                {
+                    if(Visible("RetainerList") || Visible("SelectString") || Visible("Talk") ||
+                       Ready("InventoryRetainer")==null && Ready("InventoryRetainerLarge")==null ||
+                       now-Interlocked.Read(ref lastInventoryChange)<1000)
+                    {stableInventory.Clear();return true;}
+                    var slots=Read(RetainerPages,175);
+                    var active=rm->GetActiveRetainer();
+                    if(slots==null || !Ordered(row.Key) || active==null || !RetainerInventoryOwner(rm,row.Key,name) ||
+                       slots.Count(x=>x!=null)!=active->ItemCount)
+                    {stableInventory.Clear();return true;}
+                    if(!stableInventory.Accept(row.Key,slots))return true;
+                    if(job.TryResumeHere(bag,slots,now))
+                    {
+                        stableInventory.Clear();
+                        open.HoldInventory(now);
+                        nextTour=now+job.PollMs;
+                        log.Information($"CrossSort 原地恢复，{job.Description}，后续逐步核对。");
+                        return true;
+                    }
+                }
             }
             else if(BlockingReason()!="" || bellSession.CoolingDown(now))return true;
+            tour=null;staged.Clear();
             job.BeginReread();
             StartTour();
             return true;

@@ -100,12 +100,10 @@ public sealed partial class Plugin
                 stockQuery="";stockFilter=i;stockPage=0;showAllSupplies=i==2;stockItem=backProduct=0;refreshResults=true;
             }
         }
-        var missing=LookupKeys().Where(k=>!stores.ContainsKey(k) && !FromDisk(k)).Select(Label).ToList();
+        var missing=MissingStock().Select(k=>k=="roster"?"雇员名单":Label(k)).ToList();
         int cached=LookupStores().Count(s=>s.Cached);
         if(cached!=0)ImGui.TextColored(Gold,$"含 {cached} 份本机库存缓存，格位和数量以上次读取为准。执行前需核对。");
         if(cacheIssue!="")ImGui.TextColored(Amber,cacheIssue);
-        if(!settings.NoRetainers && !rosterVerified && !LookupKeys().Any())missing.Add("雇员名单");
-        if(!stores.ContainsKey("bird") && !FromDisk("bird"))missing.Add("鸟包");
         if(missing.Count>0 || requiresRead)
             ImGui.TextColored(Amber,(requiresRead?"需重新读取   ":"")+(missing.Count>0?"未读  "+string.Join("、",missing)+"    ":"")+"下方按钮更新勾选范围，未读不代表没有");
         else Hint("查找包含范围外的已读库存    备料只计算勾选范围    点击仓库格位定位");

@@ -61,6 +61,7 @@
     <Compile Include="../../CrossSort/RetainerTour.cs" Link="RetainerTour.cs"/>
     <Compile Include="../../CrossSort/DisplayOrder.cs" Link="DisplayOrder.cs"/>
     <Compile Include="../../CrossSort/SaddleLayout.cs" Link="SaddleLayout.cs"/>
+    <Compile Include="../../CrossSort/InventoryScope.cs" Link="InventoryScope.cs"/>
     <Compile Include="../../CrossSort/RetainerRoster.cs" Link="RetainerRoster.cs"/>
     <Compile Include="../../CrossSort/Transfers.cs" Link="Transfers.cs"/>
     <Compile Include="../../CrossSort/VisitPlanner.cs" Link="VisitPlanner.cs"/>

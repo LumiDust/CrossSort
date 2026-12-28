@@ -105,6 +105,7 @@ public sealed partial class Plugin
     }
 
     private int preferenceTab;
+    private long diagnosisCopiedUntil;
     private static readonly string[] PreferenceTabs=["整理","寻路与装备","制作备料","窗口与快捷操作","整理预设","高级分类","AI 建议"];
     private bool classicView,advancedRoutes;
     private bool InRoutes=>section==SettingsPage && preferenceTab==5 && advancedRoutes;
@@ -250,6 +251,16 @@ public sealed partial class Plugin
                 Row("示例库存","使用四名虚拟雇员和 140 格扩展鸟包试排，不会移动角色物品。",()=>
                 {
                     if(Button(demo?"返回角色":"试用示例"))Reset(!demo);
+                });
+                Row("库存诊断","复制仓库读取状态和鸟包格数。不含角色名、雇员名或物品明细，不会上传。",()=>
+                {
+                    if(Button(Environment.TickCount64<diagnosisCopiedUntil?"已复制###stockReport":"复制诊断###stockReport"))
+                    {
+                        var bird=new BirdRead(birdSlotsRead,!demo && Visible("InventoryBuddy"),!demo && Ordered("bird"),UnknownSaddlePages);
+                        ImGui.SetClipboardText(InventoryView.Diagnostics(typeof(Plugin).Assembly.GetName().Version,
+                            demo,!settings.NoRetainers,Included,requiresRead,Running,bird));
+                        diagnosisCopiedUntil=Environment.TickCount64+2500;
+                    }
                 });
                 break;
         }

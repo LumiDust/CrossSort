@@ -107,8 +107,7 @@ public sealed partial class Plugin
             if(slots==null)return StockIpc.Error("notReady");
             var scope=LookupStores().Where(s=>s.Key!="bag" && Included(s.Key))
                 .Prepend(new("bag","背包",slots,DateTime.Now)).ToArray();
-            bool incomplete=!settings.NoRetainers && !rosterVerified && LookupRoster.Count==0 ||
-                LookupKeys().Append("bird").Any(k=>Included(k) && !scope.Any(s=>s.Key==k));
+            bool incomplete=requiresRead || MissingStock(freshBag:true).Any();
             var report=StockIpc.Inspect(goals,settings,scope,incomplete);
             if(!submit)return report.Reply();
             var request=new RestockReview(report,character,client.TerritoryType,Environment.TickCount64);

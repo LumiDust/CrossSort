@@ -43,7 +43,10 @@ public sealed partial class Plugin : IDalamudPlugin
     private string cacheIssue="";
     private readonly Dictionary<string,long> cacheRetry=new();
     private IReadOnlyDictionary<string,string> LookupRoster=>!rosterVerified && roster.Count==0 && retainerCache!=null?retainerCache.Roster:roster;
-    private bool UseRosterOnly=>rosterVerified || roster.Count!=0 || retainerCache is {HasRoster:true} or {InvalidRoster:true};
+    private InventoryScope InventoryView=>new(stores,retainerCache?.Rows,LookupRoster,
+        rosterVerified || roster.Count!=0?RosterSource.Live:
+        retainerCache is {InvalidRoster:true}?RosterSource.Invalid:
+        retainerCache is {HasRoster:true}?RosterSource.Cached:RosterSource.Legacy,birdCapacity);
     private void RememberRoster()
     {
         if(retainerCache==null || character!=player.ContentId || !rosterVerified && roster.Count==0)return;
@@ -55,12 +58,11 @@ public sealed partial class Plugin : IDalamudPlugin
             cacheIssue="雇员名单未能保存到本机";
         }
     }
-    private IEnumerable<Store> LookupStores()=>retainerCache==null?OrderedStores():
-        RetainerCache.Lookup(stores,LookupRoster,retainerCache.Rows,birdCapacity,UseRosterOnly);
-    private bool FromDisk(string key)=>!stores.ContainsKey(key) && retainerCache!=null &&
-        retainerCache.Rows.TryGetValue(key,out var cached) && (key!="bird" || SaddleLayout.Matches(cached.Slots.Length,birdCapacity));
-    private IEnumerable<string> LookupKeys()=>UseRosterOnly?LookupRoster.Keys:
-        retainerCache==null?[]:RetainerCache.LegacyKeys(retainerCache.Rows);
+    private IEnumerable<Store> LookupStores()=>InventoryView.Stores();
+    private bool FromDisk(string key)=>InventoryView.Find(key) is {Cached:true};
+    private IEnumerable<string> LookupKeys()=>InventoryView.Keys;
+    private IEnumerable<string> MissingStock(bool liveOnly=false,bool freshBag=false)=>
+        InventoryView.Missing(Included,!settings.NoRetainers,liveOnly,freshBag);
     private ulong character;
     private long nextRead;
     private string status = "等待读取角色背包", detail="", error="";
@@ -251,7 +253,7 @@ public sealed partial class Plugin : IDalamudPlugin
         CollapseClasses();ResetDepotTree();
         LoadCabinetCache();
         retainerCache=null;cacheIssue="";cacheRetry.Clear();
-        birdCapacity=0;UpdateBirdCapacity();
+        birdCapacity=birdSlotsRead=0;diagnosisCopiedUntil=0;UpdateBirdCapacity();
         if(!example && character!=0)
         {
             try

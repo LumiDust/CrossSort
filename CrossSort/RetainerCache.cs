@@ -121,18 +121,4 @@ internal sealed class RetainerCache(string directory,ulong owner)
         return keys.Length<=RetainerRoster.Capacity &&
             keys.Select(k=>archive[k].Name).Distinct(StringComparer.OrdinalIgnoreCase).Count()==keys.Length?keys:[];
     }
-    internal static IEnumerable<Store> Lookup(IReadOnlyDictionary<string,Store> live,
-        IReadOnlyDictionary<string,string> roster,IReadOnlyDictionary<string,Store> archive,int? birdCapacity=null,
-        bool hasRoster=false)
-    {
-        if(live.TryGetValue("bag",out var bag))yield return bag;
-        var keys=hasRoster || roster.Count>0?roster.Keys:LegacyKeys(archive);
-        foreach(var key in keys)
-        {
-            var row=live.GetValueOrDefault(key)??archive.GetValueOrDefault(key);
-            if(row!=null)yield return row with{Name=roster.GetValueOrDefault(key)??row.Name};
-        }
-        if((live.GetValueOrDefault("bird")??archive.GetValueOrDefault("bird")) is {} bird &&
-           (birdCapacity==null || SaddleLayout.Matches(bird.Slots.Length,birdCapacity.Value)))yield return bird;
-    }
 }

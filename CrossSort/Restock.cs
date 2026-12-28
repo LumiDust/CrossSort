@@ -54,6 +54,7 @@ internal static class Restock
         Store bag,IEnumerable<Store> hints,IReadOnlyDictionary<string,Store> verified,
         HashSet<string> available,Dictionary<uint,int>? initialShort=null)
     {
+        verified=InventoryScope.VerifiedSources(verified,available);
         var candidates=hints.Where(s=>available.Contains(s.Key) && !verified.ContainsKey(s.Key)).ToList();
         var known=new StockIndex(verified.Values.Concat(candidates).Prepend(bag),_=>true);
         var request=new Dictionary<(uint Id,bool Hq),int>();

@@ -191,6 +191,51 @@ internal static class CacheTests
              "Audit manual and automatic bird reads require complete stable snapshots");
     }
 
+    private static void CheckInventoryScope(Action<bool,string> test)
+    {
+        Store Row(string key,int count,bool cached=false)=>
+            new(key,"private-name",new Stack?[count],DateTime.Now){Cached=cached};
+        Dictionary<string,string> names=new(){{"secret-key","private-roster"},{"second","another"}};
+        Dictionary<string,Store> live=new(){{"bag",Row("bag",140)},{"second",Row("second",175)}};
+        Dictionary<string,Store> disk=new(){{"secret-key",Row("secret-key",175,true)},{"bird",Row("bird",70,true)}};
+        disk["bird"].Slots[0]=new Stack(798123,false,19,999,6);
+        var scope=new InventoryScope(live,disk,names,RosterSource.Live,140);
+        bool All(string key)=>true;
+        bool Second(string key)=>key=="second";
+        test(!scope.Missing(Second,true,true).Any() && scope.Stores().Count()==3,
+            "Scope excluded retainer and bird do not block readiness or hide searchable rows");
+        test(scope.Missing(All,true).SequenceEqual(["bird"]) &&
+             scope.Missing(All,true,true).SequenceEqual(["secret-key","bird"]),
+            "Scope mismatched saddle capacity and cached retainer are never live stock");
+        var normal=scope with{BirdCapacity=70};
+        test(!normal.Missing(All,true).Any() && normal.Stores().Count()==4 &&
+             normal.Stores(true).Select(x=>x.Key).SequenceEqual(["bag","second"]),
+            "Scope selected archives available for preview but not execution");
+        var cached=normal with{Source=RosterSource.Cached};
+        test(!cached.Missing(All,true).Any() && cached.Missing(Second,true,true).SequenceEqual(["roster"]),
+            "Scope archived roster cannot pass live checks");
+        var legacy=normal with{Source=RosterSource.Legacy};
+        test(legacy.Missing(All,true).SequenceEqual(["roster"]) && legacy.Stores().Any(x=>x.Key=="secret-key") &&
+             !legacy.Missing(Second,false).Any(),"Scope legacy search does not imply a complete roster");
+        var invalid=normal with{Source=RosterSource.Invalid};
+        test(invalid.Missing(All,true).SequenceEqual(["roster"]) && invalid.Stores().Count()==2,
+            "Scope invalid roster cannot reintroduce archived retainers");
+        test(InventoryScope.VerifiedSources(new Dictionary<string,Store>{{"bird",Row("bird",70)},
+            {"second",Row("wrong",175)},{"secret-key",Row("secret-key",174)}},["secret-key","second","bird"],140).Count==0,
+            "Scope reject wrong capacity, identity and partial read across pickup rounds");
+        live.Remove("bag");
+        test(!scope.Missing(Second,true,freshBag:true).Any() && scope.Missing(Second,true).SequenceEqual(["bag"]),
+            "Scope IPC uses the freshly read backpack without changing preview readiness");
+        var report=scope.Diagnostics(new Version(1,2,3),false,true,All,false,false,new(70,true,false,false));
+        test(report.Contains("只读到第一页") && report.Contains("容量 140") && report.Contains("缓存 70 格") &&
+             !report.Contains("private") && !report.Contains("secret-key") && !report.Contains("798123"),
+            "Scope partial bird diagnostic reports progress without names, keys or items");
+        test(new BirdRead(140,true,false,false).Stage(140).Contains("顺序待核对") &&
+             new BirdRead(0,false,false,false).Stage(0).Contains("权限") &&
+             new BirdRead(70,false,true,false).Stage(70).Contains("顺序已核对"),
+            "Scope separate permission, sorter and complete reads");
+    }
+
     private static void CheckRosterCache(string root,Action<bool,string> test)
     {
         const ulong owner=7001;
@@ -202,7 +247,8 @@ internal static class CacheTests
         cache.Save(new Store("bird","鸟包",new Stack?[140],now));
         cache.SaveRoster(ids);
         var live=new Dictionary<string,Store>();
-        Store[] Read()=>RetainerCache.Lookup(live,cache.Roster,cache.Rows,140,cache.HasRoster || cache.InvalidRoster).ToArray();
+        Store[] Read()=>new InventoryScope(live,cache.Rows,cache.Roster,
+            cache.InvalidRoster?RosterSource.Invalid:cache.HasRoster?RosterSource.Cached:RosterSource.Legacy,140).Stores().ToArray();
         test(cache.Load()==0 && cache.HasRoster && Read().Select(s=>s.Key).SequenceEqual(ids.Keys.Append("bird")),
             "Audit load all ten current retainer IDs in order and expanded bird before obsolete snapshots");
         test(!RetainerCache.LegacyKeys(cache.Rows).Any(),"Audit ambiguous legacy archives require roster refresh");
@@ -225,6 +271,7 @@ internal static class CacheTests
     internal static void Run(Action<bool,string> test)
     {
         CheckSaddle(test);
+        CheckInventoryScope(test);
         string root=Path.Combine(Path.GetTempPath(),"CrossSortCache-"+Guid.NewGuid().ToString("N"));
         try
         {
@@ -237,7 +284,8 @@ internal static class CacheTests
                 var a=new Stack?[175];
                 content.CopyTo(a,73);return new(key,"雇员"+key,a,now);
             }
-            var bag=new Store("bag","背包",[Oil(3),null,null,null,null,null],DateTime.Now);
+            var bag=new Store("bag","背包",new Stack?[140],DateTime.Now);
+            bag.Slots[0]=Oil(3);
             var a=Ret("11",Oil(100,true),Oil(2),new Stack(202,false,7,999,6,true));
             var b=Ret("12",Oil(20));
             var empty=Ret("13");
@@ -252,12 +300,14 @@ internal static class CacheTests
             var other=new RetainerCache(root,457);
             test(other.Load()==0 && other.Rows.Count==0,"separate characters cannot see one another's files");
             Dictionary<string,Store> live=new(){{"bag",bag}};
-            var read=RetainerCache.Lookup(live,new Dictionary<string,string>(),login.Rows).ToList();
+            InventoryScope Legacy(int capacity=70)=>new(live,login.Rows,new Dictionary<string,string>(),RosterSource.Legacy,capacity);
+            InventoryScope Listed(IReadOnlyDictionary<string,string> names)=>new(live,login.Rows,names,RosterSource.Live,70);
+            var read=Legacy().Stores().ToList();
             test(read.Count==4 && new StockIndex(read,_=>true).Stock(201)==125,
                 "cached material lookup before retainer roster is loaded");
             var actual=Ret("11",Oil(2,true));
             live["11"]=actual;
-            var visible=RetainerCache.Lookup(live,new Dictionary<string,string>{{"11","新名字"},{"13","三"}},login.Rows).ToList();
+            var visible=Listed(new Dictionary<string,string>{{"11","新名字"},{"13","三"}}).Stores().ToList();
             test(visible.Count==3 && !visible[1].Cached && visible[1].Name=="新名字" &&
                 new StockIndex(visible,_=>true).Stock(201)==5,"live data supersede cached counts, renamed and removed retainers handled");
             var formula=new RecipeBatch(new Formula(1,100,3,new(){{201,2}}),10);
@@ -270,6 +320,11 @@ internal static class CacheTests
             test(Next().SetEquals(["12"]),"stale retainer leads to second source, not repeated verification");
             verified["12"]=b;
             test(Next().Count==0,"second verified source covers remaining demand");
+            var stale=new Dictionary<string,Store>{{"11",Ret("11",Oil(100,true))}};
+            test(Restock.CheckSources(formula,o,bag,read,stale,["12"]).SetEquals(["12"]),
+                "Scope recheck ignores a formerly verified retainer outside the remaining scope");
+            test(Restock.CheckSources(formula,o,bag,read,new Dictionary<string,Store>{{"11",login.Rows["11"]}},allowed)
+                .SetEquals(["11"]),"Scope cached stock never counts as a verified pickup");
             var path=Restock.ForNotebook([bag,actual,b],o,formula,id=>id.ToString(),out var notes);
             test(path.Goal["bag"].OfType<Stack>().Sum(x=>x.Count)==20 && path.Goal["12"][73]?.Count==5 &&
                 notes.Count==0 && path.Goal["11"][73]==null,"take from freshly verified quantities only");
@@ -323,8 +378,7 @@ internal static class CacheTests
             test(login.Rows["bird"].Slots is {Length:140} extended &&
                  extended[70] is {Count:8,Hq:false} && extended[139] is {Count:22,Hq:true},
                  "Audit extended bird preserves the first and last slots of premium storage");
-            bool ArchivedBird(int capacity)=>RetainerCache.Lookup(live,new Dictionary<string,string>(),
-                login.Rows,capacity).Any(x=>x.Key=="bird");
+            bool ArchivedBird(int capacity)=>Legacy(capacity).Stores().Any(x=>x.Key=="bird");
             test(ArchivedBird(140) && !ArchivedBird(70) && !ArchivedBird(0),
                 "Audit ignore premium bird cache on expiry or when character state is unavailable");
             var extraReady=login.Rows["bird"].ForPreview(x=>x with{Limit=999,Group=9});
@@ -346,7 +400,7 @@ internal static class CacheTests
                  login.Rows["bird"].Slots[69] is {Hq:true,Count:21} && login.Rows["bird"].Cached &&
                  other.Load()==0 && !other.Rows.ContainsKey("bird"),"saddlebag persists across login for this character only");
             test(ArchivedBird(70) && !ArchivedBird(140),"Audit ordinary bird cache needs refresh after upgrade");
-            var all=RetainerCache.Lookup(live,new Dictionary<string,string>(),login.Rows).ToList();
+            var all=Legacy().Stores().ToList();
             test(all.Count(s=>s.Key=="bird")==1 && all.Last().Key=="bird" &&
                 all.Any(s=>s.Key=="13"),"no duplicate bird in fallback roster");
             var raw=login.Rows["bird"];
@@ -383,7 +437,7 @@ internal static class CacheTests
                 !resumed.Match(pack.Slots,ready.Slots) && resumed.Current.Moves.Single().Item.Count==8,
                 "replan uses 8 observed HQ instead of 21 cached HQ and retains live verification");
             live["bird"]=bird with{Slots=new Stack?[70]};
-            var active=RetainerCache.Lookup(live,new Dictionary<string,string>{{"11","雇员11"}},login.Rows).ToList();
+            var active=Listed(new Dictionary<string,string>{{"11","雇员11"}}).Stores().ToList();
             test(active.Count==3 && !active.Last().Cached && active.Last().Slots.All(x=>x==null),
                 "live empty saddlebag overrides disk counts");
             file.Save(live["bird"]);login.Load();
@@ -395,7 +449,7 @@ internal static class CacheTests
             test(login.Load()==2 && login.Roster.Keys.SequenceEqual(["13","11","12"]) &&
                 !login.Rows.ContainsKey("12") && login.Roster.ContainsKey("12") && other.Roster.Count==0,
                 "remember roster order and distinguish missing cached stores across logins");
-            test(RetainerCache.Lookup(live,login.Roster,login.Rows).Select(x=>x.Key).SequenceEqual(["bag","13","11","bird"]),
+            test(Listed(login.Roster).Stores().Select(x=>x.Key).SequenceEqual(["bag","13","11","bird"]),
                 "archived roster orders preview and leaves missing employee unknown");
             var watch=new ManualWatch();
             test(!watch.Due(null,0,true) && watch.Due("11",10,false) && !watch.Observe(10,a.Slots) &&

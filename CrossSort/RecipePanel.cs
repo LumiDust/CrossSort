@@ -30,7 +30,7 @@ public sealed partial class Plugin
     {
         internal long Started {get;}=Environment.TickCount64;
         internal Dictionary<uint,int> EstimatedShort {get;}=new();
-        internal Dictionary<string,Store> Verified {get;}=new();
+        internal Dictionary<string,Store> Verified {get;set;}=new();
         internal HashSet<string>? Check {get;set;}
     }
     private NoteRequest? pendingNote;
@@ -51,7 +51,7 @@ public sealed partial class Plugin
            previewRead==null || Environment.TickCount64-previewRead.At>PreviewRead.Minutes*60000 ||
            Scope().Any(s=>!previewRead.Keys.Contains(s.Key)))
         {
-            if(refill && stores.TryGetValue("bag",out var bag) && (LookupKeys().Any() || settings.NoRetainers))
+            if(refill && InventoryView.Find("bag") is {} bag && (settings.NoRetainers || InventoryView.HasRoster && LookupKeys().Any()))
             {
                 request.Check=NextChecks(request,bag);
                 if(request.Check.Count==0){FinishNotebook("当前没有可取材料。");return;}
@@ -65,9 +65,10 @@ public sealed partial class Plugin
     {
         var available=LookupKeys().Where(Included).ToHashSet();
         if(Included("bird"))available.Add("bird");
-        var batch=PickupBatch(request,LookupStores().Where(s=>s.Key!="bag" && !request.Verified.ContainsKey(s.Key))
-            .Concat(request.Verified.Values).Prepend(bag));
-        return Restock.CheckSources(batch,settings,bag,LookupStores(),request.Verified,available,request.EstimatedShort);
+        request.Verified=InventoryScope.VerifiedSources(request.Verified,available,birdCapacity);
+        var hints=LookupStores().Where(s=>available.Contains(s.Key) && !request.Verified.ContainsKey(s.Key)).ToList();
+        var batch=PickupBatch(request,hints.Concat(request.Verified.Values).Prepend(bag));
+        return Restock.CheckSources(batch,settings,bag,hints,request.Verified,available,request.EstimatedShort);
     }
     private RecipeBatch PickupBatch(NoteRequest request,IEnumerable<Store> scope)
     {
@@ -91,7 +92,7 @@ public sealed partial class Plugin
             Remember(key,store.Name,store.Slots,store.Time);
             request.Verified[key]=store;
         }
-        if(NextChecks(request,bag).Count!=0)return false;
+        if(NextChecks(request,bag).Count!=0 || request.Verified.Count!=staged.Count)return false;
         var source=staged.Values.Prepend(bag).ToList();
         var batch=PickupBatch(request,source);
         var path=Restock.ForNotebook(source,settings,batch,Name,out _);

@@ -14,7 +14,7 @@ public sealed partial class Plugin
     private readonly HashSet<uint> selected=new();
     private static readonly string[] Grades=["不限品质","只留 HQ","HQ 优先","只留 NQ","NQ 优先"];
     private float Scale=>ImGuiHelpers.GlobalScale;
-    private List<Store> Scope()=>OrderedStores().Where(s=>Included(s.Key)).ToList();
+    private List<Store> Scope()=>InventoryView.Stores(liveOnly:true).Where(s=>Included(s.Key)).ToList();
     private string Label(string key)=>key switch {"bag"=>"背包","bird"=>"陆行鸟鞍囊","auto"=>"同类集中",_=>LookupRoster.GetValueOrDefault(key)??retainerCache?.Rows.GetValueOrDefault(key)?.Name??"未读取的雇员"};
     private void Select(uint id,int slot,bool multi=false)
     {

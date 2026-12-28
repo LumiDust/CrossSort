@@ -16,6 +16,33 @@ internal static class PreviewReadTests
             ["bag"]=[Item(7,10),null,null,null],["A"]=[null,null],["B"]=[Item(42) with{Locked=true},null],
             ["C"]=[null,null],["D"]=[null,null],["bird"]=[null,null]};
         var target=Schedule.Copy(original);
+        var independent=Schedule.Copy(original);
+        independent["bag"][1]=Item(11);
+        var directed=Schedule.Copy(independent);
+        var sendA=new Transfer(new("bag",0),new("A",0),Item(7,10),null);
+        var sendC=new Transfer(new("bag",1),new("C",0),Item(11),null);
+        sendA.Apply(directed);sendC.Apply(directed);
+        var pair=new Schedule(independent,directed,[new("A",[sendA]),new("C",[sendC])],2){WarehouseSort=true};
+        var reordered=TransferRun.PreferOpenRetainer(pair,"C");
+        test(reordered.FirstRetainer=="C" && pair.FirstRetainer=="A" && reordered.Visits[1].Key=="A",
+            "ResumeCase keep the open retainer ahead of independent deliveries");
+        var dependent=Schedule.Copy(directed);
+        var takeA=new Transfer(new("A",0),new("bag",0),Item(7,10),null);
+        var storeD=new Transfer(new("bag",0),new("D",0),Item(7,10),null);
+        takeA.Apply(dependent);storeD.Apply(dependent);
+        var relay=new Schedule(directed,dependent,[new("A",[takeA]),new("D",[storeD])],3){WarehouseSort=true};
+        test(TransferRun.PreferOpenRetainer(relay,"D")==relay,
+            "ResumeCase never reorder a deposit ahead of its pickup");
+        var chains=Schedule.Copy(directed);
+        var takeC=new Transfer(new("C",0),new("bag",0),Item(11),null);
+        var storeB=new Transfer(new("bag",0),new("B",1),Item(11),null);
+        foreach(var op in new[]{takeA,storeD,takeC,storeB})op.Apply(chains);
+        var joined=relay with{Goal=chains,Visits=[..relay.Visits,new("C",[takeC]),new("B",[storeB])],
+            Transit=new TransitBag(directed["bag"])};
+        var rotated=TransferRun.PreferOpenRetainer(joined,"C");
+        test(rotated.Visits.Select(v=>v.Key).SequenceEqual(["C","B","A","D"]) &&
+            rotated.Transit!.Verify(rotated).Count==4,
+            "ResumeCase rotate complete relays sharing the same transit slot to keep the current window");
         target["A"][0]=target["bag"][0];target["bag"][0]=null;
         var path=TransferPlanner.Build(Stores(original),new(target,[]));
         var bell=new TransferRun(path with{OnDemand=true},100,2){UsingPreview=true,Executing=true,AutoRecover=false};

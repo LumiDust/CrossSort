@@ -37,33 +37,70 @@ internal static class LargeInventoryTests
         return live;
     }
 
-    private static void Transit(Action<bool,string> test)
+    private static void Transit(Action<bool,string> test,int retainers,int free,int saddle)
     {
-        var scope=FullScope(5);
+        var scope=FullScope(free);
+        scope.RemoveRange(retainers+1,10-retainers);
+        scope[^1]=scope[^1] with{Slots=scope[^1].Slots[..saddle]};
         var expected=scope.ToDictionary(s=>s.Key,s=>s.Slots.ToArray());
         void Swap(int a,int i,int b,int j)
         {
             var x=scope[a].Slots;var y=scope[b].Slots;
             (x[i],y[j])=(y[j],x[i]);
         }
-        for(int n=1;n<=9;n+=2)
+        for(int n=1;n<retainers;n+=2)
             for(int slot=168;slot<174;slot++)Swap(n,slot,n+1,slot);
-        Swap(1,174,11,70);
-        Swap(10,174,11,139);
+        Swap(1,174,retainers+1,saddle-70);
+        Swap(retainers,174,retainers+1,saddle-1);
         var preview=scope.Select(s=>s.Key=="bag"?s:(s with{Cached=true}).ForPreview(x=>x)).ToList();
         var options=Routes();options.TransitOnly=true;
         var plan=Planner.Build(preview,options,Name);
         var path=TransferPlanner.Forecast(preview,plan);
         var live=Replay(path);
-        test(plan.Warnings.Count==0 && path is {OnDemand:true,Transit:not null,MinimumFree:>=0 and <5} &&
+        string label=$"Transit {retainers} retainers, {free} free, saddle {saddle}";
+        int visitLimit=retainers/2*(free==5?5:3);
+        int birdLimit=free==5?2:1;
+        test(plan.Warnings.Count==0 && path is {OnDemand:true,Transit:not null,MinimumFree:>=0} && path.MinimumFree<free &&
+            path.RetainerVisits<=visitLimit && path.Visits.Count(v=>v.Key=="bird")<=birdLimit &&
+            path.Count<=retainers*12+8 &&
             path.Visits.Select(v=>v.Key).ToHashSet().IsSupersetOf(scope.Skip(1).Select(s=>s.Key)) &&
             expected.All(p=>live[p.Key].SequenceEqual(p.Value)),
-            "ten full retainers + expanded saddle: five transit slots restore every stack and the original bag");
+            $"{label}: restored original layout, visits {path.RetainerVisits}, bird {path.Visits.Count(v=>v.Key=="bird")}, moves {path.Count}");
+        if(retainers!=10 || free!=5 || saddle!=140)return;
         var invalid=preview.Select(s=>s.Key=="bird"?s with{Slots=s.Slots[..139]}:s).ToList();
         bool rejected=false;
         try{TransferPlanner.Forecast(invalid,plan);}
         catch(InvalidOperationException e){rejected=e.Message.Contains("缓存不完整");}
         test(rejected,"ten retainers: reject a cached saddle missing the last premium slot");
+    }
+
+    private static void MixedTransit(Action<bool,string> test,int retainers,int free,bool hub)
+    {
+        var scope=FullScope(free).Take(retainers+1).ToList();
+        var expected=scope.ToDictionary(s=>s.Key,s=>s.Slots.ToArray());
+        for(int i=1;i<=retainers;i++)
+        {
+            if(hub)
+            {
+                if(i==retainers)break;
+                var a=scope[retainers].Slots;
+                var b=scope[i].Slots;
+                (a[i],b[0])=(b[0],a[i]);
+            }
+            else
+            {
+                for(int j=0;j<3;j++)scope[i].Slots[j]=expected[Key(i%retainers+1)][j];
+            }
+        }
+        var options=Routes();options.TransitOnly=true;
+        var plan=Planner.Build(scope,options,Name);
+        var path=TransferPlanner.Forecast(scope,plan);
+        var live=Replay(path);
+        int visitLimit=hub && retainers==10 && free==5?13:retainers+1;
+        test(plan.Warnings.Count==0 && path.Transit!=null && path.RetainerVisits<=visitLimit &&
+            path.Count<=(hub?(retainers-1)*4:retainers*6) &&
+            expected.All(p=>live[p.Key].SequenceEqual(p.Value)),
+            $"BENCH {(hub?"hub":"ring")} {retainers} retainers, {free} free: visits {path.RetainerVisits}, moves {path.Count}");
     }
 
     private static void RestockAndDeposit(Action<bool,string> test)
@@ -97,7 +134,14 @@ internal static class LargeInventoryTests
 
     internal static void Run(Action<bool,string> test)
     {
-        Transit(test);
+        foreach(int retainers in new[]{4,10})
+        foreach(int free in new[]{5,20})
+        foreach(int saddle in new[]{70,140})
+            Transit(test,retainers,free,saddle);
         RestockAndDeposit(test);
+        foreach(int retainers in new[]{4,10})
+        foreach(int free in new[]{5,20})
+        foreach(bool hub in new[]{true,false})
+            MixedTransit(test,retainers,free,hub);
     }
 }

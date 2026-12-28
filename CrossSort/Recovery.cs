@@ -83,6 +83,59 @@ internal sealed partial class TransferRun
         return now-stableAt>=600;
     }
 
+    // A timed-out batch can finish after the deadline. Keep this window
+    // only if the two inventories exactly match a subset of its commands.
+    internal bool CanResumeHere=>Recovery==RecoveryPhase.Settling && Drift==PreviewDrift.None &&
+        !Done && Current.Key is not ("bag" or "bird") && Pending is {Ordinary:true} &&
+        Result==0 && ErrorToast=="" && !Retried && AlignmentCount==0 &&
+        !Path.HasDeposits && Path.GearIds==null && Path.Merge==null && RestockIds==null;
+
+    // Leave time for the ordinary reread path if the open window never
+    // supplies two stable snapshots. The caller still waits for an idle queue.
+    internal bool CheckOpenWindow(long now)=>CanResumeHere && Expired(now) && now-RecoverySince<5000;
+
+    internal bool TryResumeHere(Stack?[] bag,Stack?[] remote,long now)
+    {
+        if(!CheckOpenWindow(now) || !StableBag(bag,now) ||
+           Expected["bag"].Length!=bag.Length || Expected[Current.Key].Length!=remote.Length)return false;
+        var snapshot=new Dictionary<string,Stack?[]>
+        {
+            ["bag"]=Expected["bag"].ToArray(),[Current.Key]=Expected[Current.Key].ToArray()
+        };
+        var landed=new List<Transfer>();
+        var remaining=new List<Transfer>();
+        Stack? Observed(Cell c)=>(c.Key=="bag"?bag:remote)[c.Slot];
+        for(int i=0;i<PendingCount;i++)
+        {
+            var op=Current.Moves[Index+i];
+            if(!op.Ordinary || op.Remote!=null && op.Remote!=Current.Key)return false;
+            var a=op.From;var b=op.To;
+            if(Observed(a)==op.Item && Observed(b)==op.Other)
+            {
+                snapshot[a.Key][a.Slot]=op.Item;
+                snapshot[b.Key][b.Slot]=op.Other;
+                remaining.Add(op);
+            }
+            else landed.Add(op);
+        }
+        if(landed.Count==0 || !bag.SequenceEqual(snapshot["bag"]) ||
+           !remote.SequenceEqual(snapshot[Current.Key]))return false;
+        // TryBatch submits pairwise independent moves. A stable partition
+        // preserves the original order of all outstanding work.
+        Current.Moves.RemoveRange(Index,PendingCount);
+        Current.Moves.InsertRange(Index,remaining);
+        Current.Moves.InsertRange(Index,landed);
+        Expected["bag"]=snapshot["bag"];
+        Expected[Current.Key]=snapshot[Current.Key];
+        if(PendingCount>1){Batches++;BatchedMoves+=landed.Count;}
+        Index+=landed.Count;Completed+=landed.Count;
+        Pending=null;PendingCount=0;Trace="";fastPending=DataWaiting=false;original=null;
+        ResetObservation();ResetMergeDelay();
+        Width=1;LastProgress=now;Recovery=RecoveryPhase.None;Executing=true;
+        Description=$"当前雇员已核实 {landed.Count} 步，本批剩余 {remaining.Count} 步";
+        return true;
+    }
+
     public void BeginReread()
     {
         Recovery=RecoveryPhase.Reading;
@@ -211,7 +264,47 @@ internal sealed partial class TransferRun
         if(OnlyRetainer is {} only && next.Visits.Any(v=>v.Key!=only ||
             v.Moves.Any(m=>m.From.Key!=only || m.To.Key!=only || m.Merging || m.Split!=0)))
             throw new InvalidOperationException("剩余步骤超出单仓换位范围。");
+        if(Refreshing && Drift==PreviewDrift.Visit && !Path.HasDeposits && RestockIds==null)
+            next=PreferOpenRetainer(next,ObservedKey);
         return next with{OnDemand=Refreshing,HasDeposits=Path.HasDeposits || next.HasDeposits};
+    }
+
+    // A fresh plan can pick a different first retainer even when the open
+    // one has independent work. Stay within this bell session and rehearse
+    // every slot before allowing Rebind to reuse the current window.
+    internal static Schedule PreferOpenRetainer(Schedule path,string open)
+    {
+        if(!path.WarehouseSort || path.Quick || path.HasDeposits || path.GearIds!=null ||
+           path.Merge!=null || open is "bag" or "bird")return path;
+        int start=path.Visits.FindIndex(v=>v.Key==open);
+        int end=path.Visits.TakeWhile(v=>v.Key is not ("bag" or "bird")).Count();
+        if(start<=0 || start>=end)return path;
+        // Try just the open visit, then the whole remaining bell segment
+        // (two independent cycles may share the same transit cells).
+        foreach(int length in new[]{1,end-start}.Distinct())
+        {
+            var visits=new List<Batch>(path.Visits);
+            var block=visits.GetRange(start,length);
+            visits.RemoveRange(start,length);
+            visits.InsertRange(0,block);
+            var live=Schedule.Copy(path.Before);
+            int minimum=live["bag"].Count(x=>x==null);
+            try
+            {
+                foreach(var visit in visits)
+                foreach(var move in visit.Moves)
+                {
+                    path.Transit?.Guard(move);
+                    move.Apply(live);
+                    if(move.From.Key=="bag" || move.To.Key=="bag")
+                        minimum=Math.Min(minimum,live["bag"].Count(x=>x==null));
+                }
+            }
+            catch(InvalidOperationException){continue;}
+            if(minimum>=path.MinimumFree && path.Goal.All(p=>live[p.Key].SequenceEqual(p.Value)))
+                return path with{Visits=visits,MinimumFree=minimum};
+        }
+        return path;
     }
 
     public TransferRun Resume(Schedule next)=>new(next,Owner,Zone)

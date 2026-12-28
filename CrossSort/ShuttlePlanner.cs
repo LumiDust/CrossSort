@@ -74,6 +74,33 @@ internal sealed partial class TransferPlanner
         }
     }
 
+    // A delivery can create its own landing by withdrawing the outgoing
+    // stack from the exact destination. Only handle whole, exact receivers.
+    private bool DeliverDirect(Stop stop)
+    {
+        int scratch=Empty(bag);
+        for(int i=0;i<bag.Length;i++)
+        {
+            if(bag[i] is not {Locked:false} x ||
+               stop.Fit(x,scratch<0?0:1,true) is not {Slot:<0} row || row.Target!=x)continue;
+            int target=Landing(stop.Key,x);
+            if(target<0)
+            {
+                if(scratch<0)continue;
+                int index=stop.Out.FindIndex(slot=>goal[stop.Key][slot]==x);
+                if(index<0)continue;
+                target=stop.Out[index];
+                Move(new(stop.Key,target),new(Bag,scratch));
+                stop.Out.RemoveAt(index);
+            }
+            else stop.Holes--;
+            Move(new(Bag,i),new(stop.Key,target));
+            stop.Credit(row,x.Count);
+            return true;
+        }
+        return false;
+    }
+
     private bool Unload(Stop stop)
     {
         int free=Free(),from=-1;
@@ -164,11 +191,15 @@ internal sealed partial class TransferPlanner
         return true;
     }
 
+    private enum ShuttleOrder { LargestLoad, ReturnLoad, FinishReceivers, CollectFirst }
+
     // Leave already satisfied bag stacks alone during cross-store transfers.
     // Transit-only snapshots also carry immutable locks on all original items.
     // In a full sort Finish can use the remaining stock to pack the bag last.
-    private bool Shuttle(string seed,bool returnFirst,int ceiling)
+    private bool Shuttle(string seed,ShuttleOrder order,int ceiling)
     {
+        bool finishFirst=order is ShuttleOrder.FinishReceivers or ShuttleOrder.CollectFirst;
+        bool returnFirst=order is ShuttleOrder.ReturnLoad or ShuttleOrder.FinishReceivers;
         var spare=new Work(Bag,bag,goal[Bag]).Out.ToHashSet();
         var held=new Dictionary<int,Stack>();
         for(int i=0;i<bag.Length;i++)
@@ -178,6 +209,8 @@ internal sealed partial class TransferPlanner
         }
         var work=state.Keys.Where(k=>k!=Bag).Select(k=>new Work(k,state[k],goal[k])).ToList();
         var stops=work.Select(w=>new Stop(w,state[w.Key])).Where(s=>!s.Done).ToList();
+        // A large distributor may be outside the first five roster rows.
+        if(finishFirst && seed=="")seed=stops.MaxBy(s=>s.Out.Count)?.Key??"";
         var done=new HashSet<string>();
         int opens=0;
         while(stops.Count!=0)
@@ -187,7 +220,13 @@ internal sealed partial class TransferPlanner
             var next=stops.Where(s=>s.Key!=current)
                 .Select(s=>(Stop:s,CanStore:cargo.Count(x=>s.Fit(x,free,true)!=null)))
                 .Where(p=>p.CanStore>0 || free>0 && p.Stop.Out.Count>0)
-                .OrderByDescending(p=>p.CanStore)
+                // Deliver complete loads before going back to a distributor
+                // with just one of its returns. Keep the old greedy trial too.
+                .OrderByDescending(p=>finishFirst && p.CanStore>0 && p.CanStore>=p.Stop.Pending &&
+                    p.Stop.Out.Count<=free+p.CanStore)
+                .ThenByDescending(p=>order==ShuttleOrder.CollectFirst && free>p.Stop.Out.Count && p.Stop.Out.Count!=0 &&
+                    p.CanStore==0)
+                .ThenByDescending(p=>p.CanStore)
                 .ThenByDescending(p=>p.Stop.Key==seed)
                 .ThenByDescending(p=>Math.Min(free+p.CanStore,p.Stop.Out.Count))
                 .ThenByDescending(p=>p.Stop.Out.Count)
@@ -203,7 +242,7 @@ internal sealed partial class TransferPlanner
             // to a final receiver. No withdrawal from these receivers.
             while(true)
             {
-                if(Unload(next)){delivered=true;continue;}
+                if((finishFirst && DeliverDirect(next)) || Unload(next)){delivered=true;continue;}
                 if(!Load(next,stops))break;
             }
             if(!delivered && initial==next.Out.Count)return false;
@@ -221,13 +260,17 @@ internal sealed partial class TransferPlanner
         int floor=active.Count(k=>k!="bird");
         if(active.Length==0 || best!=null && best.VisitCost().Retainers==floor && best.visits.Count==active.Length)
             return best;
-        foreach(bool returns in new[]{false,true})
-        foreach(string first in active.Take(5))
+        // Bound the two additional trials regardless of the roster size.
+        var seeds=from mode in new[]{ShuttleOrder.LargestLoad,ShuttleOrder.ReturnLoad}
+                  from key in active.Take(5) select (key,mode);
+        var trials=seeds.Append(("",ShuttleOrder.FinishReceivers))
+            .Append((best?.visits.FirstOrDefault()?.Key??active[0],ShuttleOrder.CollectFirst));
+        foreach(var (first,order) in trials)
         {
             var attempt=new TransferPlanner(before,goal){direct=true};
             try
             {
-                if(!attempt.Shuttle(first,returns,best?.VisitCost().Retainers??int.MaxValue))continue;
+                if(!attempt.Shuttle(first,order,best?.VisitCost().Retainers??int.MaxValue))continue;
             }
             catch(InvalidOperationException){continue;}
             if(best!=null && attempt.VisitCost().CompareTo(best.VisitCost())>=0)continue;

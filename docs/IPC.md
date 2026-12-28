@@ -51,7 +51,7 @@
 ```
 
 - `sources` 按有此物品的仓库列出实物数量。类型为 `bag`、`bird` 或 `retainer`。多名雇员分行列出，省略角色、雇员名称和 ID、格位与配置。只统计背包和当前范围内的仓库。
-- 背包在调用时读取。远端的 `cached=true` 表示磁盘缓存，`false` 也可能是本次登录较早的快照，时间看 `readAtUtc`。`incomplete=true` 表示雇员名单或部分范围缺少快照。即使快照齐全，也要在取料前实读。
+- 背包在调用时读取。远端的 `cached=true` 表示磁盘缓存，`false` 也可能是本次登录较早的快照，时间看 `readAtUtc`。`incomplete=true` 表示所选范围内缺少可靠的雇员名单或库存快照，或上次操作中断后仍需重读。此时缺口只是估算。即使快照齐全，也要在取料前实读。
 - `bag` 是符合品质和保护规则的可用数量，可能比实物总数少。`takeNq`、`takeHq` 和 `short` 为预估值。实际结果受库存变化、唯一物品和背包空位影响。
 - `blocked=true` 表示玩家设置了「不放入背包」或关闭补充。提交含这些物品的清单会整单拒绝。调用方可提示玩家调整清单后再提交。
 - 错误示例为 `{"ok":false,"error":"busy"}`。其他错误有 `wrongThread`、`notReady`、`invalidRequest`、`blocked` 和 `unavailable`。失败不会创建新任务。

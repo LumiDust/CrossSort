@@ -40,6 +40,71 @@ internal static class RecoveryTests
         var job=Start();
         var actual=Schedule.Copy(before);
         foreach(int i in new[]{0,2,4})moves[i].Apply(actual);
+        var late=Start();
+        test(late.TryRecover(9000) && !late.StableBag(actual["bag"],9100) && late.StableBag(actual["bag"],9800) &&
+            late.TryResumeHere(actual["bag"],actual["A"],9800) && late.TotalConfirmed==682 &&
+            late.Executing && !late.Recovering && late.RetainerOpens==7 && late.Limit==1 &&
+            late.Current.Moves.Skip(late.Index).SequenceEqual(new[]{moves[1],moves[3]}) && late.Verify(actual),
+            "ResumeCase partial five-step batch stays at current retainer and skips three confirmed moves");
+        var done=Start();
+        done.TryRecover(9000);done.StableBag(goal["bag"],9100);
+        test(done.StableBag(goal["bag"],9800) && done.TryResumeHere(goal["bag"],goal["A"],9800) &&
+            done.Index==5 && done.Pending==null && done.Verify(goal) && done.TotalConfirmed==684,
+            "ResumeCase fully landed late batch never resends");
+        bool Fallback(Dictionary<string,Stack?[]> changed)
+        {
+            var interrupted=Start();
+            interrupted.TryRecover(9000);
+            interrupted.StableBag(changed["bag"],9100);
+            interrupted.StableBag(changed["bag"],9800);
+            return !interrupted.TryResumeHere(changed["bag"],changed["A"],9800) && interrupted.Recovering &&
+                interrupted.PendingCount==5 && interrupted.TotalConfirmed==679 && interrupted.Verify(goal);
+        }
+        var unknown=Schedule.Copy(actual);
+        unknown["A"][40]=Item(6622);
+        test(Fallback(before) && Fallback(unknown),"ResumeCase no progress or unrelated edits force full recheck");
+        var torn=Schedule.Copy(actual);
+        torn["bag"][0]=null;
+        test(Fallback(torn),"ResumeCase one-sided update cannot be counted as a completed transfer");
+        var rejected=Start();
+        rejected.TryRecover(9000);
+        test(rejected.CheckOpenWindow(13999) && !rejected.CheckOpenWindow(14000) && rejected.Recovering,
+            "ResumeCase unstable open window falls back before the recovery timeout");
+        rejected.StableBag(actual["bag"],9100);
+        rejected.ErrorToast="late refusal";
+        test(!rejected.TryResumeHere(actual["bag"],actual["A"],9800) && rejected.TotalConfirmed==679,
+            "ResumeCase late game refusal stops in-place continuation");
+        var lateSingle=new TransferRun(new(before,goal,[new("A",[..moves])],0),11,22){Executing=true};
+        lateSingle.Sent(moves[0],0);
+        var firstOnly=Schedule.Copy(before);
+        moves[0].Apply(firstOnly);
+        lateSingle.TryRecover(9000);
+        lateSingle.StableBag(firstOnly["bag"],9100);
+        test(!lateSingle.TryResumeHere(firstOnly["bag"],firstOnly["A"],9200) &&
+            lateSingle.TryResumeHere(firstOnly["bag"],firstOnly["A"],9800) && lateSingle.Index==1 && lateSingle.TotalConfirmed==1,
+            "ResumeCase late single move requires stable inventory before skipping it");
+        bool ReplaySubset(int mask)
+        {
+            var interrupted=Start();
+            var observed=Schedule.Copy(before);
+            for(int i=0;i<5;i++)
+                if((mask & (1<<i))!=0)moves[i].Apply(observed);
+            interrupted.TryRecover(9000);
+            interrupted.StableBag(observed["bag"],9100);
+            if(!interrupted.TryResumeHere(observed["bag"],observed["A"],9800))return false;
+            while(interrupted.Index<5)
+            {
+                var next=interrupted.Current.Moves[interrupted.Index];
+                if((mask & (1<<moves.IndexOf(next)))!=0)return false;
+                next.Apply(observed);
+                interrupted.Sent(next,10000);
+                interrupted.Confirm(10600);
+            }
+            return interrupted.Verify(goal) && interrupted.TotalConfirmed==684 &&
+                goal.All(p=>observed[p.Key].SequenceEqual(p.Value));
+        }
+        test(Enumerable.Range(1,31).All(ReplaySubset),
+            "ResumeCase all 31 non-empty commit subsets finish in place without double submission");
         test(job.TryRecover(9000) && !job.Executing && job.Recovering && job.Recoveries==1 && !job.TryRecover(9100),
             "timeout suspends dispatch and cannot start multiple recovery reads");
         test(!job.StableBag(before["bag"],9100) && !job.StableBag(actual["bag"],9800) &&

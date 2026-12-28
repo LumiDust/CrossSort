@@ -321,8 +321,10 @@ public sealed partial class Plugin
                 return false;
             }
         if(job.Pending!=null && now-job.SentAt<job.MinCheckMs)return false;
-        var checking=job.Pending ?? job.Current.Moves[job.Index];
-        if((key=="bird" || job.PendingCount>1 || checking.Merging || checking.Alignment ||
+        // Recovery can verify the final command while keeping this window
+        // open. Recheck the complete layout once more before leaving it.
+        var checking=job.Pending ?? job.Current.Moves.ElementAtOrDefault(job.Index);
+        if((checking==null || key=="bird" || job.PendingCount>1 || checking.Merging || checking.Alignment ||
             checking.Ordinary && (job.Limit>1 || checking.Other==null)) && SorterBusy(key))
         {
             job.ResetObservation();job.ResetMergeDelay();

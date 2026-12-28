@@ -56,22 +56,12 @@ public sealed partial class Plugin
         page=0;
     }
     private string search="";
-    private IEnumerable<Store> OrderedStores()
-    {
-        if(stores.TryGetValue("bag",out var bag)) yield return bag;
-        foreach(var key in roster.Keys)
-            if(stores.TryGetValue(key,out var store)) yield return store;
-        if(stores.TryGetValue("bird",out var bird)) yield return bird;
-    }
     private Dictionary<string,Store> previewStores=new();
     private List<Store> PreviewScope()=>previewStores.Values.Where(s=>Included(s.Key)).ToList();
     private string FirstSortStore()=>settings.TransitOnly?
         LookupKeys().FirstOrDefault(Included)??(Included("bird")?"bird":"bag"):"bag";
-    private bool MissingScope=>!stores.ContainsKey("bag") || Included("bird") && !stores.ContainsKey("bird") && !FromDisk("bird") ||
-        !settings.NoRetainers && (!rosterVerified && !LookupKeys().Any() ||
-            LookupKeys().Any(k=>Included(k) && !stores.ContainsKey(k) && !FromDisk(k)));
-    private bool MissingLive=>!stores.ContainsKey("bag") || Included("bird") && !stores.ContainsKey("bird") ||
-        !settings.NoRetainers && (!rosterVerified && roster.Count==0 || roster.Keys.Any(k=>Included(k) && !stores.ContainsKey(k)));
+    private bool MissingScope=>MissingStock().Any();
+    private bool MissingLive=>MissingStock(liveOnly:true).Any();
     private void Contents()
     {
         if(RetainerOnlyPreview && (!stores.ContainsKey(view) || !roster.ContainsKey(view) || !Included(view)))
