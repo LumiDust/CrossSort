@@ -6,7 +6,7 @@ internal sealed partial class TransferRun
     // staged item, change a destination, or replay any confirmed transfer.
     internal bool AcceptArmoryRewards(Stack?[] bag)
     {
-        if(!AtBellBoundary || Path.Armory==null || Visit==0 || bag.Length!=Expected["bag"].Length)return false;
+        if(!AtBellBoundary || Path.Armory==null || Visit==0 && Path.Before.ContainsKey(ArmoryLayout.Key) || bag.Length!=Expected["bag"].Length)return false;
         var prior=Expected["bag"];
         var remaining=Path.Visits.Skip(Visit).SelectMany(v=>v.Moves).ToArray();
         var final=bag.ToArray();

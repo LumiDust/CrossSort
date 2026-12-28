@@ -24,11 +24,13 @@
     <Compile Include="../../CrossSort/RepairPlan.cs" Link="RepairPlan.cs"/>
     <Compile Include="../../CrossSort/CabinetBatch.cs" Link="CabinetBatch.cs"/>
     <Compile Include="../../CrossSort/GearPlan.cs" Link="GearPlan.cs"/>
+    <Compile Include="../../CrossSort/ArmoryContinuation.cs" Link="ArmoryContinuation.cs"/>
     <Compile Include="../../CrossSort/ArmoryPlan.cs" Link="ArmoryPlan.cs"/>
     <Compile Include="../../CrossSort/GearAdvice.cs" Link="GearAdvice.cs"/>
     <Compile Include="../../CrossSort/SpaceBreakdown.cs" Link="SpaceBreakdown.cs"/>
     <Compile Include="../../CrossSort/MergePlanner.cs" Link="MergePlanner.cs"/>
     <Compile Include="../../CrossSort/QuickStorage.cs" Link="QuickStorage.cs"/>
+    <Compile Include="../../CrossSort/KitTrips.cs" Link="KitTrips.cs"/>
     <Compile Include="../../CrossSort/Kits.cs" Link="Kits.cs"/>
     <Compile Include="../../CrossSort/Market.cs" Link="Market.cs"/>
     <Compile Include="../../CrossSort/InventoryJournal.cs" Link="InventoryJournal.cs"/>

@@ -26,6 +26,7 @@ ShuttleTests.Run(Test);
 PreviewReadTests.Run(Test);
 SupplyTests.Run(Test);
 KitTests.Run(Test);
+TripTests.Run(Test);
 MarketTests.Run(Test);
 JournalTests.Run(Test);
 CapacityTests.Run(Test);

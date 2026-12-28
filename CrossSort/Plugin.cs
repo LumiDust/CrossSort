@@ -225,7 +225,7 @@ public sealed partial class Plugin : IDalamudPlugin
     }
     private void Reset(bool example)
     {
-        ResetArmory();
+        armorPending=null;ResetArmory();
         ResetJournal(example);
         StopQuotes();
         ResetAdvisor();

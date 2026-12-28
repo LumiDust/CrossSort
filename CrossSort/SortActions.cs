@@ -61,12 +61,19 @@ public sealed partial class Plugin
         if(ImGui.IsItemHovered())ImGui.SetTooltip(FreeHint);
         if(targeted)
         {
-            int goal=settings.FreeSlotTarget;
+            int goal=defaults?settings.FreeSlotTarget:sortTarget?.FreeSlots??settings.FreeSlotTarget;
             ImGui.SetNextItemWidth(130*Scale);
             if(ImGui.InputInt("目标空格",ref goal))
             {
-                settings.FreeSlotTarget=Math.Clamp(goal,1,140);
-                Choose(true,true);SavePreferences();
+                if(!defaults && settings.Trip is {Space:>0})
+                {
+                    sortChoice.SelectGoal(new(Math.Clamp(goal,1,140)));dirty=true;showWarnings=false;
+                }
+                else
+                {
+                    settings.FreeSlotTarget=Math.Clamp(goal,1,140);
+                    Choose(true,true);SavePreferences();
+                }
             }
         }
         bool arrange=settings.ArrangeBackpack,refill=settings.RefillBackpackKits;

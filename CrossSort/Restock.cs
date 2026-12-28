@@ -192,6 +192,8 @@ internal static class Restock
         }
         // Prefer one store covering many outstanding ingredients. Leave every
         // unrelated slot as read, including empty slots and fixed positions.
+        if(tree.Approval is {} approved && !approved.Allows(scope,requests))
+            return Abort("仓库范围、品质或取货数量超出试算，请重新核对清单。");
         var pins=options.Rules.Where(x=>x.Value.Pin>=0).Select(x=>x.Value.Pin).ToHashSet();
         var stores=scope.Where(s=>s.Key!="bag").ToList();
         while(stores.Count>0 && requests.Count>0)
@@ -232,6 +234,8 @@ internal static class Restock
                 if(left==0)requests.Remove(group.Key);else requests[group.Key]=left;
             }
         }
+        if(tree.Approval is {Reserve:>0} approval && bag.Count(x=>x==null)<approval.Reserve)
+            return Abort("补齐后达不到组合预留空格，请先整理背包。");
         if(requests.Count>0 && previewWithReserve==null)return Abort("库存不足以完成取料计划。");
         foreach(var (kind,n) in requests)warnings.Add($"{name(kind.Id)} 空格不足，暂缓补充 {n} 个。");
         return new(result,warnings);

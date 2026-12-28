@@ -46,6 +46,7 @@ public sealed partial class Plugin
     }
     private void JournalConfirmed(TransferRun job,int number)
     {
+        job.Notebook?.Approval?.Confirm(job.Current.Moves.Skip(job.Index).Take(number));
         if(journal==null || job.Owner!=journal.Owner || job.Owner!=character || demo)return;
         try{journalBag.Clear();journal.Verified(job,number,DateTime.UtcNow);trackBag=true;}
         catch(Exception e){log.Warning(e,"CrossSort 本批移动未记录");}

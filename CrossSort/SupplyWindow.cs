@@ -44,7 +44,7 @@ public sealed partial class Plugin
 
     private void ResetSupplyWindow()
     {
-        kitIndex=0;kitNotice="";kitCopy=null;
+        kitIndex=0;kitNotice="";kitCopy=null;kitPreview=null;tripEditor=null;tripIdsSaved=false;
         stockQuery="";stockPage=stockFilter=0;treeKey=null;showAllSupplies=false;
         supplyTree=new();draft=new();folded.Clear();stockItem=backProduct=0;
         stockMatches=[];refreshResults=true;stockIndex=new([], _=>false);

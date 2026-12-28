@@ -68,7 +68,7 @@ public sealed partial class Plugin
         int take=tree.Needs.Count(p=>Restock.Count(noteIndex,settings,p.Key,p.Value).Take>0);
         string summary=$"预计取料 {take} 种，补采 {gather.Count} 种，制作半成品 {tree.Crafts.Values.Count(n=>n>0)-1} 种。";
         if(MissingScope || requiresRead)summary+=" 库存未读全。";
-        if(missing.Count!=0)summary+=" 预计还缺 "+Describe(missing)+"。仍会补采可采集的原料，缺料时不启动制作。";
+        if(missing.Count!=0)summary+=" 预计还缺 "+Describe(missing)+"。仅备料时可补采部分原料，完整制作会先检查缺口。";
         return new(plan,summary);
     }
     private string Describe(Dictionary<uint,int> items)=>string.Join("、",items.Select(p=>$"{Name(p.Key)} ×{p.Value}"));
@@ -229,6 +229,7 @@ public sealed partial class Plugin
                 if(!item.IsEmpty && crystals.ContainsKey(item.BaseItemId))crystals[item.BaseItemId]-=(int)item.Quantity;
             foreach(var (id,n) in crystals.Where(x=>x.Value>0))missing[id]=n;
         }
+        task.Kit?.Approval?.Check(tree,gather,stock);
         if(ProductionPlan.MayGather(task.PrepareOnly,task.Gathered,gather.Count,missing.Count))
         {
             StartRemote(task,true,ProductionPlan.GatherRequest(gather));

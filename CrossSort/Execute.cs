@@ -40,6 +40,12 @@ public sealed partial class Plugin
     {
         metrics??=new();
         metrics.OnVerified=JournalConfirmed;
+        if((batch?.FromKit==true || path.Target is {Refill:true,Returns:null}) && metrics.TripLists==null)
+        {
+            metrics.TripLists=settings.TripMembers();
+            // Persist IDs assigned to pre-1.7 lists before recording the first receipt.
+            if(metrics.TripLists.Count!=0 && !tripIdsSaved){SavePreferences();tripIdsSaved=true;}
+        }
         // Notebook and live-only plans use the same clean visit checks as
         // forecasts. A polling reward can change the bag after confirmation.
         var allowed=path.Armory!=null?null:batch?.DirectNeeds().Needs.Keys.ToHashSet()??restockIds;
@@ -125,8 +131,9 @@ public sealed partial class Plugin
         {
             section=noticePage=ArmoryPage;
             ResetArmory();dirty=true;
-            tourNotice=job.Path.Visits.Count==1?$"兵装库整理完成，核实 {job.TotalConfirmed} 步。":
-                $"兵装库已入库 {job.Path.Visits[0].Moves.Count} 件，背包中转格已归还。";
+            if(!job.Path.InternalArmory)armorPending=null;
+            tourNotice=job.Path.InternalArmory?$"兵装库整理完成，核实 {job.TotalConfirmed} 步。":
+                $"兵装库已入库 {job.Path.Visits.SelectMany(v=>v.Moves).Count(m=>m.From.Key=="bag")} 件，背包中转格已归还。";
             return;
         }
         if(picked!=null)

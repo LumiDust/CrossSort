@@ -4,7 +4,7 @@
   "InternalName": "CrossSort",
   "Punchline": "整理背包、雇员、鸟包和兵装库，按清单补货，查看库存估值与制作成本。",
   "Description": "输入 /crosssort 打开，/crosssort stop 停止。支持背包整理、跨仓分配、按需合堆和快捷取货。兵装库需单独确认，默认只排内部顺序。可查看库存估值、制作备料和装备箱用途，按清单补货。基础整理无需额外插件，库存与规则按角色保存在本机。请在执行前核对物品、目标仓库和费用。已执行的操作不会自动撤回。",
-  "AssemblyVersion": "1.6.1.0",
+  "AssemblyVersion": "1.7.0.0",
   "ApplicableVersion": "any",
   "DalamudApiLevel": 15,
   "Tags": [
@@ -14,7 +14,7 @@
   ],
   "RepoUrl": "https://github.com/LumiDust/CrossSort",
   "IconUrl": "https://raw.githubusercontent.com/LumiDust/CrossSort/main/CrossSort/images/icon.png?v=4",
-  "Changelog": "1.6.1\n• 修正上下限与指定品质清单同时启用时的取货数量，流水取回按原品质和数量限制。\n• 修正成交中位数精度和背包流水误记。\n• 优化雇员收货与兵装库中转兼容。\n• 修正制作缺料检查和 Artisan 空闲判断，增加外部任务长时间无进展提示。",
+  "Changelog": "1.7.0 本地测试版\n• 物资清单新增组合、出发试算和按本次取货余量归还。\n• 兵装库中断后可核对待存装备。",
   "IsHide": false,
   "IsTestingExclusive": false
 }

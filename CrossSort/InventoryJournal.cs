@@ -49,7 +49,7 @@ internal sealed record StockObservation(uint Id,bool Hq,int Count,DateTime Since
 internal sealed record StockSnapshot(DateTime Seen,int Capacity,StockObservation[] Items);
 internal sealed record UsageTip(uint Id,string? Destination,int Deposits,int Samples,int Picks,int Suggested,long Picked);
 
-internal sealed class InventoryJournal
+internal sealed partial class InventoryJournal
 {
     public ulong Owner {get;set;}
     public Dictionary<string,StockSnapshot> Latest {get;set;}=[];
@@ -65,6 +65,9 @@ internal sealed class InventoryJournal
         if(journal==null || journal.Owner!=owner || journal.Latest==null || journal.Events==null ||
            journal.Events.Count>6000 || journal.Events.Any(x=>x==null || x.From==null || x.To==null || x.Count<=0))
             throw new InvalidDataException();
+        journal.Receipts??=[];
+        journal.Receipts.RemoveAll(r=>r==null || r.Lists==null || r.Run==Guid.Empty || r.Before<0 ||
+            r.Remaining<0 || r.Last<0 || r.Id<=19);
         foreach(var (key,snapshot) in journal.Latest)
             journal.index[key]=snapshot.Items.ToDictionary(x=>(x.Id,x.Hq));
         return journal;
@@ -104,6 +107,7 @@ internal sealed class InventoryJournal
             if(!next.ContainsKey(item))Diff(row.Id,row.Hq,row.Count,0);
         void Diff(uint id,bool hq,int before,int after)=>Append(new(now,id,hq,before>after?key:"",
             before>after?"":key,Math.Abs(after-before),before,after,"观察变化",false));
+        if(key=="bag")ObserveReceipts(next);
         Latest[key]=new(now,slots.Length,next.Values.ToArray());index[key]=next;
         Revision++;Dirty=true;
     }
@@ -131,6 +135,7 @@ internal sealed class InventoryJournal
             Append(new(now,item.Id,item.Hq,move.From.Key,move.To.Key,item.Count,before,after,
                 RunMetrics.Kind(job),true));
         }
+        if(keys.Contains("bag"))TrackTrip(job,number,now);
         foreach(string key in keys)Observe(key,job.Expected[key],now,false);
     }
 

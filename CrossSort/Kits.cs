@@ -5,6 +5,7 @@ public enum StockHintMode { Off=1, Owned=2, Always=3 }
 
 public sealed class SupplyKit
 {
+    public Guid Id {get;set;}=Guid.NewGuid();
     public string Name {get;set;}="新清单";
     public bool Active {get;set;}
     public Dictionary<uint,KitAmount> Items {get;set;}=[];
@@ -124,6 +125,7 @@ public sealed partial class Options
         FreeSlotTarget=Math.Clamp(FreeSlotTarget,1,140);
         Kits??=[];
         Kits.RemoveAll(k=>k==null);
+        NormalizeProfiles();
         foreach(var kit in Kits)
         {
             if(string.IsNullOrWhiteSpace(kit.Name))kit.Name="物资清单";
@@ -146,7 +148,7 @@ public sealed partial class Options
     internal Dictionary<uint,KitAmount> KitGoals()
     {
         Dictionary<uint,KitAmount> result=[];
-        foreach(var kit in Kits.Where(k=>k.Active))
+        foreach(var kit in Kits.Where(Enabled))
         foreach(var (id,amount) in kit.Items)
             if(!NoBag.Contains(id))
                 result[id]=result.TryGetValue(id,out var old)?old.Union(amount):amount;
@@ -165,7 +167,7 @@ public sealed partial class Options
     internal RecipeBatch KitBatch(SupplyTree? supplies=null,Func<uint,ItemFacts>? facts=null)
     {
         var goals=KitGoals();
-        if(FoodKitActive)
+        if(UseFood)
             foreach(var (id,rule) in Rules)
             {
                 if(rule.Amount<=0 || !rule.Refill || !FoodRule(id,facts))continue;
@@ -190,8 +192,9 @@ public sealed partial class Options
 
 internal sealed record QuickGoal(int FreeSlots=0,IReadOnlyDictionary<uint,KitAmount>? Returns=null)
 {
+    internal IReadOnlyDictionary<(uint,bool),ReturnLimit>? Limits {get;init;}
     internal bool Arrange {get;init;}
     internal bool Refill {get;init;}
-    internal string Label=>Returns!=null?"清单归还":FreeSlots>0?$"背包 · 留空 {FreeSlots} 格":"背包整理";
+    internal string Label=>Limits!=null?"归还本次余量":Returns!=null?"清单归还":FreeSlots>0?$"背包 · 留空 {FreeSlots} 格":"背包整理";
     internal bool Allows(Stack x)=>Returns==null || Returns.TryGetValue(x.Id,out var amount) && amount.Includes(x.Hq);
 }

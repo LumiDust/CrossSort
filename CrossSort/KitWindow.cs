@@ -7,6 +7,7 @@ public sealed partial class Plugin
 {
     private bool InKits=>section==2 && bagList==BagList.Kits;
     private int kitIndex;
+    private bool tripIdsSaved;
     private string kitMessage="";
     private long kitMessageUntil;
     private string kitNotice
@@ -151,11 +152,13 @@ public sealed partial class Plugin
     }
     private void KitWindow()
     {
+        if(kitPreview is {} preview){DrawKitPreview(preview);return;}
         var kits=settings.Kits;
+        DrawTripSelector();
         if(Button("新建清单"))CreateKit();
         Same();if(Button("从背包复制…")){StartKitCopy();if(kitCopy!=null)return;}
         if(ImGui.IsItemHovered())ImGui.SetTooltip("可逐项选择，也可按有无配方筛选。");
-        Flow("右键物品可加入清单");ImGui.TextDisabled("右键物品可加入清单 · 勾选启用，整理时保留已有数量");
+        Flow("右键物品可加入清单");ImGui.TextDisabled(settings.Trip==null?"勾选启用 · 整理时保留已有数量":"带「组合」的清单已启用 · 勾选可在退出组合后继续保留");
         bool topUp=settings.KitTopUp;
         Flow(230*Scale);
         if(ImGui.Checkbox("同时补足同物品的更高目标",ref topUp)){settings.KitTopUp=topUp;SavePreferences();}
@@ -171,7 +174,7 @@ public sealed partial class Plugin
             bool food=settings.FoodKitActive;
             if(ImGui.Checkbox("##food",ref food)){settings.FoodKitActive=food;kitIndex=-1;KitChanged();}
             Same();
-            if(ImGui.Selectable($"常用食药 · 自动  {settings.Rules.Keys.Count(id=>settings.FoodRule(id,Info))}###foodKit",kitIndex==-1))kitIndex=-1;
+            if(ImGui.Selectable($"常用食药{(settings.Trip?.Food==true?" · 组合":"")}  {settings.Rules.Keys.Count(id=>settings.FoodRule(id,Info))}###foodKit",kitIndex==-1))kitIndex=-1;
             ImGui.Separator();
             for(int i=0;i<kits.Count;i++)
             {
@@ -179,7 +182,7 @@ public sealed partial class Plugin
                 bool active=k.Active;
                 ImGui.PushID(i);
                 if(ImGui.Checkbox("##active",ref active)){k.Active=active;kitIndex=i;KitChanged();}
-                Same();if(ImGui.Selectable($"{k.Name}  ·  {k.Items.Count}###kit",kitIndex==i))kitIndex=i;
+                Same();if(ImGui.Selectable($"{k.Name}{(settings.Trip?.Lists.Contains(k.Id)==true?" · 组合":"")}  ·  {k.Items.Count}###kit",kitIndex==i))kitIndex=i;
                 ImGui.PopID();
             }
         }
@@ -236,29 +239,20 @@ public sealed partial class Plugin
                 ImGui.EndPopup();
             }
         }
-        Flow("归还余量");
-        ImGui.BeginDisabled(kit.Active || kit.Items.Count==0 || settings.TransitOnly || demo);
-        if(Button("归还余量"))
-        {
-            sortChoice.SelectGoal(new(Returns:new Dictionary<uint,KitAmount>(kit.Items)));
-            StartReview();
-        }
-        ImGui.EndDisabled();
-        if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            ImGui.SetTooltip("停用清单并勾选背包后，预览归还清单所列物品及品质的全部余量。常用、备料和其他启用清单仍保留。");
+        TripReturn(kit);
         Flow("删除…");if(Button("删除…"))ImGui.OpenPopup("##deleteKit");
         if(ImGui.BeginPopup("##deleteKit"))
         {
             Text("只删除这份清单，不移动物品。");
             if(Button("确认删除"))
             {
-                settings.Kits.Remove(kit);KitChanged();ImGui.CloseCurrentPopup();ImGui.EndPopup();return;
+                settings.Kits.Remove(kit);settings.NormalizeProfiles();KitChanged();ImGui.CloseCurrentPopup();ImGui.EndPopup();return;
             }
             ImGui.EndPopup();
         }
-        ImGui.TextDisabled(kit.Active?"已启用 · 多份清单共享数量，HQ 和 NQ 分别满足":"未启用 · 勾选左侧清单后参与保护和补货");
+        ImGui.TextDisabled(settings.Enabled(kit)?"已启用 · 多份清单共享数量，HQ 和 NQ 分别满足":"未启用 · 勾选左侧清单后参与保护和补货");
         if(kit.Items.Count==0)ImGui.TextWrapped("在背包常用、整理预览或查找与备料中，右键物品选择「加入物资清单」。");
-        var combined=kit.Active?settings.KitBatch(supplyTree,Info):null;
+        var combined=settings.Enabled(kit)?settings.KitBatch(supplyTree,Info):null;
         foreach(var (id,q) in kit.Items.ToArray())
         {
             ImGui.PushID((int)id);
@@ -302,7 +296,7 @@ public sealed partial class Plugin
         Text("常用食药");
         ImGui.TextWrapped("与背包常用共用数量和品质。勾选后按保留数量补齐，设为 0 只保留现有数量。取消勾选不会删除常用规则。");
         var ids=settings.Rules.Keys.Where(id=>settings.FoodRule(id,Info)).ToArray();
-        var combined=settings.FoodKitActive?settings.KitBatch(supplyTree,Info):null;
+        var combined=settings.UseFood?settings.KitBatch(supplyTree,Info):null;
         if(ids.Length==0)Hint("在库存中将食物或药品设为常用，即会出现在这里。");
         foreach(uint id in ids)
         {
@@ -322,25 +316,36 @@ public sealed partial class Plugin
     }
     private void KitActions()
     {
+        if(kitPreview is {} preview){KitPreviewActions(preview);return;}
         var batch=settings.KitBatch(supplyTree,Info);
         var needs=batch.Pickup!;
         int shortCount=batch.ShortKinds(stockIndex,settings);
         ImGui.AlignTextToFramePadding();
-        Text(kitNotice!=""?kitNotice:$"已启用 {settings.Kits.Count(k=>k.Active)+(settings.FoodKitActive?1:0)} 份 · 合计 {needs.Count} 种 · 已读库存不足 {shortCount} 种");
-        RightButtons("刷新库存",KitButton);
+        Text(kitNotice!=""?kitNotice:$"已启用 {settings.Kits.Count(settings.Enabled)+(settings.UseFood?1:0)} 份 · 合计 {needs.Count} 种 · 已读库存不足 {shortCount} 种");
+        RightButtons("刷新库存","出发试算",KitButton);
         if(Button("刷新库存")){StartTour();return;}
         Same();ImGui.BeginDisabled(!needs.Keys.Any(settings.CanRefill));
-        if(Primary(KitButton))RefillKits(batch);
+        if(Button("出发试算"))RefillKits(batch,true);
+        Same();if(Primary(KitButton))RefillKits(batch);
         ImGui.EndDisabled();
     }
     private string KitButton=>settings.KitAutoCraft?"一键补齐并制作":"补齐启用清单";
-    private void RefillKits(RecipeBatch batch)
+    private void RefillKits(RecipeBatch batch,bool review=false)
     {
         if(production!=null || Running || native!=null || ipcRequest?.Active==true || order!=null || demo || sortDialog)return;
         ShowKits();noteMessage="";kitNotice="";
         if(Read(Bag,140) is not {} slots || !Ordered("bag")){kitNotice="背包格位未就绪，请刷新库存。";return;}
         Remember("bag","背包",slots);
-        if(settings.KitAutoCraft)
+        var preview=PlanDeparture(batch);
+        if(review || settings.KitAutoCraft || preview.Block!="" || preview.FinalShort>0 || preview.Uncertain)
+        {kitPreview=preview;return;}
+        LaunchDeparture(preview,false);
+    }
+    private void LaunchDeparture(KitPreview preview,bool craft)
+    {
+        var batch=preview.Batch with{Approval=preview.Limits};
+        kitPreview=null;
+        if(craft)
         {
             productionResult="";
             production=new(new(batch,new(),new()),false,character,client.TerritoryType){Kit=batch};

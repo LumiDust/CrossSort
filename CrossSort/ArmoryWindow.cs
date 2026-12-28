@@ -4,6 +4,47 @@ namespace CrossSort;
 
 public sealed partial class Plugin
 {
+    private ArmoryContinuation? armorPending;
+    private string armorRetryNotice="";
+    private void DrawContinuation(ArmoryContinuation pending)
+    {
+        ImGui.TextColored(Amber,$"中转待存 {pending.Remaining.Length} 件 · 只继续已核实的装备");
+        Flow("刷新目标库存");
+        if(Button("刷新目标库存")){armorRetryNotice="";StartTour();return;}
+        Flow("核对并续存…");
+        if(Button("核对并续存…")){armorRetryNotice="";ImGui.OpenPopup("##resumeArmory");}
+        Flow("清除待存记录");
+        if(ImGui.SmallButton("清除待存记录")){armorPending=null;return;}
+        if(!ImGui.BeginPopup("##resumeArmory"))return;
+        try
+        {
+            if(ImGui.BeginChild("##remaining",new System.Numerics.Vector2(420*Scale,Math.Min(9,pending.Remaining.Length+1)*ImGui.GetFrameHeightWithSpacing()),false))
+                foreach(var m in pending.Remaining)Text($"{Name(m.Item.Id)} {m.Item.Grade} · 背包第 {m.From.Slot+1} 格 → {Label(m.To.Key)}");
+            ImGui.EndChild();
+            ImGui.TextWrapped("确认后重新核对背包、套装与原目标仓库。未确认的移动需自行检查。");
+            if(armorRetryNotice!="")ImGui.TextWrapped(armorRetryNotice);
+            if(Button("取消"))ImGui.CloseCurrentPopup();
+            Same();
+            if(Primary("确认续存"))
+            {
+                try
+                {
+                    if(requiresRead || MissingScope)throw new InvalidOperationException("请先刷新目标库存。");
+                    if(Running || sortDialog || demo || native!=null || production!=null || ipcRequest?.Active==true ||
+                       character==0 || character!=player.ContentId || BellOpen() || Visible("InventoryBuddy") ||
+                       UnsafeWindow() || BlockingReason()!="" || InventoryConflict()!="" || bellSession.Pending ||
+                       Read(Bag,140) is not {} bag || !Ordered("bag"))
+                        throw new InvalidOperationException("请结束其他交互，等待背包就绪。");
+                    var scope=Scope().Where(s=>s.Key!="bag").Prepend(new Store("bag","背包",bag,DateTime.Now)).ToList();
+                    var path=pending.Recheck(character,client.TerritoryType,scope,GuardArmoryDeposit);
+                    ImGui.CloseCurrentPopup();ConfirmSort(path);
+                }
+                catch(InvalidOperationException e){armorRetryNotice=e.Message;}
+            }
+        }
+        finally{ImGui.EndPopup();}
+    }
+
     private ArmoryLayout? armory;
     private Schedule? armoryPlan;
     private readonly HashSet<uint> armorSelected=[];
@@ -72,6 +113,12 @@ public sealed partial class Plugin
     private void DrawArmory()
     {
         if(demo){ImGui.TextDisabled("兵装库需要登录角色后读取。");return;}
+        if(armorPending is {} pending)
+        {
+            DrawContinuation(pending);
+            if(Running)return;
+            ImGui.Separator();
+        }
         if(!tourFailed && noticePage==ArmoryPage && tourNotice!="")Hint(tourNotice);
         if(!armorReview)
         {
@@ -139,7 +186,10 @@ public sealed partial class Plugin
         if(armorReview)
         {
             Flow("返回修改");if(Button("返回修改")){armorReview=false;armorRefresh=0;return;}
-            Same();if(Primary(armorDeposit?"确认存入仓库":"确认仅排内部")){StartArmory(path);return;}
+            Same();ImGui.BeginDisabled(armorPending!=null && armorDeposit);
+            bool startArmor=Primary(armorDeposit?"确认存入仓库":"确认仅排内部");
+            ImGui.EndDisabled();
+            if(startArmor){StartArmory(path);return;}
             if(armorDeposit)ImGui.TextWrapped($"本次借用 {transfers.Count} 个背包空格。只移出下列装备，若中途停止，尚未入库的装备会保留在背包。"+
                 (path.RetainerVisits>0?"请在有雇员铃的地图确认，中转开始后不会跨图。":""));
         }

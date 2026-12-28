@@ -7,7 +7,7 @@ internal sealed class SortChoice
     private QuickGoal? target;
     private bool selected;
     internal QuickGoal? Goal(Options options)=>options.TransitOnly?null:
-        selected?target:options.FreeByDefault?new(options.FreeSlotTarget):null;
+        selected?target:options.Trip is {Space:>0} profile?new(profile.Space):options.FreeByDefault?new(options.FreeSlotTarget):null;
     internal void SelectGoal(QuickGoal goal)
     {
         selected=true;target=goal;once=true;ReviewPending=false;

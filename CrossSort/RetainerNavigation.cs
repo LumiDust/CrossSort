@@ -47,8 +47,11 @@ public sealed partial class Plugin
                 reason=$"已停止，已确认 {run.TotalConfirmed} 步。{reason}  已移动的物品不会自动撤回，请重新读取。";
                 if(run.Path.Transit!=null)
                     reason+="\n请先核对背包里的中转物品。重新开始会保护当时背包中的所有物品。";
-                if(run.Path.Armory!=null && run.Path.Visits.Count>1)
-                    reason+="\n已移出但尚未入库的装备可能还在背包中，请先核对。";
+                if(run.Path.Armory!=null && !run.Path.InternalArmory)
+                {
+                    armorPending=ArmoryContinuation.Capture(run);
+                    reason+="\n请检查中转装备。"+(armorPending==null?"":$"可在兵装库核对续存 {armorPending.Remaining.Length} 件。");
+                }
                 if(run.PendingCount>1)reason+=$"\n当前批次 {run.PendingCount} 步尚未全部核实，部分物品可能已经移动。";
                 if(failedStep!=null)reason+=$"\n第 {run.TotalConfirmed+1} 步未确认    {DescribeMove(run,failedStep)}";
                 if(run.ErrorToast!="")reason+=$"\n同期游戏提示    {run.ErrorToast}";

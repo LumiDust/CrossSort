@@ -1,0 +1,203 @@
+using Dalamud.Bindings.ImGui;
+using Dalamud.Game.Inventory;
+
+namespace CrossSort;
+
+public sealed partial class Plugin
+{
+    private sealed record TripRow(uint Id,string Kind,int Target,int Bag,int Take,int Gap,string Sources,string Action);
+    private sealed class KitPreview(RecipeBatch batch,ulong owner,uint zone)
+    {
+        internal readonly RecipeBatch Batch=batch;
+        internal readonly ulong Owner=owner;
+        internal readonly uint Zone=zone;
+        internal readonly KitApproval Limits=new();
+        internal readonly List<TripRow> Rows=[];
+        internal bool Uncertain,NoRoom,StockBlocked;
+        internal int Free,After,FinalShort,MaterialsFree;
+        internal string Block="",Cost="",Engine="";
+        internal bool HasStock=>Rows.Any(r=>r.Kind!="原料" && r.Take>0);
+        internal bool CanCraft=>!NoRoom && Block=="" && Limits.Crafts.Count!=0;
+        internal bool SamePlan(KitPreview next)=>Owner==next.Owner && Zone==next.Zone &&
+            Limits.Scope.SetEquals(next.Limits.Scope) && Limits.Reserve==next.Limits.Reserve &&
+            Rows.SequenceEqual(next.Rows) && Block==next.Block && Engine==next.Engine &&
+            NoRoom==next.NoRoom && StockBlocked==next.StockBlocked && Free==next.Free && After==next.After && MaterialsFree==next.MaterialsFree &&
+            Uncertain==next.Uncertain && Limits.Gather.Count==next.Limits.Gather.Count &&
+            Limits.Gather.All(p=>next.Limits.Gather.GetValueOrDefault(p.Key)==p.Value) &&
+            Limits.Crafts.Count==next.Limits.Crafts.Count &&
+            Limits.Crafts.All(p=>next.Limits.Crafts.GetValueOrDefault(p.Key)==p.Value);
+    }
+    private KitPreview? kitPreview;
+
+    private KitPreview PlanDeparture(RecipeBatch batch)
+    {
+        var preview=new KitPreview(batch,character,client.TerritoryType);
+        try
+        {
+            var scope=LookupStores().Where(s=>s.Key!="bag" && Included(s.Key)).Prepend(stores["bag"]).ToList();
+            var approval=preview.Limits;
+            approval.Scope=scope.Select(s=>s.Key).ToHashSet();
+            approval.Reserve=settings.Trip?.Space??0;
+            preview.Uncertain=MissingScope || requiresRead || scope.Any(s=>s.Cached);
+            preview.Free=scope[0].Slots.Count(x=>x==null);
+            List<Store> StageStock(SupplyTree tree,bool raw)
+            {
+                var stock=new StockIndex(scope,_=>true);
+                var plan=Restock.Build(scope,settings,tree,Name,0);
+                if(plan.Warnings.FirstOrDefault() is {} issue && issue.StartsWith("预览未应用"))
+                    throw new InvalidOperationException(issue);
+                approval.Include(scope,plan);
+                foreach(var (id,n) in tree.Needs)
+                {
+                    var mix=tree.Mix?.GetValueOrDefault(id);
+                    var d=Restock.Count(stock,settings,id,n,mix);
+                    var sources=new List<string>();
+                    int take=0;
+                    foreach(var s in scope.Skip(1))
+                    {
+                        foreach(bool high in new[]{true,false})
+                        {
+                            int Count(Stack?[] a)=>a.OfType<Stack>().Where(x=>x.Id==id && x.Hq==high).Sum(x=>x.Count);
+                            int delta=Count(s.Slots)-Count(plan.Result[s.Key]);
+                            if(delta<=0)continue;
+                            take+=delta;sources.Add($"{s.Name} {(high?"HQ":"NQ")} ×{delta}");
+                        }
+                    }
+                    int gap=d.Short+d.Take-take;
+                    string action=gap==0?take>0?"取货后齐备":"已备齐":!settings.CanRefill(id)?"禁止补货":
+                        take<d.Take?"背包空间不足":raw?"需补料":HasKitRecipe(id)?"可制作":"无配方";
+                    if(take<d.Take)preview.NoRoom=true;
+                    if(!raw && gap>0)preview.FinalShort++;
+                    string grade=raw?"原料":mix is {RequiredHQ:>0,RequiredNQ:>0}?"混合":
+                        mix?.RequiredHQ==n?"HQ":mix?.RequiredNQ==n?"NQ":"成品";
+                    if(!raw && mix is {} exact && (exact.RequiredHQ>0 || exact.RequiredNQ>0) &&
+                       exact.RequiredHQ!=n && exact.RequiredNQ!=n)
+                        action+=$" · 至少 HQ {exact.RequiredHQ} / NQ {exact.RequiredNQ}";
+                    preview.Rows.Add(new(id,grade,n,d.Bag,take,gap,string.Join("、",sources),action));
+                }
+                return scope.Select(s=>s with{Slots=plan.Result[s.Key]}).ToList();
+            }
+            scope=StageStock(batch.DirectNeeds(),false);
+            preview.MaterialsFree=preview.After=scope[0].Slots.Count(x=>x==null);
+            if(preview.After<approval.Reserve || preview.NoRoom)
+            {preview.StockBlocked=preview.NoRoom=true;preview.Block="背包可用空格不足，请先整理或调整组合预留格数。";return preview;}
+            if(preview.FinalShort==0)return preview;
+            var skipped=new Dictionary<uint,string>();
+            var orders=ProductionPlan.KitOrders(batch,new([scope[0]],_=>true),settings,Recipes,skipped);
+            foreach(var b in orders)
+            {
+                int i=preview.Rows.FindIndex(r=>r.Id==b.Recipe.Product);
+                preview.Rows[i]=preview.Rows[i] with{Action=$"制作 {b.Times} 次 · 产出 {b.Times*b.Recipe.Yield}"};
+            }
+            if(skipped.Count!=0)preview.Block=string.Join("、",skipped.Take(4).Select(p=>Name(p.Key)+" · "+p.Value));
+            if(orders.Length==0)return preview;
+            ProductionPlan recipePlan;
+            try
+            {
+                if(Partners(true).Block is {Length:>0} reason)throw new InvalidOperationException(reason);
+                bool linked=ApiReady();
+                recipePlan=ResolveKitPlan(orders,linked);
+                preview.Engine=linked?"Vulcan / Artisan":"Artisan";
+            }
+            catch(Exception e)
+            {
+                // Direct material estimates remain useful without a crafting plugin.
+                preview.Block=e.GetBaseException().Message;
+                preview.Engine="本地配方 · 仅直接材料";
+                recipePlan=new(orders[0],new(),new()){Finals=orders};
+                foreach(var b in orders)
+                {
+                    uint product=b.Recipe.Product;
+                    recipePlan.Recipes[product]=[b.Recipe];
+                    var crystalsForRecipe=recipePlan.Crystals[product]=new();
+                    Formula.Read(data.GetExcelSheet<Lumina.Excel.Sheets.Recipe>().GetRow(b.Recipe.Id),crystalsForRecipe);
+                }
+            }
+            var all=new StockIndex(scope,_=>true);
+            var materials=recipePlan.Calculate(all,settings);
+            CheckKitIngredients(batch,materials);
+            foreach(var (id,times) in materials.Crafts.Where(p=>p.Value>0))
+                approval.Crafts[materials.Formulas[id].Id]=times;
+            preview.Cost=MaterialEstimate.Read(materials,all,settings,Price).Summary(true);
+            scope=StageStock(materials,true);
+            preview.MaterialsFree=scope[0].Slots.Count(x=>x==null);
+            var remaining=new StockIndex([scope[0]],_=>true);
+            bool gatherReady=AutoGatherReady() && GbrIdle();
+            var (gather,missing)=ProductionPlan.Split(materials,remaining,settings,id=>gatherReady && Gatherable(id));
+            foreach(var (id,count) in gather)
+            {
+                approval.Gather[id]=count;
+                approval.GatherAmount[id]=count-remaining.Stock(id);
+            }
+            for(int i=0;i<preview.Rows.Count;i++)
+            {
+                var r=preview.Rows[i];
+                if(r.Kind=="原料" && r.Gap>0)
+                    preview.Rows[i]=r with{Action=gather.ContainsKey(r.Id)?"GatherBuddy 补采":"需另行获取"};
+            }
+            var crystals=recipePlan.CrystalCost(materials);
+            foreach(ref readonly var x in inventory.GetInventoryItems(GameInventoryType.Crystals))
+                if(!x.IsEmpty && crystals.ContainsKey(x.BaseItemId))crystals[x.BaseItemId]-=(int)x.Quantity;
+            foreach(var (id,count) in crystals.Where(p=>p.Value>0))missing[id]=count;
+            if(missing.Count>0)preview.Block+=(preview.Block==""?"":"。")+"无法自动补齐 · "+Describe(missing);
+            if(preview.MaterialsFree<approval.Reserve || preview.NoRoom)
+                preview.Block="取料后空格不足，请先整理。";
+        }
+        catch(Exception e){preview.Block=e.GetBaseException().Message;}
+        return preview;
+    }
+
+    private void DrawKitPreview(KitPreview p)
+    {
+        ImGui.TextColored(Gold,"出发试算 · "+(settings.Trip?.Name??"已启用清单"));
+        Flow(310*Scale);Hint($"背包空格 {p.Free} → 取货后 {p.After} → 取料后 {p.MaterialsFree} · 预留 {p.Limits.Reserve}");
+        if(p.Uncertain)ImGui.TextColored(Amber,"含缓存或未读仓库。执行前核对，超出确认范围时停止。");
+        if(p.Cost!="")ImGui.TextWrapped($"{p.Engine} · 补采 {p.Limits.Gather.Count} 种 · 材料缺口参考 {p.Cost} 金币，未计水晶和传送费。空格仅估算取件阶段，品质以实际产出为准。");
+        if(p.Block!="")ImGui.TextWrapped("暂缓制作 · "+p.Block);
+        if(kitNotice!="")ImGui.TextColored(Amber,kitNotice);
+        if(!ImGui.BeginTable("##tripForecast",7,ImGuiTableFlags.ScrollY|ImGuiTableFlags.ScrollX|ImGuiTableFlags.RowBg|ImGuiTableFlags.BordersInnerH))return;
+        try
+        {
+            ImGui.TableSetupScrollFreeze(1,1);
+            ImGui.TableSetupColumn("物品及品质",ImGuiTableColumnFlags.WidthFixed,208*Scale);
+            foreach(var label in new[]{"目标","背包","可取","仍缺"})ImGui.TableSetupColumn(label,ImGuiTableColumnFlags.WidthFixed,57*Scale);
+            ImGui.TableSetupColumn("来源",ImGuiTableColumnFlags.WidthFixed,207*Scale);
+            ImGui.TableSetupColumn("处理方式",ImGuiTableColumnFlags.WidthFixed,232*Scale);
+            ImGui.TableHeadersRow();
+            foreach(var r in p.Rows)
+            {
+                ImGui.TableNextRow();ImGui.TableNextColumn();StockIcon(r.Id);Text($"{r.Kind}  {Name(r.Id)}");
+                ImGui.TableNextColumn();NumericCell($"{r.Target:N0}");
+                ImGui.TableNextColumn();NumericCell($"{r.Bag:N0}");
+                ImGui.TableNextColumn();NumericCell($"{r.Take:N0}",Aqua);
+                ImGui.TableNextColumn();NumericCell($"{r.Gap:N0}",r.Gap>0?Amber:Aqua);
+                ImGui.TableNextColumn();ImGui.TextWrapped(r.Sources==""?"—":r.Sources);
+                ImGui.TableNextColumn();ImGui.TextWrapped(r.Action);
+            }
+        }
+        finally{ImGui.EndTable();}
+    }
+
+    private void KitPreviewActions(KitPreview p)
+    {
+        if(Button("返回修改")){kitPreview=null;return;}
+        Same();if(Button("刷新库存")){kitPreview=null;StartTour();return;}
+        Same();if(Button("重新试算")){RefillKits(settings.KitBatch(supplyTree,Info),true);return;}
+        RightButtons("只取现货","补齐并制作");
+        ImGui.BeginDisabled(!p.HasStock || p.StockBlocked);
+        bool pickup=Button("只取现货");ImGui.EndDisabled();
+        Same();ImGui.BeginDisabled(!settings.KitAutoCraft || !p.CanCraft);
+        bool craft=Primary("补齐并制作");ImGui.EndDisabled();
+        if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            ImGui.SetTooltip(!settings.KitAutoCraft?"返回清单勾选「不足时自动采集制作」。":"可能消耗材料、水晶及传送费用。");
+        if(!pickup && !craft)return;
+        if(Running || sortDialog || demo || native!=null || production!=null || order!=null ||
+           ipcRequest?.Active==true || character!=p.Owner || client.TerritoryType!=p.Zone ||
+           player.ContentId!=p.Owner || Read(Bag,140) is not {} slots || !Ordered("bag"))
+        {kitPreview=null;kitNotice="环境变化，请重新试算。";return;}
+        Remember("bag","背包",slots);
+        var next=PlanDeparture(settings.KitBatch(supplyTree,Info));
+        if(!p.SamePlan(next)){kitPreview=next;kitNotice="库存或计划已变化，请核对更新后的试算。";return;}
+        LaunchDeparture(next,craft);
+    }
+}

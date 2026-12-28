@@ -54,6 +54,7 @@ internal sealed record RecipeBatch(Formula Recipe,int Times)
     internal bool External {get;init;}
     internal QuickQuote? Withdrawal {get;init;}
     internal bool FromKit {get;init;}
+    internal KitApproval? Approval {get;init;}
     internal IReadOnlyDictionary<uint,MaterialMix>? Mix {get;init;}
     public const int Limit=999;
     internal int ShortKinds(StockIndex stock,Options options)=>DirectNeeds().Needs.Count(p=>
@@ -61,7 +62,7 @@ internal sealed record RecipeBatch(Formula Recipe,int Times)
     internal SupplyTree DirectNeeds()
     {
         if(Times is <1 or >Limit)throw new ArgumentOutOfRangeException(nameof(Times));
-        var tree=new SupplyTree{Mix=Mix,Withdrawal=Withdrawal};
+        var tree=new SupplyTree{Mix=Mix,Withdrawal=Withdrawal,Approval=Approval};
         if(Pickup!=null)
         {
             foreach(var (id,n) in Pickup)tree.Needs[id]=n;
@@ -103,6 +104,7 @@ internal sealed class SupplyTree
 {
     internal QuickQuote? Withdrawal {get;init;}
     internal IReadOnlyDictionary<uint,MaterialMix>? Mix {get;init;}
+    internal KitApproval? Approval {get;init;}
     internal readonly Dictionary<uint,Formula> Formulas=new();
     internal readonly Dictionary<uint,int> Required=new(),Crafts=new(),Needs=new();
     internal string Error="";

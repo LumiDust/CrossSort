@@ -12,7 +12,7 @@ public sealed partial class Plugin
     private void OpenFavorites()
     {
         if(view!="bag"){page=0;focusSlot=-1;focus=0;selected.Clear();bagSelection.Clear();}
-        section=2;view="bag";favoriteFilter="";bagList=BagList.Favorites;onlyHandy=false;kitCopy=null;
+        section=2;view="bag";favoriteFilter="";bagList=BagList.Favorites;onlyHandy=false;kitCopy=null;kitPreview=null;
     }
     private void EditBagPreference(uint id)
     {
@@ -61,14 +61,14 @@ public sealed partial class Plugin
         if(selected.Count!=1)return false;
         if(settings.Rules.ContainsKey(focus) && settings.FoodRule(focus,Info))
         {
-            if(ImGui.SmallButton("常用食药"+(settings.FoodKitActive?" · 已启用":" · 未启用")))
+            if(ImGui.SmallButton("常用食药"+(settings.UseFood?" · 已启用":" · 未启用")))
             {kitIndex=-1;ShowKits();return true;}
         }
         for(int i=0;i<settings.Kits.Count;i++)
         {
             var kit=settings.Kits[i];
             if(!kit.Items.TryGetValue(focus,out var q))continue;
-            string state=!kit.Active?"未启用":settings.NoBag.Contains(focus)?"禁入已忽略":"已启用";
+            string state=!settings.Enabled(kit)?"未启用":settings.NoBag.Contains(focus)?"禁入已忽略":"已启用";
             if(ImGui.SmallButton($"{kit.Name} · {state} ×{q.Total}###source{i}"))
             {kitIndex=i;ShowKits();return true;}
         }
@@ -122,7 +122,7 @@ public sealed partial class Plugin
                     ImGui.Checkbox($"仅看满仓标记 {settings.Handy.Count}###onlyHandy",ref onlyHandy);
                     if(ImGui.IsItemHovered())ImGui.SetTooltip(HandyTip);
                 }
-                if(settings.Rules.Count==0 && settings.Handy.Count==0 && !settings.Kits.Any(k=>k.Active))
+                if(settings.Rules.Count==0 && settings.Handy.Count==0 && !settings.Kits.Any(settings.Enabled))
                     ImGui.TextWrapped("选择物品设置常用数量、品质、固定位置或满仓留身边。");
             }
             if(bagList==BagList.NoBag)ImGui.TextWrapped("每次跨仓整理优先存入所选仓库。放不下的部分自动转存，不留在背包。");

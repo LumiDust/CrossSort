@@ -73,6 +73,17 @@ internal static class ArmoryTests
             !tour.BellBagChanged(reward) && tour.Path.Goal["bag"][10]==Gear(91) &&
             tour.Path.Goal["bag"].OfType<Stack>().Count()==2,
             "Armory preserves unrelated rewards and rejects changes to staging slots");
+        tour.Completed=multi.Visits[0].Moves.Count;
+        var continuation=ArmoryContinuation.Capture(tour)!;
+        var available=tour.Expected.Select(p=>new Store(p.Key,p.Key,p.Value,default)).ToList();
+        int checkedGear=0;
+        var resumed=continuation.Recheck(1,2,available,m=>checkedGear++);
+        test(checkedGear==3 && resumed.Count==3 && Replay(resumed) && resumed.Goal["bag"][10]==Gear(91) &&
+            resumed.Visits.All(v=>v.Key!=ArmoryLayout.Key),"Armory continuation checks pending deposits without a second pickup");
+        bool protectedAgain=false;
+        try{continuation.Recheck(1,2,available,m=>throw new InvalidOperationException());}
+        catch(InvalidOperationException){protectedAgain=true;}
+        test(protectedAgain,"Armory continuation refuses newly protected equipment");
         options.ItemHomes[1]="bag";
         var keep=layout.Deposit(scope,options,[1],Info,out skipped);
         test(keep.Count==0 && skipped.ContainsKey(1),"Armory respects explicit bag preference");

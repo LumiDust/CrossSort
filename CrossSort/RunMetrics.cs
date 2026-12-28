@@ -4,6 +4,8 @@ namespace CrossSort;
 // schedules. The local journal receives confirmed operations before the cursor advances.
 internal sealed class RunMetrics
 {
+    internal readonly Guid TripRun=Guid.NewGuid();
+    internal Dictionary<uint,Guid[]>? TripLists {get;set;}
     internal int Bells,Selections,Opens,Birds,Rereads,ResumedHere;
     internal Action<TransferRun,int>? OnVerified;
     private readonly HashSet<string> visited=[];

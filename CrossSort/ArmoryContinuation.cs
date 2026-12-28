@@ -1,0 +1,44 @@
+namespace CrossSort;
+
+// A continuation covers only verified transfers into specific backpack cells.
+// It cannot start another withdrawal or substitute another copy of the item.
+internal sealed record ArmoryContinuation(ulong Owner,uint Zone,ArmoryLayout Layout,Transfer[] Remaining)
+{
+    internal static ArmoryContinuation? Capture(TransferRun run)
+    {
+        if(run.Path.Armory is not {} layout || run.Path.InternalArmory)return null;
+        var moves=run.Path.Visits.SelectMany(v=>v.Moves).ToArray();
+        var staged=moves.Take(run.Completed).Where(m=>m.From.Key==ArmoryLayout.Key && m.To.Key=="bag")
+            .Select(m=>m.To).ToHashSet();
+        bool resume=!run.Path.Before.ContainsKey(ArmoryLayout.Key);
+        var left=moves.Skip(run.Completed+run.PendingCount).Where(m=>m.From.Key=="bag" &&
+            m.Preparation && m.Other==null && (resume || staged.Contains(m.From))).ToArray();
+        return left.Length==0?null:new(run.Owner,run.Zone,layout,left);
+    }
+
+    internal Schedule Recheck(ulong owner,uint zone,List<Store> scope,Action<Transfer> protect)
+    {
+        if(Owner!=owner || Zone!=zone || Remaining.Length==0)throw new InvalidOperationException("角色或地图已改变。");
+        var keys=Remaining.Select(m=>m.To.Key).Append("bag").ToHashSet();
+        var before=scope.Where(s=>keys.Contains(s.Key) && !s.Cached).ToDictionary(s=>s.Key,s=>s.Slots);
+        if(before.Count!=keys.Count)throw new InvalidOperationException("请先刷新原目标仓库库存并检查勾选范围。");
+        var state=Schedule.Copy(before);
+        var bag=state["bag"];
+        List<Batch> visits=[];
+        foreach(var m in Remaining)
+        {
+            if(m.From.Slot>=bag.Length || bag[m.From.Slot]!=m.Item || bag.Count(x=>x?.Id==m.Item.Id)!=1)
+                throw new InvalidOperationException("中转格已变动或出现同款装备，不能继续原任务。");
+            protect(m);
+            var target=state[m.To.Key];
+            int empty=Array.IndexOf(target,null);
+            if(empty<0 || target.Any(x=>x?.Id==m.Item.Id))
+                throw new InvalidOperationException("目标仓已满或有同款装备，请核对。");
+            var move=m with{To=new(m.To.Key,empty)};
+            move.Apply(state);
+            if(visits.Count==0 || visits[^1].Key!=m.To.Key)visits.Add(new(m.To.Key,[]));
+            visits[^1].Moves.Add(move);
+        }
+        return new(before,state,visits,before["bag"].Count(x=>x==null)){Armory=Layout,OnDemand=true};
+    }
+}

@@ -36,6 +36,7 @@ internal static class QuickStorage
                 if(bag[i] is {} x && (!goal.Allows(x) ||
                     rules.Rules.GetValueOrDefault(x.Id)?.Pin==i || goal.FreeSlots>0 && amounts[i]!=x.Count))
                     amounts[i]=0;
+        if(goal?.Limits is {} caps)ReturnLimit.Apply(caps,bag,amounts);
         var plan=DepositAll(scope,rules,name,state,moves,held,facts,notes,supplies,amounts,goal);
         if(goal is {FreeSlots:>0} && bag.Count(x=>x==null)<goal.FreeSlots)
             notes.Insert(0,$"目标 {goal.FreeSlots} 格，预计可留 {bag.Count(x=>x==null)} 格。其余物品受保护或没有合适的仓位。");

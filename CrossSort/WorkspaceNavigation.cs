@@ -13,7 +13,7 @@ public sealed partial class Plugin
     private void Navigate(int id,uint item=0)
     {
         if(Running || sortDialog)return;
-        if(section!=id){ClearDepotSelection();specialDraft=null;routeTrial=null;kitCopy=null;ResetArmory();}
+        if(section!=id){ClearDepotSelection();specialDraft=null;routeTrial=null;kitCopy=null;kitPreview=null;tripEditor=null;ResetArmory();}
         if(section==SettingsPage && id!=section){presetReview=null;presetFiles=null;LeaveAdvisorSettings();}
         if(id!=section && bellSession.Searching)StopBell();
         if(id!=CabinetPage && repairUntil!=0){repairUntil=0;repairNotice="已取消打开修理。";}
