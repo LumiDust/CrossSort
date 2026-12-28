@@ -5,7 +5,7 @@
     "InternalName": "CrossSort",
     "Punchline": "整理背包、雇员和鸟包，按需合堆、制作备料，查看装备和箱子的用途。",
     "Description": "输入 /crosssort 打开，/crosssort stop 停止。可全面整理或只存背包余量，按分类设置多个目标仓库，预览后执行。支持按需合堆、制作备料、装备箱用途查询、制作理符和收藏柜收纳。基础整理无需额外插件。库存和规则按角色保存在本机。开箱、交纳、收纳及修理前请核对确认清单和费用，已执行的操作不会自动撤销。",
-    "AssemblyVersion": "1.2.3.0",
+    "AssemblyVersion": "1.2.4.0",
     "ApplicableVersion": "any",
     "DalamudApiLevel": 15,
     "Tags": [
@@ -15,12 +15,12 @@
     ],
     "RepoUrl": "https://github.com/LumiDust/CrossSort",
     "IconUrl": "https://raw.githubusercontent.com/LumiDust/CrossSort/main/CrossSort/images/icon.png?v=4",
-    "Changelog": "1.2.3\n• 修复扩展鸟包只读到 70 格的问题，按角色权限读取 70 或 140 格。欢迎有扩展的玩家先在整理预览核对第二页，反馈容量、物品和数量是否一致。\n• 加强多雇员顺序、改名、暂停和恢复后的库存核对。\n• 在整理预览输入存放要求，点「一键分析」后勾选应用。默认本地解析，可选自配 AI 接口。\n• 开放库存查询和补货 IPC。修复品质保留、禁止补货、收藏柜同步和职业箱切换预检问题。",
+    "Changelog": "1.2.4\n• 优化跨仓路线，优先减少重复打开同一雇员的次数，尽量一次完成存取和归位。\n• 开启中断续排后，普通移动超时会先在当前雇员窗口核对进度。确认已完成的步骤会跳过，剩余步骤逐步核对。\n• 修复未勾选的仓库仍提示未读、分轮补货误计范围外库存的问题。\n• 新增「设置 → 窗口与快捷操作 → 复制诊断」，方便检查鸟包容量、读取进度和雇员库存状态。",
     "IsHide": false,
     "IsTestingExclusive": false,
     "DownloadCount": 0,
-    "LastUpdate": 1798401617,
-    "DownloadLinkInstall": "https://github.com/LumiDust/CrossSort/releases/download/v1.2.3/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/LumiDust/CrossSort/releases/download/v1.2.3/latest.zip"
+    "DownloadLinkInstall": "https://github.com/LumiDust/CrossSort/releases/download/v1.2.4/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/LumiDust/CrossSort/releases/download/v1.2.4/latest.zip",
+    "LastUpdate": 1798434982
   }
 ]
