@@ -18,6 +18,8 @@ internal static class BatchTests
         foreach(int width in new[]{2,3,4,5})
         {
             var job=Fresh(width);
+            var journal=new InventoryJournal();
+            job.Metrics.OnVerified=(run,n)=>journal.Verified(run,n,DateTime.UtcNow);
             var issued=new List<Transfer>();
             var actual=Schedule.Copy(line.Before);
             bool Observed(long now)=>job.Acknowledged(actual["bag"],actual["A"],now);
@@ -36,6 +38,7 @@ internal static class BatchTests
             check(refused && !Observed(550) && job.Completed==0 && !job.TryBatch(650,Resolve,Never),
                 $"out-of-order partial {width} result cannot advance");
             issued[0].Apply(actual);
+            check(journal.Events.Count==0,$"Journal partial batch of {width} records nothing before verification");
             if(Observed(700))throw new Exception("accepted one snapshot");
             job.ResetObservation(); // queue became non-empty again
             if(Observed(900))throw new Exception("stale snapshot");
@@ -44,6 +47,8 @@ internal static class BatchTests
             actual["bag"][11]=line.Before["bag"][11];
             check(!Observed(1350) && Observed(1500),$"two stable full snapshots required for {width}, even after mode change");
             job.Confirm(1500);
+            check(journal.Events.Count==width && journal.Events.All(e=>e.Verified && e.From=="bag" && e.To=="A" &&
+                e.Before==0 && e.After==e.Count),$"Journal verified batch of {width} tracks each actual deposit");
             check(job.Completed==width && job.Index==width && job.Batches==1 && job.PendingCount==0 &&
                 job.Verify(actual) && !job.TryBatch(1600,Resolve,Never),$"all {width} committed together, new width now active");
         }

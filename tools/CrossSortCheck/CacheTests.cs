@@ -92,6 +92,10 @@ internal static class CacheTests
         var piece=new GearAdvice(10,false,false,1,"",[Use(10)]);
         var box=new GearAdvice(55,true,false,2,"",[Use(10),Use(20)]);
         bool Eligible(GearAdvice a)=>CabinetCache.Eligible(a,u=>login.Contains(u.Id));
+        CabinetCounts Counts(GearAdvice a)=>CabinetCounts.Read(a,u=>login.Contains(u.Id));
+        test(Counts(piece).Complete && Counts(box)==new CabinetCounts(1,1,0) &&
+             Counts(box with{Uses=[Use(20),Use(40)]})==new CabinetCounts(0,1,1) &&
+             !Counts(piece with{Uses=[]}).Complete,"cabinet status distinguishes collected, partial, unchecked and unrelated");
         test(!Eligible(piece) && !Eligible(box) && Eligible(box with{ByJob=true}) &&
             Eligible(box with{Uses=[Use(30),Use(40)]}),
             "cabinet excludes owned item and partial set, allows alternative job or unknown item");

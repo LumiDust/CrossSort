@@ -162,6 +162,11 @@ public sealed partial class Plugin
                 CraftPartner.Vulcan=>"将整个配方交给 Vulcan，可能触发采集、传送、换装和制作。Vulcan 会按自身设置核算库存，跨仓整理不会同步补货。",
                 _=>"GatherBuddy 会按物品名执行你的采集宏，可能传送、消耗金币或换装。缺口仅作提示，未启用自动采集清单。"
             });
+            if(task.Linked && proposal is {} p)
+            {
+                var tree=p.Plan.Calculate(noteIndex,settings);
+                DrawCost(tree,noteIndex,task.Item,task.Count*task.Yield,true);
+            }
             string reason=OrderProblem(task,false);
             if(reason!="")ImGui.TextColored(Amber,reason);
             if(Button("取消")){order=null;ImGui.CloseCurrentPopup();return;}

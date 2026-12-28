@@ -8,7 +8,7 @@ public sealed partial class Plugin
     // A tab changes the view. Reserve filled actions for commands.
     private bool ViewTab(string label,bool selected)
     {
-        ImGui.PushStyleColor(ImGuiCol.Button,Vector4.Zero);
+        ImGui.PushStyleColor(ImGuiCol.Button,selected?Rgb(colors.Panel):Vector4.Zero);
         ImGui.PushStyleColor(ImGuiCol.ButtonHovered,Rgb(colors.Field));
         ImGui.PushStyleColor(ImGuiCol.Text,selected?Aqua:Rgb(colors.Ink));
         bool pressed=ImGui.Button(label);
@@ -19,6 +19,27 @@ public sealed partial class Plugin
             ImGui.GetWindowDrawList().AddLine(new(a.X+5*Scale,b.Y-Scale),new(b.X-5*Scale,b.Y-Scale),ImGui.GetColorU32(Aqua),2*Scale);
         }
         return pressed;
+    }
+
+    private static void NumericCell(string text,Vector4? color=null)
+    {
+        float extra=ImGui.GetContentRegionAvail().X-ImGui.CalcTextSize(text).X;
+        if(extra>0)ImGui.SetCursorPosX(ImGui.GetCursorPosX()+extra);
+        if(color is {} ink)ImGui.TextColored(ink,text);
+        else Text(text);
+        if(extra<0 && ImGui.IsItemHovered())ImGui.SetTooltip(text);
+    }
+
+    private static void LedgerHeaders(int columns,params int[] numeric)
+    {
+        ImGui.TableNextRow(ImGuiTableRowFlags.Headers);
+        for(int i=0;i<columns;i++)
+        {
+            if(!ImGui.TableNextColumn())continue;
+            string name=ImGui.TableGetColumnName();
+            if(numeric.Contains(i))NumericCell(name);
+            else Text(name);
+        }
     }
 
     private void NavGlyph(int id,Vector2 origin,uint ink)
@@ -45,6 +66,10 @@ public sealed partial class Plugin
                 Line(16,4,15,11);Line(15,11,9,17);Line(9,5,9,13);break;
             case LevePage:
                 Box(3,1,15,17);Line(6,5,12,5);Line(6,9,12,9);Line(6,13,9,13);break;
+            case ArmoryPage:
+                Line(6,2,2,5);Line(2,5,1,9);Line(1,9,5,9);Line(5,9,5,16);Line(5,16,13,16);
+                Line(13,16,13,9);Line(13,9,17,9);Line(17,9,16,5);Line(16,5,12,2);
+                Line(12,2,9,6);Line(9,6,6,2);break;
             case CabinetPage:
                 Box(1,1,17,16);Line(9,1,9,16);Line(6,7,6,10);Line(12,7,12,10);break;
             case 3:

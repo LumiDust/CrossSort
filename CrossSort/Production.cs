@@ -20,10 +20,13 @@ public sealed partial class Plugin
     }
     private sealed class Production(ProductionPlan plan,bool prepareOnly,ulong owner,uint zone):RemoteRun
     {
-        internal readonly ProductionPlan Plan=plan;
+        internal ProductionPlan Plan=plan;
+        internal RecipeBatch? Kit;
+        internal readonly Dictionary<uint,string> Skipped=[];
+        internal bool Finished,DirectArtisan;
         internal readonly bool PrepareOnly=prepareOnly;
         internal readonly ulong Owner=owner;
-        internal readonly uint Zone=zone;
+        internal uint Zone=zone;
         internal long Next,Deadline;
         internal int Baseline;
         internal bool Gathered,Started;
@@ -89,6 +92,11 @@ public sealed partial class Plugin
 
     private void EndProduction(string result)
     {
+        if(production is {Kit:not null} kit)
+        {
+            if(kit.Skipped.Count>0)result+=" · 跳过 "+string.Join("、",kit.Skipped.Take(4).Select(p=>Name(p.Key)+"（"+p.Value+"）"));
+            ReturnToKits(result);
+        }
         production=null;productionResult=result;nextRead=noteRefresh=0;
         noteNeeds=null;noteMessage=result;
         log.Information("CrossSort 联动结束。"+result);
@@ -132,7 +140,8 @@ public sealed partial class Plugin
             }
             else if(production is {} task)
             {
-                Text($"{Name(task.Plan.Batch.Recipe.Product)}   × {task.Plan.Batch.Times} 次");
+                Text(task.Kit!=null?task.Plan.Batch.FromKit?"物资清单 · 核对成品":$"物资清单 · {task.Plan.Finals.Length} 种 · 共 {task.Plan.Finals.Sum(b=>b.Times)} 次":
+                    $"{Name(task.Plan.Batch.Recipe.Product)}   × {task.Plan.Batch.Times} 次");
                 Text(task.Status);
                 if(Button(task.Phase==Stage.Artisan?"停止跟踪（制作请在 Artisan 停止）":"停止联动"))CancelProduction();
             }
@@ -173,9 +182,11 @@ public sealed partial class Plugin
             if(!task.Gathered && task.Zone!=client.TerritoryType)
             {EndProduction("取料后场景发生变化，已停止。");return;}
             if(now>task.Deadline){EndProduction("未能确认角色空闲，未启动下一步。");return;}
-            if(BellOpen() || UnsafeWindow() || BlockingReason()!="" || !GbrIdle() || Partners(true).Block!="")
+            if(BellOpen() || UnsafeWindow() || BlockingReason()!="")
             {task.Status="等待角色和插件空闲，请结束当前操作或下坐骑。";return;}
-            if(Visible("RecipeNote") && SelectedFormula()?.Id!=task.Plan.Batch.Recipe.Id)
+            if(task.Kit!=null && (task.Plan.Batch.FromKit || task.Finished)){PlanKitProduction(task,now);return;}
+            if(!task.DirectArtisan && !GbrIdle() || Partners(true).Block!=""){task.Status="等待采集与制作插件空闲";return;}
+            if(task.Kit==null && Visible("RecipeNote") && SelectedFormula()?.Id!=task.Plan.Batch.Recipe.Id)
             {EndProduction("配方已切换，已停止。");return;}
             VerifyProduction(task,now);
         }
@@ -188,7 +199,7 @@ public sealed partial class Plugin
 
     private void VerifyProduction(Production task,long now)
     {
-        if(!ApiReady())throw new InvalidOperationException("GatherBuddy 接口已变化。");
+        if(!task.DirectArtisan && !ApiReady())throw new InvalidOperationException("GatherBuddy 接口已变化。");
         var plan=task.Plan;
         var batch=plan.Batch;
         var f=batch.Recipe;
@@ -196,9 +207,20 @@ public sealed partial class Plugin
         Remember("bag","背包",slots);
         var stock=new StockIndex([stores["bag"]],_=>true);
         var tree=plan.Calculate(stock,settings);
-        string request=ProductionPlan.Request(batch,true);
-        plan.CheckExecutionPlan(tree,GbrCall("Vulcan.GetPlan",request));
-        var (gather,missing)=ProductionPlan.Split(tree,stock,settings,Gatherable);
+        if(task.Kit is {} kit)
+        {
+            CheckKitIngredients(kit,tree);
+            foreach(var b in plan.Finals)
+            {
+                uint id=b.Recipe.Product;
+                int gap=Restock.Count(stock,settings,id,kit.Pickup![id],kit.Mix?.GetValueOrDefault(id)).Short;
+                if(b.Recipe.Crafts(gap,0)!=b.Times)throw new InvalidOperationException("成品缺口已变化，未提交过期的制作清单。");
+            }
+        }
+        string request=ProductionPlan.ListRequest(plan.Finals,true);
+        if(!task.DirectArtisan)plan.CheckExecutionPlan(tree,GbrCall("Vulcan.GetPlan",request));
+        bool canGather=!task.DirectArtisan || AutoGatherReady() && GbrIdle();
+        var (gather,missing)=ProductionPlan.Split(tree,stock,settings,id=>canGather && Gatherable(id));
         if(!task.PrepareOnly)
         {
             var crystals=plan.CrystalCost(tree);
@@ -223,6 +245,7 @@ public sealed partial class Plugin
             task.Phase=Stage.Artisan;task.Deadline=now+20000;task.Status="已交给 Artisan，等待制作结果。";
             craft.InvokeAction((ushort)f.Id,batch.Times);
         }
+        else if(task.DirectArtisan)EndProduction("当前职业或 Artisan 状态已变化，未启动制作。");
         else StartRemote(task,false,request);
     }
 
@@ -238,7 +261,7 @@ public sealed partial class Plugin
         var slots=Read(Bag,140)??throw new InvalidOperationException("背包未就绪。");
         int gained=ProductCount(slots,batch.Recipe.Product)-task.Baseline;
         int target=batch.Times*batch.Recipe.Yield;
-        if(gained>=target)EndProduction($"Artisan 制作后背包新增 {gained} 个，目标 {target} 个。");
+        if(gained>=target)CompleteCraft(task,now,$"Artisan 制作后背包新增 {gained} 个，目标 {target} 个。");
         else if(task.Started || now>task.Deadline)EndProduction($"未确认完成。背包净增 {gained} 个，目标 {target} 个。未重发。");
     }
     private void StartRemote(RemoteRun task,bool gather,string request)
@@ -257,7 +280,7 @@ public sealed partial class Plugin
     private void PollRemote(Production task,long now)
     {
         if(!RemoteComplete(task,now))return;
-        if(task.Phase==Stage.Vulcan){EndProduction("Vulcan 已回报全部制作目标完成。");return;}
+        if(task.Phase==Stage.Vulcan){CompleteCraft(task,now,"Vulcan 已回报全部制作目标完成。");return;}
         task.Gathered=true;task.Verify(now);
     }
     private bool RemoteComplete(RemoteRun task,long now)

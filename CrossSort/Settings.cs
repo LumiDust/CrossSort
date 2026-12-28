@@ -6,12 +6,73 @@ namespace CrossSort;
 public sealed partial class Plugin
 {
     private string favoriteFilter="";
-    private enum BagList { Favorites, NoBag, Once }
+    private enum BagList { Favorites, NoBag, Once, Kits }
     private BagList bagList;
+    private bool onlyHandy;
     private void OpenFavorites()
     {
         if(view!="bag"){page=0;focusSlot=-1;focus=0;selected.Clear();bagSelection.Clear();}
-        section=2;view="bag";favoriteFilter="";bagList=BagList.Favorites;
+        section=2;view="bag";favoriteFilter="";bagList=BagList.Favorites;onlyHandy=false;kitCopy=null;
+    }
+    private void EditBagPreference(uint id)
+    {
+        Navigate(2);
+        if(section!=2)return;
+        int slot=Array.FindIndex(stores["bag"].Slots,x=>x?.Id==id);
+        if(slot>=0)page=slot/35;
+        Select(id,slot);
+        if(settings.NoBag.Contains(id))bagList=BagList.NoBag;
+    }
+    private const string HandyTip="雇员有空位时仍可入库。满仓时优先留在背包或鸟包，不设数量、不主动补货。\n先按常用、已启用清单和备料保留，剩余物品再按满仓偏好分配。\n标记的装备也受自动开箱、交理符和收纳保护。";
+
+    private static string BagSourceText(Rule? common,KitAmount? kit,bool handy)
+    {
+        List<string> labels=[];
+        if(common!=null)
+        {
+            labels.Add(common.Amount==0?"常用 · 保留现有":$"常用 {common.Amount} · {Grades[(int)common.Quality]}"+(common.Refill?"":" · 不补充"));
+            if(common.Pin>=0)labels.Add($"固定 {common.Pin+1}");
+            else if(common.Front)labels.Add("前列");
+        }
+        if(kit!=null)labels.Add($"启用清单 {kit.Total}");
+        if(handy)labels.Add("满仓留身边");
+        return string.Join("    ",labels);
+    }
+    private void BagSourceHint(uint id)
+    {
+        string label=BagSourceText(settings.Rules.GetValueOrDefault(id),settings.KitGoals().GetValueOrDefault(id),settings.Handy.Contains(id));
+        if(label!="")ImGui.TextDisabled(label);
+    }
+    private bool PreferenceControls()
+    {
+        if(!selected.Any(settings.NoBag.Contains))
+        {
+            bool handy=selected.All(settings.Handy.Contains);
+            if(ImGui.Checkbox("满仓留身边",ref handy))
+            {
+                foreach(uint id in selected)settings.SetHandy(id,handy);
+                Change();
+            }
+            if(ImGui.IsItemHovered())ImGui.SetTooltip(HandyTip+(!settings.KeepSpace?"\n勾选时会开启「优先腾空背包和鸟包」。":""));
+            if(handy && selected.All(id=>settings.Rules.GetValueOrDefault(id) is {Amount:0}))
+            {Flow("常用已保留现有量");ImGui.TextDisabled("常用已保留现有量");}
+            else if(handy && !settings.KeepSpace){Flow("优先腾空已关闭");ImGui.TextDisabled("优先腾空已关闭");}
+        }
+        if(selected.Count!=1)return false;
+        if(settings.Rules.ContainsKey(focus) && settings.FoodRule(focus,Info))
+        {
+            if(ImGui.SmallButton("常用食药"+(settings.FoodKitActive?" · 已启用":" · 未启用")))
+            {kitIndex=-1;ShowKits();return true;}
+        }
+        for(int i=0;i<settings.Kits.Count;i++)
+        {
+            var kit=settings.Kits[i];
+            if(!kit.Items.TryGetValue(focus,out var q))continue;
+            string state=!kit.Active?"未启用":settings.NoBag.Contains(focus)?"禁入已忽略":"已启用";
+            if(ImGui.SmallButton($"{kit.Name} · {state} ×{q.Total}###source{i}"))
+            {kitIndex=i;ShowKits();return true;}
+        }
+        return false;
     }
     private void Favorites()
     {
@@ -42,16 +103,28 @@ public sealed partial class Plugin
             if(focus!=0 && bagList!=BagList.Once)
             {
                 Inspector();
+                if(InKits || section!=2){EndPanel();return;}
                 if(ImGui.SmallButton("取消选择")){focus=0;selected.Clear();bagSelection.Clear();focusSlot=-1;}
                 ImGui.Separator();
             }
-            if(ViewTab($"留在背包 {settings.Rules.Count}",bagList==BagList.Favorites))bagList=BagList.Favorites;
-            Same();if(ViewTab($"不放入背包 {settings.NoBag.Count}",bagList==BagList.NoBag))bagList=BagList.NoBag;
-            Same();if(ViewTab(DepositPick.SelectionLabel(deposits.Count),bagList==BagList.Once))bagList=BagList.Once;
+            if(ViewTab("留存偏好",bagList==BagList.Favorites))bagList=BagList.Favorites;
+            Flow("不放入背包 999");if(ViewTab($"不放入背包 {settings.NoBag.Count}",bagList==BagList.NoBag))bagList=BagList.NoBag;
+            Flow(DepositPick.SelectionLabel(deposits.Count));if(ViewTab(DepositPick.SelectionLabel(deposits.Count),bagList==BagList.Once))bagList=BagList.Once;
             ImGui.SetNextItemWidth(170*Scale);
             ImGui.InputTextWithHint("##favoriteSearch","物品名或 ID",ref favoriteFilter,64);
             if(favoriteFilter!=""){Same();if(ImGui.SmallButton("清除搜索"))favoriteFilter="";}
-            if(bagList==BagList.Favorites && settings.Rules.Count==0)ImGui.TextWrapped("选择背包物品设置保留数量、品质和位置。");
+            if(bagList==BagList.Favorites)
+            {
+                if(settings.Handy.Count==0)onlyHandy=false;
+                else
+                {
+                    Flow(180*Scale);
+                    ImGui.Checkbox($"仅看满仓标记 {settings.Handy.Count}###onlyHandy",ref onlyHandy);
+                    if(ImGui.IsItemHovered())ImGui.SetTooltip(HandyTip);
+                }
+                if(settings.Rules.Count==0 && settings.Handy.Count==0 && !settings.Kits.Any(k=>k.Active))
+                    ImGui.TextWrapped("选择物品设置常用数量、品质、固定位置或满仓留身边。");
+            }
             if(bagList==BagList.NoBag)ImGui.TextWrapped("每次跨仓整理优先存入所选仓库。放不下的部分自动转存，不留在背包。");
             if(ImGui.BeginChild("##rules"+bagList,new Vector2(0,Math.Max(140*Scale,ImGui.GetContentRegionAvail().Y)),false))
             {
@@ -77,24 +150,27 @@ public sealed partial class Plugin
                         ImGui.PopID();
                     }
                 }
-                else foreach(var id in settings.Rules.Keys.ToArray())
+                else foreach(var (id,common,kit,handy) in settings.BagPreferences(onlyHandy).ToArray())
                 {
                     string name=Name(id);
                     if(!name.Contains(favoriteFilter,StringComparison.OrdinalIgnoreCase) && !id.ToString().Contains(favoriteFilter))continue;
                     ImGui.PushID((int)id);
-                    var r=settings.Rules.GetValueOrDefault(id)??new();
-                    var position=r.Pin>=0?$"固定 {r.Pin+1}":r.Front?"前列":"留在背包";
                     int slot=Array.FindIndex(bag,x=>x?.Id==id);
                     int total=bag.Where(x=>x?.Id==id).Sum(x=>x!.Count);
-                    string amount=r.Amount==0?"保留现有":$"{r.Amount} 个  {Grades[(int)r.Quality]}  {(r.Refill?"自动补充":"不补充")}";
-                    if(ImGui.Selectable($"{name}    ×{total}###favorite",selected.Contains(id)))
+                    StockIcon(id,"preference",true);
+                    if(ImGui.Selectable($"{name}    背包 ×{total}###favorite",selected.Contains(id)))
                     {
                         Select(id,slot,ImGui.GetIO().KeyCtrl);
                         if(slot>=0)page=slot/35;
                     }
                     ItemGroupPopup(id,useSelection:true);
-                    ImGui.TextDisabled($"{position}    ·    {amount}");
-                    Same();if(ImGui.SmallButton("取消常用")){settings.Rules.Remove(id);Change();}
+                    ImGui.TextDisabled(BagSourceText(common,kit,handy));
+                    if(common!=null)
+                    {
+                        Flow("取消常用");
+                        if(ImGui.SmallButton("取消常用")){settings.Rules.Remove(id);Change();}
+                        if(ImGui.IsItemHovered())ImGui.SetTooltip("取消常用和固定位置。独立物资清单、满仓标记保留。");
+                    }
                     ImGui.PopID();
                 }
             }

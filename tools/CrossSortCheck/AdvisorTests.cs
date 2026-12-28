@@ -88,6 +88,16 @@ internal static class AdvisorTests
         test(overlap.Choices.Count==1 && overlap.Calculate(Plan,Metadata).Rules.Classify(Metadata(71),false)==id,
             "advisor groups keep existing custom matches first");
         test(overlap.Choices[0].Protected==1 && overlap.Choices[0].Hits==0,"advisor reports manual conflict impact");
+        test(overlap.Choices[0].Conflicts.Single().Key.Contains("已有染剂组"),
+            "advice detail identifies the winning custom category");
+        var exception=SortingPresets.Copy(o);
+        exception.PreferItem(71,first);
+        var conflict=Analyze("染料和绝武放到鸟包",exception);
+        conflict.Local();conflict.Calculate(Plan,Metadata);conflict.Calculate(Plan,Metadata);
+        test(conflict.Choices[0].Conflicts.GetValueOrDefault("单品指定仓库")==1 &&
+            exception.HomeFor(71)==first,"advice detail recomputation preserves manual item override and does not double count");
+        conflict.Choices[0].Selected=false;conflict.Calculate(Plan,Metadata);
+        test(conflict.Choices[0].Conflicts.Count==0,"advice detail clears declined suggestions");
         custom.Classes[id].AfterPreset=true;
         var overflow=Analyze("染料和绝武放到鸟包",custom);overflow.Local();
         var kept=overflow.Calculate(Plan,Metadata).Rules;

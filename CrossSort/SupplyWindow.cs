@@ -21,21 +21,30 @@ public sealed partial class Plugin
     private uint[] stockMatches=[];
     private uint[]? productNames;
     private int indexedNames;
-    private Plan CrossPlan(List<Store> source,Stack?[]? original=null,bool applyingPicks=true,bool quick=false,Options? proposal=null)
+    private Plan CrossPlan(List<Store> source,Stack?[]? original=null,bool applyingPicks=true,bool quick=false,Options? proposal=null,QuickGoal? goal=null)
     {
         var settings=proposal??this.settings;
         if(settings.TransitOnly)return Planner.Build(source,settings,Name,Info);
+        if(goal!=null && (goal.Returns!=null || deposits.Count==0 && delivered.Count==0))
+        {
+            var before=source.ToDictionary(s=>s.Key,s=>s.Slots);
+            if(deposits.Count!=0 || delivered.Count!=0)
+                return new(before,["预览未应用，请先完成或清除「本次入库」，再腾空或归还清单。"]);
+            return QuickStorage.Build(source,settings,Name,Schedule.Copy(before),[],[],
+                settings.Targets.Count==0?null:Recipes,Info,goal);
+        }
         Plan Allocate(List<Store> input)=>Planner.Build(input,settings,Name,Info,original,
             settings.Targets.Count==0?null:Recipes);
         if(!applyingPicks || deposits.Count==0 && delivered.Count==0)
             return quick?Deposits.Build(source,settings,Name,[],new Dictionary<Cell,Stack>(),facts:Info,recipes:settings.Targets.Count==0?null:Recipes,quick:true):Allocate(source);
         if(!demo && deposits.Values.Any(p=>!Ordered("bag") || displayOrders["bag"].PhysicalAt(p.Slot)!=p.Physical))
             return new(source.ToDictionary(s=>s.Key,s=>s.Slots),["预览未应用，入库格位已变化，请重新选择。"]);
-        return Deposits.Build(source,settings,Name,deposits.Values,delivered,Info,original,settings.Targets.Count==0?null:Recipes,quick);
+        return Deposits.Build(source,settings,Name,deposits.Values,delivered,Info,original,settings.Targets.Count==0?null:Recipes,quick,goal);
     }
 
     private void ResetSupplyWindow()
     {
+        kitIndex=0;kitNotice="";kitCopy=null;
         stockQuery="";stockPage=stockFilter=0;treeKey=null;showAllSupplies=false;
         supplyTree=new();draft=new();folded.Clear();stockItem=backProduct=0;
         stockMatches=[];refreshResults=true;stockIndex=new([], _=>false);
@@ -70,7 +79,7 @@ public sealed partial class Plugin
         if(Button($"成品不足  {low.Length} 种",true))LookUp(low[0]);
         if(low.Length>0 && ImGui.IsItemHovered())ImGui.SetTooltip("整理范围内库存不足\n"+string.Join("、",low.Select(Name)));
     }
-    private void StockIcon(uint id,string? groupScope=null)
+    private void StockIcon(uint id,string? groupScope=null,bool useSelection=false)
     {
         var at=ImGui.GetCursorScreenPos();
         var size=new Vector2(ImGui.GetFrameHeight());
@@ -80,8 +89,18 @@ public sealed partial class Plugin
             var icon=textures.GetFromGameIcon(new GameIconLookup(Info(id).Icon,false,true)).GetWrapOrEmpty();
             ImGui.GetWindowDrawList().AddImage(icon.Handle,at,at+size);
         }
-        if(groupScope!=null)ItemGroupPopup(id,"icon"+groupScope);
+        if(groupScope!=null)ItemGroupPopup(id,"icon"+groupScope,useSelection);
         Same();
+    }
+    private void SupplyStatus()
+    {
+        var missing=MissingStock().Select(k=>k=="roster"?"雇员名单":Label(k)).ToList();
+        int cached=LookupStores().Count(s=>s.Cached);
+        if(cached!=0)ImGui.TextColored(Gold,$"含 {cached} 份本机库存缓存，格位和数量以上次读取为准。执行前需核对。");
+        if(cacheIssue!="")ImGui.TextColored(Amber,cacheIssue);
+        if(missing.Count>0 || requiresRead)
+            ImGui.TextColored(Amber,(requiresRead?"需重新读取   ":"")+(missing.Count>0?"未读  "+string.Join("、",missing)+"    ":"")+"下方按钮更新勾选范围，未读不代表没有");
+        else if(!InKits)Hint("查找包含范围外的已读库存    备料只计算勾选范围    点击仓库格位定位");
     }
     private void SupplyWindow()
     {
@@ -91,8 +110,9 @@ public sealed partial class Plugin
             showAllSupplies=false;refreshResults=true;stockPage=0;stockItem=backProduct=0;
         }
         if(stockQuery!=""){Same();if(Button("清除搜索")){stockQuery="";showAllSupplies=false;stockItem=backProduct=0;stockPage=0;refreshResults=true;}}
-        string[] filters=["常用食药","全部库存",$"备料中  {settings.Targets.Count}",$"随手  {settings.Handy.Count}"];
-        for(int i=0;i<filters.Length;i++)
+        if(stockFilter==0)stockFilter=1;
+        string[] filters=["","全部库存",$"备料中  {settings.Targets.Count}"];
+        for(int i=1;i<filters.Length;i++)
         {
             Flow(filters[i]);
             if(ViewTab(filters[i],stockQuery=="" && stockFilter==i))
@@ -100,13 +120,9 @@ public sealed partial class Plugin
                 stockQuery="";stockFilter=i;stockPage=0;showAllSupplies=i==2;stockItem=backProduct=0;refreshResults=true;
             }
         }
-        var missing=MissingStock().Select(k=>k=="roster"?"雇员名单":Label(k)).ToList();
-        int cached=LookupStores().Count(s=>s.Cached);
-        if(cached!=0)ImGui.TextColored(Gold,$"含 {cached} 份本机库存缓存，格位和数量以上次读取为准。执行前需核对。");
-        if(cacheIssue!="")ImGui.TextColored(Amber,cacheIssue);
-        if(missing.Count>0 || requiresRead)
-            ImGui.TextColored(Amber,(requiresRead?"需重新读取   ":"")+(missing.Count>0?"未读  "+string.Join("、",missing)+"    ":"")+"下方按钮更新勾选范围，未读不代表没有");
-        else Hint("查找包含范围外的已读库存    备料只计算勾选范围    点击仓库格位定位");
+        Flow("物资清单");if(Button("物资清单")){ShowKits();return;}
+        if(ImGui.IsItemHovered())ImGui.SetTooltip("前往存放偏好，管理背包常用和清单。");
+        SupplyStatus();
         var panes=Panes(265,450,490,0.34f);
         if(Panel("##supplyItems",panes.Width,panes.Height))StockResults();
         EndPanel();if(!panes.Stacked)Same();
@@ -143,8 +159,7 @@ public sealed partial class Plugin
                 .Where(i=>numeric?i==number:Name(i).Contains(query,StringComparison.OrdinalIgnoreCase)):
                 stockFilter switch
                 {
-                    0=>settings.Rules.Keys.Where(i=>Info(i).Category is 44 or 46).Concat(settings.Targets.Keys),
-                    2=>settings.Targets.Keys,3=>settings.Handy,_=>stockIndex.ById.Keys
+                    2=>settings.Targets.Keys,_=>stockIndex.ById.Keys
                 };
             stockMatches=candidates.Distinct().OrderByDescending(i=>LowStock(i))
                 .ThenByDescending(stockIndex.ById.ContainsKey).ThenBy(Name).ToArray();
@@ -162,17 +177,22 @@ public sealed partial class Plugin
         }
         ImGui.Separator();
         if(stockMatches.Length==0)ImGui.TextWrapped(query!=""?"已读仓库和配方中暂无匹配。":
-            stockFilter==0?"将食品、药品设为背包常用，或搜索成品设置备料目标。":"暂无物品。");
+            "暂无物品。");
         foreach(uint id in stockMatches.Skip(stockPage*perPage).Take(perPage))
         {
             ImGui.PushID((int)id);
             StockIcon(id,"stock");
-            string suffix=LowStock(id) && !MissingScope && !requiresRead?"  · 不足":"";
+            string suffix=LowStock(id) && !MissingScope && !requiresRead?
+                settings.Targets.ContainsKey(id)?"  · 成品不足":"  · 常用不足":"";
             int total=stockIndex.Find(id).Sum(x=>x.Item.Count);
             if(ImGui.Selectable($"{Name(id)}   ×{total}{suffix}###result",!showAllSupplies && stockItem==id,ImGuiSelectableFlags.None,
                 new Vector2(0,ImGui.GetFrameHeight())))
             {backProduct=0;PickProduct(id);}
-            if(ImGui.IsItemHovered())ImGui.SetTooltip($"{Name(id)}  #{id}    已读共 {total} 个\n右键加入自定义分组");
+            if(ImGui.IsItemHovered())
+            {
+                string goal=settings.Targets.TryGetValue(id,out var t)?$"\n备料成品目标 {t.Amount}，不改变背包保留量":"";
+                ImGui.SetTooltip($"{Name(id)}  #{id}    已读共 {total} 个{goal}\n右键加入物资清单或自定义分组");
+            }
             ItemGroupPopup(id,"stock");
             ImGui.PopID();
         }
@@ -182,28 +202,20 @@ public sealed partial class Plugin
         if(backProduct!=0 && Button("返回  "+Name(backProduct))){PickProduct(backProduct);backProduct=0;return;}
         StockIcon(id,"detail");ImGui.TextColored(Gold,$"{Name(id)}   #{id}");
         ItemGroupPopup(id,"detail");
-        Same();
-        bool handy=settings.Handy.Contains(id);
-        ImGui.BeginDisabled(settings.NoBag.Contains(id));
-        if(ImGui.Checkbox("雇员满仓时优先留在背包或鸟包",ref handy))
-        {
-            settings.SetHandy(id,handy);
-            Change();
-        }
-        if(ImGui.IsItemHovered())ImGui.SetTooltip("雇员还有空位时仍入库。满仓时优先保留原本在背包的数量，不主动取回。\n固定、单品指定、常用和只收指定组优先。");
-        ImGui.EndDisabled();
         var rule=settings.Rules.GetValueOrDefault(id);
-        Same();if(Button(rule==null?"设为常用":"常用设置"))
+        Flow("背包设置");if(Button("背包设置")){EditBagPreference(id);return;}
+        if(!demo && id>19 && stockIndex.Find(id).Any(x=>x.Store.Key!="bag"))
         {
-            if(rule==null)AddFavorites([id]);
-            OpenFavorites();
-            int pos=Array.FindIndex(stores["bag"].Slots,x=>x?.Id==id);
-            page=Math.Max(0,pos)/35;Select(id,pos);return;
+            Flow("快捷取货…");
+            if(Button("快捷取货…")){OpenQuickPickup(id,null);return;}
         }
+        BagSourceHint(id);
         bool noBag=settings.NoBag.Contains(id);
         if(ImGui.Checkbox("不放入背包",ref noBag))MarkNoBag([id],noBag);
         if(stores["bag"].Slots.Any(s=>s?.Id==id)){Same();if(Button("仅本次存入…"))OpenDepositList(id);}
         if(noBag)NoBagCombo([id],"首选仓库");
+        DrawItemMarket(id);
+        DrawStockBand(id);
         foreach(var g in stockIndex.Find(id).GroupBy(x=>x.Store.Key))
         {
             var first=g.First();
@@ -277,6 +289,13 @@ public sealed partial class Plugin
         }
         SupplyControls();
         if(draft.Error!=""){ImGui.TextWrapped(draft.Error);return;}
+        if(crafts==0)
+        {
+            ImGui.TextDisabled("成本试算 · 单次制作的直接材料，不改变备料目标");
+            DrawCost(new RecipeBatch(formula,1).DirectNeeds(),stockIndex,formula.Product,formula.Yield);
+            return;
+        }
+        DrawCost(draft,stockIndex,formula.Product,crafts*formula.Yield);
         ImGui.TextDisabled("单品试算 · 不含水晶    点击材料查位置    多个目标共用库存请看汇总");
         if(treeMode)DrawBranch(draft,id,new());
         else MaterialTable(draft);
@@ -296,6 +315,7 @@ public sealed partial class Plugin
         ImGui.TextColored(Gold,$"全部备料目标    {settings.Targets.Count} 种    共用材料合并计算");
         if(MissingScope || requiresRead)ImGui.TextColored(Amber,"库存未读全，数量仅供参考");
         if(supplyTree.Error!=""){ImGui.TextWrapped(supplyTree.Error);return;}
+        if(settings.Targets.Count>0)DrawCost(supplyTree,stockIndex);
         foreach(var (id,goal) in settings.Targets)
         {
             ImGui.PushID((int)id);
@@ -376,7 +396,7 @@ public sealed partial class Plugin
         foreach(string title in new[]{"需要","背包","鸟包","雇员","取 / 缺"})
             ImGui.TableSetupColumn(title,ImGuiTableColumnFlags.WidthFixed,(title=="取 / 缺"?91:53)*Scale);
         ImGui.TableSetupColumn("获取",ImGuiTableColumnFlags.WidthFixed,63*Scale);
-        ImGui.TableHeadersRow();
+        LedgerHeaders(7,1,2,3,4,5);
         foreach(var (id,quantity) in tree.Needs)
         {
             var r=settings.Rules.GetValueOrDefault(id);
@@ -395,12 +415,12 @@ public sealed partial class Plugin
                 .Select(g=>$"{Label(g.Key)}  ×{g.Sum(x=>x.Item.Count)}"))+(!settings.CanRefill(id)?"\n禁止补充":""));
             ItemGroupPopup(id,"need");
             ImGui.PopID();
-            ImGui.TableNextColumn();Text(quantity.ToString());
-            ImGui.TableNextColumn();Text(bag.ToString());
-            ImGui.TableNextColumn();Text(bird.ToString());
-            ImGui.TableNextColumn();Text(other.ToString());
+            ImGui.TableNextColumn();NumericCell(quantity.ToString());
+            ImGui.TableNextColumn();NumericCell(bag.ToString());
+            ImGui.TableNextColumn();NumericCell(bird.ToString());
+            ImGui.TableNextColumn();NumericCell(other.ToString());
             ImGui.TableNextColumn();
-            ImGui.TextColored(shortage>0?Amber:take>0?Gold:Aqua,quantity<=bag?"已齐":$"{take} / {shortage}");
+            NumericCell(quantity<=bag?"已齐":$"{take} / {shortage}",shortage>0?Amber:take>0?Gold:Aqua);
             ImGui.TableNextColumn();
             if(shortage>0 && (requiresRead || MissingScope))ImGui.TextDisabled("待核对");
             else IngredientAction(id,shortage,0);

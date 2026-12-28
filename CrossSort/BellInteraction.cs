@@ -32,13 +32,14 @@ public sealed partial class Plugin
 
     private void StopBell(string reason="")
     {
+        ClearBellRoute();
         StopBellWalk();bellWalk.Arrival.Reset();bellSession.Stop(reason);
     }
 
     private void StartBell(bool walk=true)
     {
         if(demo || !opened || error!="" || BellOpen()) return;
-        if(!bellSession.Pending)bellWalk.Arrival.Reset();
+        if(!bellSession.Pending){ClearBellRoute();bellWalk.Arrival.Reset();}
         allowBellWalk=walk;
         bellFault=false;
         nextRead=nextBellPoll=0;
@@ -105,6 +106,7 @@ public sealed partial class Plugin
         var now=Environment.TickCount64;
         try
         {
+            if(bellTransit is {} trip){PollBellTravel(trip,now);return;}
             if(run is {Recovering:true} recovering && PollRecovery(recovering,now))return;
             if(gate!=null){PollWindow(now,gate);return;}
             if(run is {Executing:true} job && tour==null){LocalTransfers(now,job);return;}
@@ -115,7 +117,7 @@ public sealed partial class Plugin
                 try { CheckBells(now); }
                 finally { if(!bellSession.Searching)StopBellWalk(); }
             }
-            if(Running) PollTour(now);
+            if(Running && bellTransit==null) PollTour(now);
         }
         catch(InventoryDriftException ex) when(run is {Executing:true} active)
         {
@@ -178,6 +180,16 @@ public sealed partial class Plugin
         }
         int chosen=bellSession.Step(now,who,zone,engaged,reason,candidates,Settled);
         int index=bellSession.ApproachIndex;
+        if(bellSession.Searching && index<0 && bells.Count==0 && walkBellId==0 && allowBellWalk &&
+           settings.WalkToBell && settings.GearPath!=GearNavigation.Manual && self!=null)
+        {
+            SeekBell(now,zone,self.Position);
+            return;
+        }
+        if(bellWaypoint!=null && bells.Count!=0)
+        {
+            StopBellWalk();bellWaypoint=null;
+        }
         if(bellSession.Searching && index>=0)
         {
             bellWalk.Arrival.Reset();
@@ -196,6 +208,7 @@ public sealed partial class Plugin
             try
             {
                 bellWalk.NativeRange=candidates[index].NativeRange;
+                ExtendBellApproach(now,zone);
                 ApproachGear(bellWalk,target.Position,"雇员铃",true);
                 if(bellWalk.Walking!=GearNavigation.Manual)walkBellId=target.GameObjectId;
                 bellSession.Walking($"{bellWalk.Message} · {distance:F1} 米");
@@ -220,6 +233,7 @@ public sealed partial class Plugin
             StopBell("交互状态已改变，本次未开铃。");return;
         }
         ulong result=targets->InteractWithObject((NativeObject*)bell.Address,true);
+        if(CurrentMetrics is {} metrics)metrics.Bells++;
         log.Information($"CrossSort 交互雇员铃 · 距离 {candidates[chosen].Distance:F2} 米 · 返回 {result}");
         nextRead=0;
     }

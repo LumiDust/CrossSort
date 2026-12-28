@@ -24,6 +24,8 @@ public sealed partial class Plugin
         internal readonly int Section=section;
         internal long Next,Deadline=Environment.TickCount64+20000;
         internal bool Reading,Picking,CheckedScope;
+        internal (SupplyTree Tree,StockIndex Stock)? Shopping;
+        internal bool Reviewed;
         internal int Passes;
         internal void Recheck()
         {
@@ -155,6 +157,7 @@ public sealed partial class Plugin
                 t.Gathering=null;t.Gathered=true;t.Zone=client.TerritoryType;
                 t.Recheck();t.Deadline=now+45000;return;
             }
+            if(bellTransit!=null && Running)return;
             if(client.TerritoryType!=t.Zone){StopNative("场景已改变。");return;}
             bool busy=t.Artisan?PartnerFlag("Artisan.IsBusy")!=false ||
                 CommandAvailable("/gatherbuddy") && !GbrIdle():!GbrIdle() || CommandAvailable("/artisan");
@@ -169,6 +172,7 @@ public sealed partial class Plugin
             if(now>t.Deadline){StopNative("等待仓库关闭或角色空闲超时。");return;}
             if(busy || sortDialog || production!=null || order!=null || UnsafeWindow())
             {StopNative("已有其他任务或操作尚未结束。");return;}
+            if(t.Shopping!=null)return;
             if(BellOpen() || BlockingReason()!="" || Environment.TickCount64<linkHoldUntil)return;
             var slots=Read(Bag,140);
             if(slots==null || !Ordered("bag"))return;
@@ -193,6 +197,16 @@ public sealed partial class Plugin
                 BeginNotebook(batch,true);
                 if(!Running && t.Picking && native==t)StopNative(noteMessage);
                 return;
+            }
+            if(settings.ReviewProcurement && !t.Reviewed && !t.Gathered)
+            {
+                var raw=plan.Materials();
+                if(MaterialEstimate.Read(raw,stock,settings,Price).Rows.Any(r=>r.Short>0))
+                {
+                    t.Shopping=(raw,stock);
+                    t.Deadline=now+120000;
+                    return;
+                }
             }
             if(t.Artisan && !t.Gathered && GatherForArtisan(t,stock))return;
             HandBack(t);

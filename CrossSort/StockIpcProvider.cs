@@ -46,6 +46,9 @@ public sealed partial class Plugin
             Call<uint,string>("GetStock",id=>StockQuery(null,false,id));
             Call<string,string>("PlanRestock",json=>StockQuery(json,false));
             Call<string,string>("RequestRestock",json=>StockQuery(json,true));
+            Call<string,string>("V1.GetStockBatch",json=>StockQuery(json,false,query:StockIpc.Query.Batch));
+            Call<string,string>("V1.PlanRestockByQuality",json=>StockQuery(json,false,query:StockIpc.Query.Quality));
+            Call<string,string>("V1.RequestRestockByQuality",json=>StockQuery(json,true,query:StockIpc.Query.Quality));
             Call<string,string>("GetRequestStatus",id=>
                 !framework.IsInFrameworkUpdateThread || !IpcReady || ipcRequest is not {} request || request.Id!=id
                     ?"unknown":request.State);
@@ -87,7 +90,7 @@ public sealed partial class Plugin
         }
         catch(Exception e){log.Warning(e,"CrossSort IPC 打开界面失败。");return false;}
     }
-    private string StockQuery(string? json,bool submit,uint? item=null)
+    private string StockQuery(string? json,bool submit,uint? item=null,StockIpc.Query query=StockIpc.Query.Totals)
     {
         try
         {
@@ -96,8 +99,8 @@ public sealed partial class Plugin
             if(IpcConflict || ipcRequest?.Active==true)return StockIpc.Error("busy");
             StockIpc.Goal[]? goals=item is {} id
                 ?StockItemExists(id)?[new(id,0)]:null
-                :StockIpc.Parse(json,StockItemExists);
-            if(goals==null)return StockIpc.Error("invalidRequest");
+                :StockIpc.Parse(json,StockItemExists,query);
+            if(goals==null || submit && (query==StockIpc.Query.Batch || item!=null))return StockIpc.Error("invalidRequest");
             if(submit)
             {
                 if(goals.Any(x=>StockIpc.Blocked(settings,x.ItemId)))return StockIpc.Error("blocked");
@@ -124,12 +127,13 @@ public sealed partial class Plugin
 
     private void DrawStockReview(RestockReview request)
     {
+        if(request.Quick is {} quick){DrawQuickPickup(request,quick);return;}
         bool show=true;
         var report=request.Report;
         var screen=ImGui.GetIO().DisplaySize;
         ImGui.SetNextWindowSize(Vector2.Min(screen-new Vector2(12),
             new Vector2(585,160+Math.Min(12,report.Items.Length)*28)*Scale),ImGuiCond.Always);
-        if(ImGui.Begin("跨仓整理 · 外部补货请求###CrossSortRestock",ref show,
+        if(ImGui.Begin((request.Local?"跨仓整理 · 补货核对":"跨仓整理 · 外部补货请求")+"###CrossSortRestock",ref show,
             ImGuiWindowFlags.NoCollapse|ImGuiWindowFlags.NoResize))
         {
             try
@@ -144,15 +148,16 @@ public sealed partial class Plugin
                     ImGui.TableSetupColumn("材料",ImGuiTableColumnFlags.WidthStretch);
                     foreach(string label in new[]{"目标","背包可用","预计取","仍缺"})
                         ImGui.TableSetupColumn(label,ImGuiTableColumnFlags.WidthFixed,68*Scale);
-                    ImGui.TableHeadersRow();
+                    LedgerHeaders(5,1,2,3,4);
                     foreach(var row in report.Items)
                     {
                         ImGui.TableNextRow();ImGui.TableNextColumn();Text(Name(row.ItemId));
                         if(ImGui.IsItemHovered())ImGui.SetTooltip($"#{row.ItemId}   预计取 NQ {row.TakeNq} / HQ {row.TakeHq}");
-                        ImGui.TableNextColumn();Text(row.Target.ToString());
-                        ImGui.TableNextColumn();Text(row.Bag.ToString());
-                        ImGui.TableNextColumn();Hint((row.TakeHq+row.TakeNq).ToString());
-                        ImGui.TableNextColumn();ImGui.TextColored(row.Short>0?Amber:Aqua,row.Short.ToString());
+                        if(row.Exact is {} mix)ImGui.TextWrapped($"要求 HQ {mix.RequiredHQ} · NQ {mix.RequiredNQ}");
+                        ImGui.TableNextColumn();NumericCell(row.Target.ToString());
+                        ImGui.TableNextColumn();NumericCell(row.Bag.ToString());
+                        ImGui.TableNextColumn();NumericCell((row.TakeHq+row.TakeNq).ToString(),Aqua);
+                        ImGui.TableNextColumn();NumericCell(row.Short.ToString(),row.Short>0?Amber:Aqua);
                     }
                     ImGui.EndTable();
                 }
@@ -171,16 +176,28 @@ public sealed partial class Plugin
     }
     private void StartStockRequest(RestockReview request)
     {
-        var batch=request.Confirm(settings,player.ContentId,client.TerritoryType,Environment.TickCount64,
-            !IpcReady || IpcConflict || request!=ipcRequest);
-        if(batch==null)return;
+        if(!request.Check(player.ContentId,client.TerritoryType,Environment.TickCount64,
+            !IpcReady || IpcConflict || request!=ipcRequest))return;
         var slots=Read(Bag,140);
         if(slots==null || !Ordered("bag"))
         {
-            request.Stop();Open();EndTour("背包格位尚未就绪，外部补货已停止。");return;
+            request.Stop();
+            if(request.Quick!=null){toasts.ShowNormal("快捷取货 · 背包未就绪。");return;}
+            Open();EndTour("背包格位尚未就绪，补货已停止。");return;
+        }
+        var batch=request.Confirm(settings,player.ContentId,client.TerritoryType,Environment.TickCount64,
+            !IpcReady || IpcConflict || request!=ipcRequest,new("bag","背包",slots,DateTime.Now));
+        if(batch==null)
+        {
+            if(request.Quick!=null)toasts.ShowNormal("快捷取货 · 背包数量或规则已变化，请重新选择。");
+            return;
         }
         Remember("bag","背包",slots);
         BeginNotebook(batch,true);
-        if(!Running && request.Active)request.Stop();
+        if(!Running && request.Active)
+        {
+            request.Stop();
+            if(request.Quick!=null)toasts.ShowNormal(noteMessage==""?"未能开始取货。":noteMessage);
+        }
     }
 }

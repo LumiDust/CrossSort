@@ -9,6 +9,16 @@ namespace CrossSort;
 public sealed partial class Plugin
 {
     private TransferRun? run;
+    private RunMetrics? CurrentMetrics=>run?.Metrics??(pendingNote is {Refill:true} request?request.Metrics:null);
+    private readonly List<RunSummary> recentRuns=[];
+    private RunSummary RecordRun(TransferRun job,bool completed)
+    {
+        var summary=job.Metrics.Snapshot(Environment.TickCount64,completed,job);
+        recentRuns.Insert(0,summary);
+        if(recentRuns.Count>5)recentRuns.RemoveAt(5);
+        log.Information($"CrossSort {summary.Title}。{summary.Detail}");
+        return summary;
+    }
     private bool requiresRead;
     private readonly HashSet<uint> sessionLocks=[];
     private Transfer? failedStep;
@@ -26,25 +36,27 @@ public sealed partial class Plugin
     }
     private bool Moving=>run is {Executing:true};
 
-    private TransferRun NewRun(Schedule path,RecipeBatch? batch)
+    private TransferRun NewRun(Schedule path,RecipeBatch? batch,RunMetrics? metrics=null)
     {
+        metrics??=new();
+        metrics.OnVerified=JournalConfirmed;
         // Notebook and live-only plans use the same clean visit checks as
         // forecasts. A polling reward can change the bag after confirmation.
-        var allowed=batch?.DirectNeeds().Needs.Keys.ToHashSet()??restockIds;
+        var allowed=path.Armory!=null?null:batch?.DirectNeeds().Needs.Keys.ToHashSet()??restockIds;
         string? only=batch==null && RetainerOnlyPreview?view:null;
         if((allowed!=null || only!=null) && path.RetainerVisits>0)path=path with{OnDemand=true};
         return new(path,character,client.TerritoryType)
         {
-            Fast=batch==null?fastSort:settings.FastSort,Width=batch==null?batchWidth:settings.BatchWidth,
+            Fast=path.Armory==null && (batch==null?fastSort:settings.FastSort),Width=batch==null?batchWidth:settings.BatchWidth,
             LocatePhysical=LocatePhysical,AutoRecover=batch==null?autoRecover:settings.AutoRecover,
-            OnlyRetainer=only,RestockIds=allowed,Notebook=batch
+            OnlyRetainer=only,RestockIds=allowed,Notebook=batch,Metrics=metrics
         };
     }
-    private void ConfirmSort(Schedule path,RecipeBatch? batch=null)
+    private void ConfirmSort(Schedule path,RecipeBatch? batch=null,RunMetrics? metrics=null)
     {
         if(demo || Running || path.Count==0 || character==0 || player.ContentId!=character)return;
         failedStep=null;
-        run=NewRun(path,batch);
+        run=NewRun(path,batch,metrics);
         StartTour();
     }
 
@@ -99,15 +111,24 @@ public sealed partial class Plugin
            job.Path.Goal.Keys.Any(k=>k!="bag" && !job.VerifiedEnd(k,staged.GetValueOrDefault(k)?.Slots)))
         {RecoverOrStop(job,"最终库存与预览不符，需重新读取。");return;}
         Remember("bag",Label("bag"),bag);
-        foreach(var s in staged.Values)Remember(s.Key,s.Name,s.Slots,s.Time);
+        foreach(var s in staged.Values.Where(s=>s.Key!=ArmoryLayout.Key))Remember(s.Key,s.Name,s.Slots,s.Time);
         int storesChecked=staged.Count+(RetainerOnlyPreview?0:1);
         int untouched=job.Path.Goal.Count-1-staged.Count;
-        var elapsed=TimeSpan.FromMilliseconds(Environment.TickCount64-job.StartedAt);
-        log.Information($"CrossSort 完成整理，已确认 {job.TotalConfirmed} 步，其中 {job.BatchedMoves} 步分 {job.Batches} 批发送，打开雇员物品栏 {job.RetainerOpens} 次，自动恢复 {job.Recoveries} 次，耗时 {elapsed.TotalSeconds:F1} 秒。");
         if(job.Path.HasDeposits)ClearDeposits();
         if(job.Path.Merge!=null)ResetMergeSelection();
         var picked=gearPickup;
+        var summary=RecordRun(job,true);
+        var elapsed=TimeSpan.FromMilliseconds(summary.Elapsed);
+        log.Information($"CrossSort 完成整理，已确认 {job.TotalConfirmed} 步，其中 {job.BatchedMoves} 步分 {job.Batches} 批发送，打开雇员物品栏 {job.RetainerOpens} 次，自动恢复 {job.Recoveries} 次，耗时 {elapsed.TotalSeconds:F1} 秒。");
         run=null;EndTour();
+        if(job.Path.Armory!=null)
+        {
+            section=noticePage=ArmoryPage;
+            ResetArmory();dirty=true;
+            tourNotice=job.Path.Visits.Count==1?$"兵装库整理完成，核实 {job.TotalConfirmed} 步。":
+                $"兵装库已入库 {job.Path.Visits[0].Moves.Count} 件，背包中转格已归还。";
+            return;
+        }
         if(picked!=null)
         {
             requiresRead=false;dirty=true;status=detail="";
@@ -120,16 +141,15 @@ public sealed partial class Plugin
         if(RetainerOnlyPreview)ShowRetainerPreview(view);
         else {page=0;view=job.Path.Transit!=null?FirstSortStore():"bag";}
         noticePage=section;
-        tourNotice=(job.Path.Merge!=null?"合堆完成":"整理完成")+$"，已核对 {storesChecked} 个仓库的格位，确认 {job.TotalConfirmed} 步   ·   用时 {(int)elapsed.TotalMinutes} 分 {elapsed.Seconds} 秒"+
+        tourNotice=(job.Path.Merge!=null?"合堆完成":job.Path.PartialSort?"已合堆并排列各仓，其他调仓因空间不足暂缓":"整理完成")+$"，已核对 {storesChecked} 个仓库的格位，确认 {job.TotalConfirmed} 步   ·   用时 {(int)elapsed.TotalMinutes} 分 {elapsed.Seconds} 秒"+
             (job.Path.Transit!=null?"   ·   背包已核对，中转格已归还":"")+
-            (job.RetainerOpens>0?$"   ·   打开雇员物品栏 {job.RetainerOpens} 次":"")+
+            (job.RetainerOpens>0?$"   ·   打开雇员物品栏 {job.RetainerOpens} 次（重复 {summary.Repeats} 次）":"")+
             (job.Recoveries>0?$"   ·   自动恢复 {job.Recoveries} 次":"")+
             (untouched>0?$"   ·   {untouched} 仓未操作，沿用预览":"");
         if(job.Notebook is {} batch)
         {
-            var remaining=batch.DirectNeeds().Needs.Count(e=>bag.OfType<Stack>().Where(x=>
-                x.Id==e.Key && !x.Locked && StockIndex.Allowed(x,settings.Rules.GetValueOrDefault(e.Key)?.Quality??Quality.Any))
-                .Sum(x=>x.Count)<e.Value);
+            if(batch.FromKit){FinishNotebook(KitResult(batch,stores["bag"]),true);return;}
+            var remaining=batch.ShortKinds(new StockIndex([stores["bag"]],_=>true),settings);
             FinishNotebook(remaining==0?"本次配方材料已补齐。":$"已取可用部分，仍有 {remaining} 种材料不足。");
         }
     }
@@ -150,9 +170,14 @@ public sealed partial class Plugin
             if((remote=ReadSaddle())==null)
             {RecoverOrStop(job,"鞍囊未加载完整。");return;}
         }
-        if(TickBatch(job,now,job.Current.Key,remote))
+        string key=job.Current.Key;
+        if(TickBatch(job,now,key,remote))
         {
-            if(remote!=null)
+            if(key==ArmoryLayout.Key)
+            {
+                staged[ArmoryLayout.Key]=new(ArmoryLayout.Key,"兵装库",job.Expected[ArmoryLayout.Key].ToArray(),DateTime.Now);
+            }
+            else if(remote!=null)
             {
                 staged["bird"]=new("bird",Label("bird"),remote,DateTime.Now);
                 Remember("bird",Label("bird"),remote,staged["bird"].Time);
@@ -163,7 +188,7 @@ public sealed partial class Plugin
     }
 
     private static bool NeedsUniqueCheck(Transfer move)=>
-        move.Item.Unique && move.To.Key=="bag" && move.From.Key!="bag";
+        move.Item.Unique && move.To.Key=="bag" && move.From.Key is not ("bag" or ArmoryLayout.Key);
 
     private static unsafe bool Owned(InventoryManager* manager,uint id)=>
         manager->GetInventoryItemCount(id,false,true,true)>0 || manager->GetInventoryItemCount(id,true,true,true)>0;
@@ -172,7 +197,7 @@ public sealed partial class Plugin
     {
         var order=ItemOrderModule.Instance();
         if(order==null || order->InventorySorter==null || order->InventorySorter->SortFunctionIndex!=-1)return true;
-        if(key=="bag")return false;
+        if(key is "bag" or ArmoryLayout.Key)return false;
         if(key=="bird" && (birdCapacity==0 || birdCapacity==SaddleLayout.Expanded &&
             (order->PremiumSaddleBagSorter==null || order->PremiumSaddleBagSorter->SortFunctionIndex!=-1)))return true;
         var sorter=key=="bird"?order->SaddleBagSorter:order->GetActiveRetainerSorter();
@@ -219,6 +244,7 @@ public sealed partial class Plugin
     private unsafe MoveSlots ResolvePair(Transfer move)
     {
         run?.Path.Transit?.Guard(move);
+        if(run?.Path.Armory!=null && move.From.Key=="bag")GuardArmoryDeposit(move);
         var source=move.SplitSource??(move.Pick is {Partial:false}?move.Pick:null);
         if(source is {} pick && (move.From.Key!="bag" || move.From.Slot!=pick.Slot ||
             displayOrders["bag"].PhysicalAt(pick.Slot)!=pick.Physical || !pick.Matches(move.Item)))
@@ -247,7 +273,10 @@ public sealed partial class Plugin
         (InventoryType)pair.From,pair.I,(InventoryType)pair.To,pair.J,true);
 
     private string DescribeMove(TransferRun job,Transfer move)=>
-        move.Describe(Name,Label,job.Path.Before.GetValueOrDefault("bird")?.Length??0);
+        job.Path.Armory is {} armory && move.From.Key==ArmoryLayout.Key?
+            $"{Name(move.Item.Id)}   {armory.Position(move.From.Slot)} → "+
+            (move.To.Key==ArmoryLayout.Key?armory.Position(move.To.Slot):$"背包中转格 {move.To.Slot+1}"):
+            move.Describe(Name,Label,job.Path.Before.GetValueOrDefault("bird")?.Length??0);
 
     private unsafe bool DispatchBatch(TransferRun job,long now,string key)
     {
@@ -297,7 +326,7 @@ public sealed partial class Plugin
         if(key=="bird" && (BellOpen() || Ready("InventoryBuddy")==null || remote==null ||
             !SaddleLayout.Matches(remote.Length,job.Expected[key].Length)))
             throw new InvalidOperationException("鸟包窗口状态已改变。");
-        if(key is not ("bag" or "bird"))
+        if(key is not ("bag" or "bird" or ArmoryLayout.Key))
         {
             var rm=RetainerManager.Instance();
             if(!condition[ConditionFlag.OccupiedSummoningBell] || tour?.Current is not {} row ||
@@ -333,6 +362,7 @@ public sealed partial class Plugin
             return false;
         }
         var bag=Read(Bag,140);
+        if(key==ArmoryLayout.Key && bag!=null && job.Path.Armory!=null)remote=ReadArmory(bag).Items;
         if(bag==null || !Ordered("bag") || !Ordered(key))
         {RecoverOrStop(job,"无法核实游戏显示顺序，暂停移动。");return false;}
         if(job.VisitDrift==PreviewDrift.Visit &&
@@ -466,7 +496,7 @@ public sealed partial class Plugin
         return false;
     }
 
-    private static Inv[] StorePages(string key)=>key switch {"bag"=>Bag,"bird"=>Saddle,_=>RetainerPages};
+    private static Inv[] StorePages(string key)=>key switch {"bag"=>Bag,"bird"=>Saddle,ArmoryLayout.Key=>ArmoryPages,_=>RetainerPages};
 
     private int LocatePhysical(string key,int container,ushort offset)
     {

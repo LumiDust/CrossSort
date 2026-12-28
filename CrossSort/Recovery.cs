@@ -16,7 +16,7 @@ internal sealed partial class TransferRun
     // The list has settled, but no retainer has been selected yet. Rebuild
     // from the observed bag plus the last verified state of all other stores.
     public bool AtBellBoundary=>Path.OnDemand && Path.GearIds==null && VisitDrift==PreviewDrift.Visit &&
-        Current.Key is not ("bag" or "bird");
+        Current.Key is not ("bag" or "bird" or ArmoryLayout.Key);
     public bool BellBagChanged(Stack?[] bag)=>AtBellBoundary && !Expected["bag"].SequenceEqual(bag);
 
     // Only a clean visit boundary can combine live observations with the
@@ -84,9 +84,9 @@ internal sealed partial class TransferRun
     }
 
     // A timed-out batch can finish after the deadline. Keep this window
-    // only if the two inventories exactly match a subset of its commands.
+    // only if every involved inventory exactly matches a subset of its commands.
     internal bool CanResumeHere=>Recovery==RecoveryPhase.Settling && Drift==PreviewDrift.None &&
-        !Done && Current.Key is not ("bag" or "bird") && Pending is {Ordinary:true} &&
+        !Done && Pending is {Ordinary:true} &&
         Result==0 && ErrorToast=="" && !Retried && AlignmentCount==0 &&
         !Path.HasDeposits && Path.GearIds==null && Path.Merge==null && RestockIds==null;
 
@@ -94,17 +94,17 @@ internal sealed partial class TransferRun
     // supplies two stable snapshots. The caller still waits for an idle queue.
     internal bool CheckOpenWindow(long now)=>CanResumeHere && Expired(now) && now-RecoverySince<5000;
 
-    internal bool TryResumeHere(Stack?[] bag,Stack?[] remote,long now)
+    internal bool TryResumeHere(Stack?[] bag,Stack?[]? remote,long now)
     {
-        if(!CheckOpenWindow(now) || !StableBag(bag,now) ||
-           Expected["bag"].Length!=bag.Length || Expected[Current.Key].Length!=remote.Length)return false;
-        var snapshot=new Dictionary<string,Stack?[]>
-        {
-            ["bag"]=Expected["bag"].ToArray(),[Current.Key]=Expected[Current.Key].ToArray()
-        };
+        if(!CheckOpenWindow(now) || !StableBag(bag,now))return false;
+        bool local=Current.Key=="bag";
+        if(Expected["bag"].Length!=bag.Length ||
+           (local?remote!=null:Expected[Current.Key].Length!=remote?.Length))return false;
+        var snapshot=new Dictionary<string,Stack?[]>{{"bag",Expected["bag"].ToArray()}};
+        if(!local)snapshot[Current.Key]=Expected[Current.Key].ToArray();
         var landed=new List<Transfer>();
         var remaining=new List<Transfer>();
-        Stack? Observed(Cell c)=>(c.Key=="bag"?bag:remote)[c.Slot];
+        Stack? Observed(Cell c)=>(c.Key=="bag"?bag:remote!)[c.Slot];
         for(int i=0;i<PendingCount;i++)
         {
             var op=Current.Moves[Index+i];
@@ -119,25 +119,28 @@ internal sealed partial class TransferRun
             else landed.Add(op);
         }
         if(landed.Count==0 || !bag.SequenceEqual(snapshot["bag"]) ||
-           !remote.SequenceEqual(snapshot[Current.Key]))return false;
+           !local && !remote!.SequenceEqual(snapshot[Current.Key]))return false;
         // TryBatch submits pairwise independent moves. A stable partition
         // preserves the original order of all outstanding work.
         Current.Moves.RemoveRange(Index,PendingCount);
         Current.Moves.InsertRange(Index,remaining);
         Current.Moves.InsertRange(Index,landed);
         Expected["bag"]=snapshot["bag"];
-        Expected[Current.Key]=snapshot[Current.Key];
+        if(!local)Expected[Current.Key]=snapshot[Current.Key];
         if(PendingCount>1){Batches++;BatchedMoves+=landed.Count;}
+        Metrics.OnVerified?.Invoke(this,landed.Count);
         Index+=landed.Count;Completed+=landed.Count;
         Pending=null;PendingCount=0;Trace="";fastPending=DataWaiting=false;original=null;
         ResetObservation();ResetMergeDelay();
         Width=1;LastProgress=now;Recovery=RecoveryPhase.None;Executing=true;
-        Description=$"当前雇员已核实 {landed.Count} 步，本批剩余 {remaining.Count} 步";
+        Metrics.ResumedHere++;
+        Description=$"当前仓库已核实 {landed.Count} 步，本批剩余 {remaining.Count} 步";
         return true;
     }
 
     public void BeginReread()
     {
+        Metrics.Rereads++;
         Recovery=RecoveryPhase.Reading;
         Description=Drift!=PreviewDrift.None?"预览库存发生变化，重读原范围后重算剩余步骤":"正在重新读取原整理范围，暂不移动物品";
         stableBag=null;
@@ -252,14 +255,17 @@ internal sealed partial class TransferRun
         }
         var stores=Path.Before.Keys.Select(k=>new Store(k,k,actual[k],default)).ToList();
         var transit=TransitFor(actual["bag"]);
-        var proposal=allocation??new Plan(Path.Goal,[]){Transit=transit,WarehouseSort=Path.WarehouseSort};
+        var proposal=allocation??new Plan(Path.Goal,[]){Transit=transit,WarehouseSort=Path.WarehouseSort,PartialSort=Path.PartialSort};
+        if(Path.PartialSort && !proposal.PartialSort)
+            throw new InvalidOperationException("库存变化后需重新确认，部分整理不能自动扩大为全面调仓。");
         if(transit!=null && (proposal.Transit==null || !transit.SameAs(proposal.Transit)))
             throw new InvalidOperationException("续排改变了背包中转保护范围。");
         var next=TransferPlanner.Build(stores,proposal);
         if(Path.Merge is {} request && (next.Merge==null ||
            next.Merge.Targets.Any(p=>request.Targets.GetValueOrDefault(p.Key)!=p.Value)))
             throw new InvalidOperationException("合堆续排超出已确认的物品或仓库范围。");
-        if(Path.Quick && !next.Quick)throw new InvalidOperationException("仅存背包余量模式不能切换为全面整理。");
+        if(Path.Quick && !next.Quick)throw new InvalidOperationException("背包整理期间不能切换为全面整理。");
+        if(Path.Target!=next.Target)throw new InvalidOperationException("续排目标与已确认的空位或归还清单不符。");
         if(RestockIds!=null)Restock.Validate(next,RestockIds);
         if(OnlyRetainer is {} only && next.Visits.Any(v=>v.Key!=only ||
             v.Moves.Any(m=>m.From.Key!=only || m.To.Key!=only || m.Merging || m.Split!=0)))
@@ -313,6 +319,6 @@ internal sealed partial class TransferRun
         OriginalBag=TotalConfirmed==0?null:OriginalBag??Path.Before["bag"],
         AutoRecover=AutoRecover,Recoveries=Recoveries,OnlyRetainer=OnlyRetainer,RestockIds=RestockIds,Notebook=Notebook,
         PriorConfirmed=TotalConfirmed,StartedAt=StartedAt,Batches=Batches,BatchedMoves=BatchedMoves,
-        LocatePhysical=LocatePhysical,Fast=Fast,Width=Refreshing?Width:1,RetainerOpens=RetainerOpens
+        LocatePhysical=LocatePhysical,Fast=Fast,Width=Refreshing?Width:1,Metrics=Metrics
     };
 }

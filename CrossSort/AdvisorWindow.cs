@@ -270,7 +270,7 @@ public sealed partial class Plugin
         Same();if(ImGui.SmallButton("全选")){foreach(var c in current.Choices)c.Selected=true;advicePreview=null;}
         Same();if(ImGui.SmallButton("全不选")){foreach(var c in current.Choices)c.Selected=false;advicePreview=null;}
         ImGui.TextWrapped("只调整未手动指定的物品。新组优先于自动预设，已有自定义组和单品规则优先保留。");
-        if(quickMode)ImGui.TextDisabled("按全面整理试算。快速入库只处理背包余量。");
+        if(quickMode)ImGui.TextDisabled("按全面整理试算。背包整理不会重排其他仓库。");
         var trial=advicePreview??=current.Calculate((scope,o)=>CrossPlan(scope,proposal:o),Info);
         foreach(var s in trial.Report.Shelves)
         {
@@ -295,6 +295,12 @@ public sealed partial class Plugin
                 ImGui.TableNextColumn();ImGui.TextColored(c.Selected?Gold:Rgb(colors.Muted),c.Title);
                 ImGui.TextWrapped(c.Detail);
                 if(c.Reason!=""){ImGui.PushStyleColor(ImGuiCol.Text,Rgb(colors.Muted));ImGui.TextWrapped(c.Reason);ImGui.PopStyleColor();}
+                if(c.Selected && advicePreview!=null && c.Conflicts.Count>0)
+                {
+                    ImGui.PushStyleColor(ImGuiCol.Text,Amber);
+                    ImGui.TextWrapped(string.Join("，",c.Conflicts.OrderByDescending(p=>p.Value).Select(p=>$"{p.Key} {p.Value} 格")));
+                    ImGui.PopStyleColor();
+                }
                 ImGui.TableNextColumn();ImGui.SetNextItemWidth(-1);
                 if(ImGui.BeginCombo("##to",SpaceLabel(c.Target)))
                 {

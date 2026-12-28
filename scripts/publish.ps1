@@ -29,7 +29,10 @@ foreach ($r in $releases) {
 $current = @($releases | Where-Object tag_name -CEQ $tag)
 if (!$current.Count -or $current[0].draft) {
     if (!$current.Count) {
-        gh release create $tag --verify-tag --draft --title "跨仓整理 $($tag.Substring(1))" --generate-notes
+        $notes = "docs/releases/$tag.md"
+        $noteArgs = @('--generate-notes')
+        if (Test-Path -LiteralPath $notes -PathType Leaf) { $noteArgs = @('--notes-file', $notes) }
+        gh release create $tag --verify-tag --draft --title "跨仓整理 $($tag.Substring(1))" @noteArgs
     }
     $paths = @($names | ForEach-Object { Join-Path $package $_ })
     gh release upload $tag @paths --clobber

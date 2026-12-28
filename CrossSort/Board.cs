@@ -79,8 +79,8 @@ public sealed partial class Plugin
         if(report==null)SupplyShortcut();
         else
         {
-            Flow("拖动改去向 · 点击编辑");
-            ImGui.TextDisabled("拖动改去向 · 点击编辑");
+            Flow("拖到其他仓库改去向 · 同级拖动排序");
+            ImGui.TextDisabled("拖到其他仓库改去向 · 同级拖动排序");
         }
         DepotSelectionBar();
         var tree=new DepotTree(settings);
@@ -89,6 +89,7 @@ public sealed partial class Plugin
         {
             if(!ImGui.IsMouseDown(ImGuiMouseButton.Left) && !ImGui.IsMouseReleased(ImGuiMouseButton.Left))movingGroup=0;
             else if(ImGui.GetMouseDragDelta(ImGuiMouseButton.Left,0).Length()>4*Scale)draggingGroup=true;
+            if(draggingGroup)ImGui.SetMouseCursor(ImGuiMouseCursor.ResizeAll);
         }
         if(cacheIssue!="")ImGui.TextColored(Amber,cacheIssue);
         var boxes=LookupKeys().ToList();
@@ -119,8 +120,7 @@ public sealed partial class Plugin
         }
         if(movingGroup!=0 && draggingGroup)
         {
-            string title=depotSelection.Count>1?$"批量移动 {depotSelection.Count} 组":settings.GroupPath(movingGroup);
-            ImGui.SetTooltip(title+"\n"+(dropHint!=""?dropHint:"拖到目标仓库，松开后更新预览"));
+            DragCard(settings);
         }
         if(ImGui.IsMouseReleased(ImGuiMouseButton.Left)){movingGroup=0;draggingGroup=false;}
     }
@@ -209,6 +209,7 @@ public sealed partial class Plugin
             if(visible && offerPanel && showOffers)DrawShelfOffers(report!);
             else if(visible)
             {
+                DragScroll();
                 if(!auto && report!=null)ShelfRestrictions(key);
                 if(bag && included)
                     ImGui.TextDisabled(rows.Count==0?"未指定整组 · 临时持有不记偏好":"手动指定 · 整组入包");
@@ -237,6 +238,7 @@ public sealed partial class Plugin
         }
         EndPanel();
         if(movingGroup==0 || !draggingGroup || !ImGui.IsMouseHoveringRect(start,start+new Vector2(width,height)))return;
+        if(movingFrom==key)return;
         var batch=depotSelection.Count>1?depotSelection.Plan(settings,key,drag:true):null;
         var action=batch==null?tree.ActionFor(movingGroup,movingFrom,key,near):
             batch.Changes>0?DepotAction.Assign:DepotAction.None;
@@ -248,7 +250,7 @@ public sealed partial class Plugin
             _=>key=="auto"?"改为自动分配":bag?"整组优先放入背包 · 持续生效":"首选仓库 → "+Label(key)
         };
         if(!auto && !included && action!=DepotAction.Reorder)dropHint+="（未参与，勾选后生效）";
-        ImGui.GetWindowDrawList().AddRect(start,start+new Vector2(width,height),ImGui.GetColorU32(Aqua),6*Scale,ImDrawFlags.None,2*Scale);
+        ImGui.GetForegroundDrawList().AddRect(start,start+new Vector2(width,height),ImGui.GetColorU32(Aqua),6*Scale,ImDrawFlags.None,2*Scale);
         if(!ImGui.IsMouseReleased(ImGuiMouseButton.Left))return;
         if(batch!=null)depotBatch=batch;
         else if(tree.Drop(movingGroup,movingFrom,key,near))Change();

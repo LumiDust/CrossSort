@@ -18,6 +18,12 @@ internal sealed class AdviceContext
         internal string Target=Key;
         internal bool Edited;
         internal int Hits,Protected;
+        internal readonly Dictionary<string,int> Conflicts=[];
+        internal void Retain(string reason)
+        {
+            Protected++;
+            Conflicts[reason]=Conflicts.GetValueOrDefault(reason)+1;
+        }
         internal void Move(string key){Target=key;Selected=Edited=true;}
     }
     private sealed record Response(RuleIdea[] Suggestions);
@@ -172,7 +178,14 @@ internal sealed class AdviceContext
             {Skipped.Add("调整去向只能指定已有分类和仓库。");return;}
             string name=baseline.GroupName(id);
             if(!groups.ContainsKey(id))
-            {Skipped.Add(name+" · 保留手动设置、排除或停用状态。");return;}
+            {
+                int owner=baseline.RouteOwner(id);
+                string why=!baseline.Active(id)?"分类或上级已停用":
+                    pinned.Contains(id) || pinned.Contains(owner)?"保留本次手动调整":
+                    baseline.AvoidStores.ContainsKey(owner)?"保留仓库排除规则":
+                    owner!=id?$"沿用上级「{baseline.GroupName(owner)}」的手动去向":"保留手动指定的去向";
+                Skipped.Add(name+" · "+why);return;
+            }
             if(baseline.PrimaryOf(id)==key || Choices.Any(x=>x.Group==id))
             {Skipped.Add(name+" · 已有相同去向或清单中重复。");return;}
             Choices.Add(new(name,"调整分类去向",idea.Reason,id,null,key));return;
@@ -259,7 +272,7 @@ internal sealed class AdviceContext
         var ids=new Dictionary<int,Choice>();
         foreach(var choice in Choices)
         {
-            choice.Hits=choice.Protected=0;
+            choice.Hits=choice.Protected=0;choice.Conflicts.Clear();
             if(!choice.Selected)continue;
             int id=choice.Group;
             if(choice.Rule is {} rule)
@@ -277,6 +290,18 @@ internal sealed class AdviceContext
             ids[id]=choice;
         }
         rules.PendingLayout=false;
+        string Conflict(Stack item,int actual)
+        {
+            if(item.Locked)return "格位受保护";
+            if(rules.NoBag.Contains(item.Id))return "不放入背包";
+            if(rules.HomeFor(item.Id)!=null)return "单品指定仓库";
+            if(rules.ItemGroups.ContainsKey(item.Id))return "单品指定分类";
+            if(rules.Rules.ContainsKey(item.Id))return "背包常用规则";
+            if(rules.Handy.Contains(item.Id))return "满仓优先留身边";
+            if(rules.AvoidStores.ContainsKey(rules.RouteOwner(actual)))return "仓库排除规则";
+            if(rules.ManualRoute(actual))return "手动去向 · "+rules.GroupName(actual);
+            return actual==0?"其他保留规则":"优先匹配 · "+rules.GroupName(actual);
+        }
         Stack? Reclassify(Stack? x,bool active)
         {
             if(x==null)return null;
@@ -289,11 +314,15 @@ internal sealed class AdviceContext
                 {
                     if(group==owner)
                     {
-                        if(x.Locked || rules.HomeFor(x.Id)!=null)c.Protected++;
+                        if(x.Locked || rules.HomeFor(x.Id)!=null)c.Retain(Conflict(x,id));
                         else c.Hits++;
                     }
-                    else if(c.Rule is {AfterPreset:false} filter && filter.Matches(f,x.Hq,false))c.Protected++;
-                    else if(c.Rule is {AfterPreset:true} && rules.SupplementGroups(x with{Group=id},f).Contains(group))c.Hits++;
+                    else if(c.Rule is {} filter && filter.Matches(f,x.Hq,false))
+                    {
+                        if(filter.AfterPreset && !x.Locked && rules.SupplementGroups(x with{Group=id},f).Contains(group))
+                            c.Hits++;
+                        else c.Retain(Conflict(x,id));
+                    }
                 }
             }
             return x with{Group=id};

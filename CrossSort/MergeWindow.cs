@@ -63,6 +63,25 @@ public sealed partial class Plugin
 
     private void SpaceActions()
     {
+        if(activityPage!=0)
+        {
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextDisabled(journalNotice!=""?journalNotice:activityPage==1?"只记录本角色的已核实移动和已观察变化":"建议仅供选择，存取前按实际库存核对");
+            RightButtons("刷新库存");
+            if(Button("刷新库存"))StartTour();
+            return;
+        }
+        if(valuePage)
+        {
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextDisabled(marketStatus!=""?marketStatus:"仅计近期成交或手动价，未扣税费。点击物品查看配方和定价。");
+            RightButtons("刷新库存","更新报价");
+            if(Button("刷新库存")){StartTour();return;}
+            Same();
+            var warehouse=values.FirstOrDefault(v=>v.Key==valueKey)??values.FirstOrDefault();
+            if(warehouse!=null && !dirty)QueryButton(warehouse.Rows.Select(r=>r.Id),"更新报价",true);
+            return;
+        }
         bool missing=MissingScope || requiresRead || dirty || error!="";
         int count=mergeEstimate?.Merge?.Targets.Count??0;
         ImGui.AlignTextToFramePadding();

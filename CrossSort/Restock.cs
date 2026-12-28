@@ -1,6 +1,58 @@
 namespace CrossSort;
 
-internal readonly record struct MaterialMix(int RequiredHQ,int RequiredNQ,int PreferHQ,int PreferNQ);
+// Quick pickup is an increment of one grade. Convert it once to a fixed
+// destination total, so retries cannot add the requested quantity twice.
+internal sealed record QuickQuote(uint Id,bool Hq,int Before,int Available,int Room,string Sources,bool Cached)
+{
+    internal int Maximum=>Math.Min(Available,Room);
+    internal string Grade=>Hq?"HQ":"NQ";
+    internal int Count(Store bag)=>bag.Slots.OfType<Stack>().Where(x=>!x.Locked && x.Id==Id && x.Hq==Hq).Sum(x=>x.Count);
+    internal StockIpc.Goal Goal(int quantity)
+    {
+        if(quantity<1 || quantity>Maximum)throw new ArgumentOutOfRangeException(nameof(quantity));
+        int target=checked(Before+quantity);
+        return new(Id,target){Exact=new(Hq?target:0,Hq?0:target,0,0)};
+    }
+    internal static QuickQuote Read(Stack item,Store bag,IEnumerable<Store> included,Options options)
+    {
+        var rule=options.Rules.GetValueOrDefault(item.Id)??new();
+        bool Match(Stack x)=>!x.Locked && Transfer.SameKind(x,item);
+        var sources=included.Where(s=>s.Key!="bag").Select(s=>(s.Name,s.Cached,
+            Count:s.Slots.OfType<Stack>().Where(Match).Sum(x=>x.Count))).Where(s=>s.Count>0).ToArray();
+        int before=bag.Slots.OfType<Stack>().Where(Match).Sum(x=>x.Count);
+        int room=0;
+        if(options.CanRefill(item.Id) && StockIndex.Allowed(item,rule.Quality) && !item.Locked &&
+           !bag.Cached && bag.Key=="bag" && !(item.Unique && bag.Slots.Any(x=>x?.Id==item.Id)))
+        {
+            var pins=options.Rules.Values.Where(r=>r.Pin>=0).Select(r=>r.Pin).ToHashSet();
+            for(int i=0;i<bag.Slots.Length;i++)
+            {
+                if(bag.Slots[i] is {} x)
+                {
+                    if(Match(x))room+=Math.Max(0,item.Limit-x.Count);
+                }
+                else if(i==rule.Pin || !pins.Contains(i))room+=item.Limit;
+            }
+            if(item.Unique)room=Math.Min(room,1);
+        }
+        return new(item.Id,item.Hq,before,sources.Sum(s=>s.Count),room,
+            string.Join("　",sources.Select(s=>$"{(s.Name=="陆行鸟鞍囊"?"鸟包":s.Name)} ×{s.Count}")),sources.Any(s=>s.Cached));
+    }
+}
+
+internal sealed class QuickPickup(QuickQuote nq,QuickQuote hq,bool preferHq,bool returnClosed)
+{
+    internal readonly QuickQuote Nq=nq,Hq=hq;
+    internal readonly bool ReturnClosed=returnClosed;
+    internal bool High=preferHq?hq.Maximum>0:nq.Maximum==0 && hq.Maximum>0;
+    internal QuickQuote Selected=>High?Hq:Nq;
+    internal int Quantity=1;
+}
+
+internal readonly record struct MaterialMix(int RequiredHQ,int RequiredNQ,int PreferHQ,int PreferNQ)
+{
+    internal int AnyFloor {get;init;}
+}
 internal static class Restock
 {
     internal readonly record struct Demand(int Bag,int Nq,int Hq,int Short)
@@ -18,18 +70,19 @@ internal static class Restock
                 (x.Store.Key=="bag")==local && StockIndex.Allowed(x.Item,rule.Quality)).Sum(x=>x.Item.Count);
             int h=Available(true,true),n=Available(false,true);
             int needH=Math.Max(0,quality.RequiredHQ-h),needN=Math.Max(0,quality.RequiredNQ-n);
-            int flexible=Math.Max(0,quantity-bag-needH-needN);
             int limit=!options.CanRefill(id)?0:stock.Find(id).Any(x=>x.Item.Unique)
                 ?stock.Find(id).Any(x=>x.Store.Key=="bag")?0:1:int.MaxValue;
             int remoteH=Math.Min(limit,Available(true,false)),remoteN=Math.Min(limit,Available(false,false));
             int takeH=Math.Min(remoteH,needH),takeN=Math.Min(Math.Min(remoteN,limit-takeH),needN);
+            int flexible=Math.Max(0,Math.Max(quantity-bag-needH-needN,quality.AnyFloor-bag-takeH-takeN));
             int extra=Math.Min(flexible,limit-takeH-takeN);
             int prefer=rule.Quality==Quality.HqFirst?extra:rule.Quality==Quality.NqFirst?0:
                 Math.Clamp(quality.PreferHQ-Math.Max(0,h-quality.RequiredHQ),0,extra);
             int addH=Math.Min(remoteH-takeH,prefer);
             int addN=Math.Min(remoteN-takeN,extra-addH);
             takeH+=Math.Min(remoteH-takeH,extra-addN);takeN+=addN;
-            return new(bag,takeN,takeH,needH+needN+flexible-takeH-takeN);
+            int missingGrade=Math.Max(0,needH-takeH)+Math.Max(0,needN-takeN);
+            return new(bag,takeN,takeH,Math.Max(missingGrade,quantity-bag-takeH-takeN));
         }
         int left=Math.Max(0,quantity-bag);
         if(left==0 || !options.CanRefill(id))return new(bag,0,0,left);
@@ -84,7 +137,7 @@ internal static class Restock
         foreach(var s in verified.Values)Cover(s);
         while(request.Count>0 && candidates.Count>0)
         {
-            var best=BestSource(candidates,request);
+            var best=BestSource(candidates,request,batch.Withdrawal!=null);
             if(best==null)break;
             check.Add(best.Key);Cover(best);candidates.Remove(best);
         }
@@ -99,19 +152,23 @@ internal static class Restock
         return check;
     }
 
-    private static Store? BestSource(IEnumerable<Store> stores,Dictionary<(uint Id,bool Hq),int> requests)=>
+    private static Store? BestSource(IEnumerable<Store> stores,Dictionary<(uint Id,bool Hq),int> requests,bool quick)=>
         stores.Select(s=>(Store:s,Matches:s.Slots.OfType<Stack>()
             .Where(x=>!x.Locked && requests.ContainsKey((x.Id,x.Hq))).GroupBy(x=>(x.Id,x.Hq)).ToList()))
             .Where(s=>s.Matches.Count>0).OrderByDescending(s=>s.Matches.Count)
             .ThenByDescending(s=>s.Matches.Sum(g=>Math.Min(requests[g.Key],g.Sum(x=>x.Count))))
+            .ThenByDescending(s=>quick && s.Store.Key=="bird")
             .Select(s=>s.Store).FirstOrDefault();
 
-    internal static Plan Build(List<Store> scope,Options options,SupplyTree tree,Func<uint,string> name)
+    internal static Plan Build(List<Store> scope,Options options,SupplyTree tree,Func<uint,string> name,
+        int? previewWithReserve=null)
     {
-        if(scope.Any(s=>s.Cached))throw new InvalidOperationException("补货前需要实读雇员库存。");
+        if(previewWithReserve==null && scope.Any(s=>s.Cached))throw new InvalidOperationException("补货前需要实读雇员库存。");
         var before=scope.ToDictionary(x=>x.Key,x=>x.Slots);
         Plan Abort(string message)=>new(before,["预览未应用，"+message]);
         if(tree.Error!="")return Abort(tree.Error);
+        if(tree.Withdrawal is {} pick && pick.Count(scope.Single(s=>s.Key=="bag"))<pick.Before)
+            return Abort("背包中该品质的物品已减少，为避免超量取货，请重新选择数量。");
         var result=Schedule.Copy(before);
         var bag=result["bag"];
         List<string> warnings=[];
@@ -130,7 +187,7 @@ internal static class Restock
         var stores=scope.Where(s=>s.Key!="bag").ToList();
         while(stores.Count>0 && requests.Count>0)
         {
-            var store=BestSource(stores,requests);
+            var store=BestSource(stores,requests,tree.Withdrawal!=null);
             if(store==null)break;
             stores.Remove(store);
             var remote=result[store.Key];
@@ -150,13 +207,15 @@ internal static class Restock
                         .OrderByDescending(j=>j==pin));
                     foreach(int j in slots)
                     {
+                        if(previewWithReserve is {} reserve && bag[j]==null && bag.Count(x=>x==null)<=reserve)break;
                         int old=bag[j]?.Count??0;
                         int add=Math.Min(remaining,item.Limit-old);
                         bag[j]=item with{Count=old+add};
                         remaining-=add;
                         if(remaining==0)break;
                     }
-                    if(remaining!=0)return Abort("背包空位不足，无法补齐材料。");
+                    if(previewWithReserve!=null)take-=remaining;
+                    else if(remaining!=0)return Abort("背包空位不足，无法补齐材料。");
                     remote[i]=take==item.Count?null:item with{Count=item.Count-take};
                     left-=take;
                     if(left==0)break;
@@ -164,7 +223,8 @@ internal static class Restock
                 if(left==0)requests.Remove(group.Key);else requests[group.Key]=left;
             }
         }
-        if(requests.Count>0)return Abort("库存不足以完成取料计划。");
+        if(requests.Count>0 && previewWithReserve==null)return Abort("库存不足以完成取料计划。");
+        foreach(var (kind,n) in requests)warnings.Add($"{name(kind.Id)} 空格不足，暂缓补充 {n} 个。");
         return new(result,warnings);
     }
 

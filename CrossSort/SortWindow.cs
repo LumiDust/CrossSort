@@ -24,6 +24,8 @@ public sealed partial class Plugin
     private Task<Schedule>? planning;
     private Plan? frozen;
     private HashSet<uint>? restockIds;
+    private bool LocalFreePlan=>section==0 && plan.Goal is {FreeSlots:>0} && plan.Result.Count==1 &&
+        plan.Inbound!=null && plan.Inbound.All(m=>m.Remote==null);
 
     private void PrepareSort(Plan? mergeOnly=null)
     {
@@ -31,7 +33,7 @@ public sealed partial class Plugin
         LoadSpeedDefaults();
         sortDialog=true;sortIssue="";planning=null;sortReadFirst=false;frozen=plan;
         restockIds=section==6?supplyTree.Needs.Keys.ToHashSet():null;
-        if(dirty || (plannedLocal=="supplies")!=(section==6) || IsCrossMode && plannedQuick!=quickMode){sortIssue="预览正在更新，请稍后重试。";return;}
+        if(dirty || (plannedLocal=="supplies")!=(section==6) || IsCrossMode && (plannedQuick!=quickMode || plannedTarget!=sortTarget)){sortIssue="预览正在更新，请稍后重试。";return;}
         if(section==6 && settings.Targets.Count==0){sortIssue="先搜索成品并点击「加入自动备料」。";return;}
         if(demo){sortIssue="示例只支持预览。返回角色库存后可以开始整理。";return;}
         if(character==0 || error!=""){sortIssue="角色库存尚未就绪。";return;}
@@ -40,7 +42,8 @@ public sealed partial class Plugin
         if(RetainerOnlyPreview && (plannedLocal!=view || !roster.ContainsKey(view) || !Included(view) ||
             !stores.ContainsKey(view) || !stores.ContainsKey("bag") || !Ordered(view) || !Ordered("bag")))
         {sortIssue="请先读取该雇员物品栏和背包的显示格位。";return;}
-        if(!BagOnlyPreview && !RetainerOnlyPreview && (requiresRead || (section==6?MissingLive:MissingScope)))
+        bool localFree=mergeOnly==null && LocalFreePlan;
+        if(!BagOnlyPreview && !RetainerOnlyPreview && (requiresRead || (section==6?MissingLive:MissingScope && !localFree)))
         {
             sortIssue="所选库存还未完整读取。请先读取并核对预览，再开始整理。";sortReadFirst=true;return;
         }
@@ -48,9 +51,18 @@ public sealed partial class Plugin
         {sortIssue="请先返回雇员名单或退出交互，再开始整理。";return;}
         var snapshot=mergeOnly??plan;
         if(mergeOnly!=null && (!IsCrossMode || snapshot.Merge==null)){sortIssue="合堆预览失效，请重新选择。";return;}
-        if(snapshot.Warnings.FirstOrDefault()?.StartsWith("预览未应用")==true){sortIssue=snapshot.Warnings[0];return;}
-        List<Store> scope=BagOnlyPreview?[stores["bag"]]:RetainerOnlyPreview?[stores["bag"],stores[view]]:section==6?Scope():PreviewScope();
-        bool forecast=!BagOnlyPreview && !RetainerOnlyPreview && section!=6 && (scope.Count>1 || mergeOnly!=null);
+        if(snapshot.Warnings.FirstOrDefault()?.StartsWith("预览未应用")==true)
+        {
+            sortIssue=snapshot.Warnings[0];
+            if(section==0 && snapshot.Block is {} blocked)
+            {
+                showWarnings=true;
+                sortIssue+=$" 该物品还需 {blocked.Slots} 格。取消后可在预览里查看各仓限制。";
+            }
+            return;
+        }
+        List<Store> scope=BagOnlyPreview || localFree?[stores["bag"]]:RetainerOnlyPreview?[stores["bag"],stores[view]]:section==6?Scope():PreviewScope();
+        bool forecast=!BagOnlyPreview && !RetainerOnlyPreview && section!=6 && (scope.Count>1 || mergeOnly!=null || localFree);
         if(IsCrossMode && settings.TransitOnly && snapshot.Transit==null)
         {sortIssue="背包仅供中转，请核对所选仓库并更新预览。";return;}
         if(mergeOnly==null && forecast && !settings.TransitOnly && deposits.Values.Any(p=>!ValidPick(p))){sortIssue="入库格位已变化，请在「本次入库」重新选择。";return;}
@@ -112,18 +124,30 @@ public sealed partial class Plugin
             else if(path.Count==0)
             {
                 if(restockIds!=null && plan.Warnings.Count>0)ImGui.TextWrapped("当前无可取材料。"+string.Join("，",plan.Warnings.Take(6)));
+                else if(path.Quick && plan.Warnings.Count!=0)ImGui.TextWrapped(string.Join("，",plan.Warnings.Take(3)));
+                else if(path.Target is {FreeSlots:>0} goal && path.Before["bag"].Count(x=>x==null)>=goal.FreeSlots)
+                    Hint("背包空位已达标，无需移动。");
                 else if(path.Quick)ImGui.TextWrapped("没有可直接入库的物品。"+string.Join("，",plan.Warnings.Take(3)));
                 else if(path.OnDemand)Hint("按现有记录无需移动。若库存有变化，可点「刷新库存」核对。");
                 else Hint("库存已符合当前预览，无需移动。");
             }
             else
             {
-                ImGui.TextColored(Gold,restockIds!=null?"只补材料 · 按全部已启用目标取缺口，拆堆余量放回原仓。":
+                if(plan.PartialSort)ImGui.TextWrapped(plan.Warnings[0]);
+                else ImGui.TextColored(Gold,restockIds!=null?"只补材料 · 按全部已启用目标取缺口，拆堆余量放回原仓。":
                     path.Transit!=null?"只整理所选仓库 · 按分类分配并排好仓内顺序。":
-                    path.Quick?"仅存背包余量 · 不取出物品，不重排仓库。":
+                    path.Target is {Returns:not null}?"归还清单余量 · 其他物品不动，保留常用、备料与仍启用的清单。":
+                    path.Quick?$"背包整理 · {(path.Target?.Arrange==true?"按规则排列背包":"保留原格位")} · {(path.Target?.Refill==true?"只补启用清单":"只存不取")} · 不重排其他仓库":
                     BagOnlyPreview?"只移动背包内的整堆物品，不访问雇员或鸟包。":
                     RetainerOnlyPreview?$"只在「{Label(view)}」仓内换位，背包只读。":"全面整理 · 按规则跨仓存取并排列各仓格位。");
                 var steps=path.Visits.SelectMany(x=>x.Moves).ToArray();
+                if(path.Target is {Returns:null} goal)
+                {
+                    int added=path.Goal["bag"].OfType<Stack>().GroupBy(x=>(x.Id,x.Hq))
+                        .Count(g=>g.Sum(x=>x.Count)>path.Before["bag"].OfType<Stack>().Where(x=>(x.Id,x.Hq)==g.Key).Sum(x=>x.Count));
+                    ImGui.TextWrapped($"背包空格 {path.Before["bag"].Count(x=>x==null)} → {path.Goal["bag"].Count(x=>x==null)}"+
+                        (goal.FreeSlots>0?$"（目标 {goal.FreeSlots} 格）":"")+"    清单补入 "+added+" 项");
+                }
                 if(path.Transit!=null)
                 {
                     int free=path.Before["bag"].Count(x=>x==null);
@@ -209,7 +233,7 @@ public sealed partial class Plugin
                     if(ImGui.IsItemHovered())ImGui.SetTooltip(string.Join("\n",route.Chunk(5).Select(a=>string.Join(" → ",a))));
                 }
                 ImGui.TextDisabled($"拆堆 {steps.Count(x=>x.Split>0)}    合堆 {steps.Count(x=>x.Merging)}"+
-                    (path.Quick?"    仅存入背包余量":"    跨仓物品经背包中转，循环换仓可能需要回访"));
+                    (path.Target!=null?"    "+path.Target.Label:path.Quick?"    背包整理":"    跨仓物品经背包中转，循环换仓可能需要回访"));
                 ImGui.TextDisabled((fastSort?$"每批最多 {batchWidth} 步":"逐步移动")+
                     (autoRecover?$"    中断后最多续排 {TransferRun.RecoveryLimit} 次":"    中断后停止"));
                 if(path.Count>100) ImGui.TextColored(Amber,"本次步骤较多，可能需要数分钟或更长时间。");
@@ -224,7 +248,7 @@ public sealed partial class Plugin
                     }
                 }
                 if(restockIds!=null && plan.Warnings.Count>0) ImGui.TextWrapped("仅取可用部分。"+string.Join("，",plan.Warnings.Take(5)));
-                else if(plan.Warnings.Count>0) ImGui.TextColored(Amber,$"预览中有 {plan.Warnings.Count} 条空间或数量提示，请先核对明细。");
+                else if(!plan.PartialSort && plan.Warnings.Count>0) ImGui.TextColored(Amber,$"预览中有 {plan.Warnings.Count} 条空间或数量提示，请先核对明细。");
                 if(fromPreview && path.OnDemand)ImGui.TextWrapped("发现库存变化时，自动按实况重算剩余步骤。");
                 else if(fromPreview)ImGui.TextWrapped(autoRecover?"打开仓库后如发现变化，会暂停并重读原范围，按当前规则重算后续排。":"已关闭自动续排，打开仓库后如发现变化会停止。");
                 ImGui.TextWrapped("整理期间请勿操作背包、切换雇员或移动角色。可以随时停止，已完成的移动不会自动撤回。");
@@ -291,6 +315,7 @@ public sealed partial class Plugin
             }
             if(job.Recovering)ImGui.TextDisabled(job.Path.Merge!=null?"仅按已确认的物品、品质与目标重算合堆步骤。":job.Drift==PreviewDrift.None?
                 "按原范围和目标续排，恢复后逐步核对。点击停止可取消。":"发现库存变化，按原范围与分类规则重新规划。点击停止可取消。");
+            else if(job.Path.Armory!=null)ImGui.TextDisabled("兵装库 · 逐件检查套装和格位");
             else
             {
                 ImGui.Checkbox("批量移动",ref job.Fast);

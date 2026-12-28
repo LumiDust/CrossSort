@@ -37,7 +37,7 @@ public sealed partial class Plugin
             2*(style.WindowPadding.X+style.FramePadding.X)+style.ItemSpacing.X+ImGui.GetFrameHeight()+4*Scale);
         float right=list.X+list.ScaledWidth;
         var x=right+w<size.X?right:Math.Max(0,list.X-w);
-        var y=Math.Clamp(list.Y+24*Scale,0,Math.Max(0,size.Y-130*Scale));
+        var y=Math.Clamp(list.Y+24*Scale,0,Math.Max(0,size.Y-164*Scale));
         ImGui.SetNextWindowPos(new Vector2(x,y));
         bool visible=ImGui.Begin("##CrossSortAtBell",ImGuiWindowFlags.AlwaysAutoResize|ImGuiWindowFlags.NoDecoration|
             ImGuiWindowFlags.NoSavedSettings|ImGuiWindowFlags.NoFocusOnAppearing);
@@ -50,6 +50,8 @@ public sealed partial class Plugin
             if(Running || sortChoice.ReviewPending)return;
             if(Button("空间分析")){Open();Navigate(SpacePage);dirty=true;return;}
             Same();if(Button("刷新库存")){Open();section=0;StartTour();}
+            if(!Running && production==null && settings.KitBatch(supplyTree,Info) is {} batch &&
+                batch.Pickup!.Keys.Any(settings.CanRefill) && Button(KitButton))RefillKits(batch);
         }
         finally {ImGui.End();}
     }
@@ -63,6 +65,10 @@ public sealed partial class Plugin
         {
             if(!visible) return;
             if(native!=null)ImGui.TextColored(Gold,$"{native.Partner} 清单备料    取料完成后自动继续原清单");
+            else if(pendingNote?.Batch.Withdrawal is {} pick && ipcRequest?.Quick is {} quick)
+                ImGui.TextColored(Gold,$"快捷取货    {Name(pick.Id)} {pick.Grade} × {quick.Quantity}    取到背包");
+            else if(pendingNote?.Batch is {FromKit:true,Pickup:{} kit})
+                ImGui.TextColored(Gold,$"物资清单    核对 {kit.Count} 种物品");
             else if(pendingNote?.Batch is {External:true,Pickup:{} items})
                 ImGui.TextColored(Gold,$"外部补货清单    核对 {items.Count} 种材料");
             else if(pendingNote is {Refill:true} request)
@@ -75,8 +81,13 @@ public sealed partial class Plugin
             if(job.Queue.Count==0)
             {
                 ImGui.TextWrapped(bellSession.Message.Length>0?bellSession.Message:"正在核对雇员名单和整理范围…");
+                if(bellSession.Searching && bellTransit==null && allowBellWalk && settings.WalkToBell &&
+                   settings.GearPath!=GearNavigation.Manual && settings.LeveTravel!=GearTravel.Manual &&
+                   !settings.TravelToBell && bellNoLocal && gearPickup==null &&
+                   Button($"开启跨图找铃（每批上限 {settings.TravelGilLimit:N0} 金币）"))
+                {settings.TravelToBell=true;SavePreferences();}
                 if(!allowBellWalk && bellSession.Searching && settings.WalkToBell &&
-                    settings.GearPath!=GearNavigation.Manual && bellSession.ApproachIndex>=0 && Button("走近雇员铃"))
+                    settings.GearPath!=GearNavigation.Manual && Button("自动找铃"))
                     tourWalkToBell=allowBellWalk=true;
                 return;
             }
@@ -85,7 +96,7 @@ public sealed partial class Plugin
             ImGui.TextWrapped(string.Join("     ",job.Queue.Select(x=>x.Name+
                 (staged.TryGetValue(x.Key,out var s)?$"  {s.Slots.Count(y=>y!=null)}/175":x.Key==job.Current?.Key?"  读取中":"  等待"))));
             ImGui.Separator();
-            ImGui.TextDisabled(section==1 || section==6 || section==SpacePage || EquipmentPage?"读取后自动更新当前页面。期间请勿切换雇员或存取物品。":"完成后自动显示整理预览。期间请勿切换雇员或存取物品。");
+            ImGui.TextDisabled(section is 1 or 2 or 6 or SpacePage || EquipmentPage?"读取后自动更新当前页面。期间请勿切换雇员或存取物品。":"完成后自动显示整理预览。期间请勿切换雇员或存取物品。");
         }
         finally { ImGui.End(); }
     }

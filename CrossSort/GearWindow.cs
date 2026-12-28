@@ -11,7 +11,19 @@ public sealed partial class Plugin
     private string gearError="",gearSearch="";
     private uint gearSelected;
     private bool hideStored=true,showUnmatched;
-    private sealed record GearRow(GearAdvice Advice,string Locations,int Count);
+    private sealed record GearRow(GearAdvice Advice,string Locations,int Count)
+    {
+        internal CabinetCounts Cabinet {get;set;}
+    }
+
+    private void CabinetLabel(CabinetCounts c,string prefix="")
+    {
+        string label=c.Complete?"已收录":c.Stored>0?$"部分收录 {c.Stored}/{c.Total}":
+            c.Missing>0?"未收录":"待核对";
+        if(c.Total>1 && c.Stored==0)label+=$" {(c.Missing>0?c.Missing:c.Unknown)} 种";
+        if(c.Unknown>0 && c.Unknown<c.Total)label+=$" · 待核对 {c.Unknown}";
+        ImGui.TextColored(c.Complete?Aqua:c.Stored>0?Gold:c.Missing>0?Amber:Rgb(colors.Muted),prefix+label);
+    }
     private GearRow[] gearRows=[];
     private Plan? gearSnapshot;
 
@@ -86,12 +98,33 @@ public sealed partial class Plugin
         if(levePreview is {} batch){DrawLeveReview(batch,scope);return;}
         if(gearPending is {} pick){DrawGearConfirm(pick,scope);return;}
         bool leve=section==LevePage,cabinet=section==CabinetPage;
+        if(!leve)
+            foreach(var row in gearRows)row.Cabinet=CabinetCounts.Read(row.Advice,KnownCabinet);
         ImGui.AlignTextToFramePadding();
         ImGui.TextColored(Gold,leve?"制作理符":cabinet?"收藏柜":"装备用途");
         Same();
         if(cabinet && !demo)ImGui.TextDisabled(CabinetSummary());
         else if(leve && !demo)LeveToolbar();
-        else ImGui.TextDisabled($"已读 {gearRows.Length} 种装备与箱子    可交理符 {gearRows.Count(r=>r.Advice.Deliverable>0)}    可收藏 {gearRows.Count(r=>r.Advice.Storable>0)}");
+        else
+        {
+            ImGui.TextDisabled($"已读 {gearRows.Length} 种装备与箱子    可交理符 {gearRows.Count(r=>r.Advice.Deliverable>0)}");
+            if(!leve)
+            {
+                int done=0,partial=0,missing=0,unknown=0;
+                foreach(var row in gearRows)
+                {
+                    var c=row.Cabinet;
+                    if(c.Complete)done++;
+                    else if(c.Stored>0)partial++;
+                    else if(c.Missing>0)missing++;
+                    else if(c.Unknown>0)unknown++;
+                }
+                Flow("已收录 999");ImGui.TextColored(Aqua,$"已收录 {done}");
+                if(partial>0){Flow("部分收录 999");ImGui.TextColored(Gold,$"部分收录 {partial}");}
+                Flow("未收录 999");ImGui.TextColored(Amber,$"未收录 {missing}");
+                if(unknown>0){Flow("待核对 999");ImGui.TextDisabled($"待核对 {unknown}");}
+            }
+        }
         ImGui.Separator();
         if(cabinet && !demo)DrawCabinetRepairs();
         if(MissingScope || requiresRead)ImGui.TextColored(Amber,"范围内还有未读库存，当前只列出已知物品。");
@@ -156,17 +189,22 @@ public sealed partial class Plugin
                     if(active && gearPageFocus)ImGui.SetScrollHereY(0.28f);
                     ImGui.SetCursorPosX(indent);
                     if(a.Uses.Length==0)ImGui.TextDisabled(a.Box && a.Known==0?"箱内清单待核对":"暂无建议");
-                    else if(blocked)ImGui.TextDisabled(a.Box && !a.ByJob?"已有部件 · 跳过整箱":"已收录");
-                    else if(cabinet)
+                    else if(cabinet && !blocked && a.ByJob && cabinetChoices.TryGetValue(a.Id,out var chosen))
                     {
-                        int unknown=0,missing=0;
-                        foreach(var u in a.Uses.Where(x=>x.Cabinet!=null))
-                            switch(KnownCabinet(u)){case null:unknown++;break;case false:missing++;break;}
-                        if(cabinet && a.ByJob && cabinetChoices.TryGetValue(a.Id,out var chosen))
-                            Hint(chosen.Count==0?"待选择开箱职业":$"已选 {chosen.Count} 个 · "+string.Join("、",a.Uses.Where(u=>chosen.Contains(u.Id)).Select(u=>u.OpeningJob)));
-                        else Hint((a.ByJob?"职业箱   ":"")+(missing>0?$"未收录 {missing} 种  ":"")+(unknown>0?$"待核对 {unknown} 种":""));
+                        CabinetLabel(row.Cabinet,"职业箱 · ");
+                        ImGui.SetCursorPosX(indent);
+                        Hint(chosen.Count==0?"待选择开箱职业":$"已选 {chosen.Count} 个 · "+string.Join("、",a.Uses.Where(u=>chosen.Contains(u.Id)).Select(u=>u.OpeningJob)));
                     }
-                    else Hint((a.Deliverable>0?$"理符 {a.Deliverable} 种  ":"")+(!leve && a.Storable>0?$"收藏柜 {a.Storable} 种":""));
+                    else
+                    {
+                        if(!cabinet && a.Deliverable>0)Hint($"理符 {a.Deliverable} 种");
+                        if(!leve && row.Cabinet.Total>0)
+                        {
+                            if(!cabinet && a.Deliverable>0)Same();
+                            CabinetLabel(row.Cabinet,!cabinet?"收藏柜 · ":a.ByJob?"职业箱 · ":"");
+                            if(blocked && !row.Cabinet.Complete){Same();ImGui.TextDisabled("跳过整箱");}
+                        }
+                    }
                     ImGui.PopID();
                 }
                 gearPageFocus=false;
@@ -201,7 +239,7 @@ public sealed partial class Plugin
             else settings.ProtectedGear.Remove(id);
             inspectedGear=null;SavePreferences();
         }
-        if(ImGui.IsItemHovered())ImGui.SetTooltip("按角色保存，阻止此物品自动开箱、交理符或收纳。不会改变仓库分类。");
+        if(ImGui.IsItemHovered())ImGui.SetTooltip("按角色保存，阻止兵装库整理、自动开箱、交理符或收纳时移动此物品。");
     }
 
     private void GearDetail(GearRow row)
@@ -266,7 +304,7 @@ public sealed partial class Plugin
             if((cabinet || overview) && use.Cabinet is {} cr)
             {
                 var status=KnownCabinet(use);
-                ImGui.TextColored(status==true?Gold:Aqua,status switch
+                ImGui.TextColored(status==true?Aqua:status==false?Amber:Rgb(colors.Muted),status switch
                     {true=>"已收录",false=>"未收录",_=>"待核对"});
                 if(cr.Category!=""){Same();ImGui.TextDisabled(cr.Category);}
                 if(cabinet && !demo && status!=true && a.ByJob && use.OpeningJob!=null)

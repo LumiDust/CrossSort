@@ -11,7 +11,7 @@ internal readonly record struct TourFrame(bool List=false, bool Bell=true, strin
 internal sealed class RetainerTour(long now,ulong character,uint territory,HashSet<string> excluded,HashSet<string>? selected=null,List<string>? visits=null,string? finishAt=null)
 {
     public readonly ulong Character=character;
-    public readonly uint Territory=territory;
+    public uint Territory {get;private set;}=territory;
     public TourPhase Phase { get; private set; }=TourPhase.List;
     public List<RetainerRow> Queue { get; private set; }=[];
     public int ReadCount { get; private set; }
@@ -25,6 +25,12 @@ internal sealed class RetainerTour(long now,ulong character,uint territory,HashS
     private bool waiting,seenBell,canReopen,external;
     private long? quiet,closed;
     public bool WaitingForList=>waiting && seenBell;
+    internal bool BeforeFirstBell=>Phase==TourPhase.List && waiting && !seenBell && Queue.Count==0;
+    internal void AllowApproach(long time,uint zone)
+    {
+        if(!BeforeFirstBell)throw new InvalidOperationException("雇员名单状态已变化，已停止找铃。");
+        Territory=zone;deadline=time+126000;
+    }
     public void WaitForInitialList(bool openedByUs)
     {
         waiting=true;canReopen=openedByUs;

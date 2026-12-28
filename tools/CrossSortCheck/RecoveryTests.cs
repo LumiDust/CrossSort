@@ -41,11 +41,49 @@ internal static class RecoveryTests
         var actual=Schedule.Copy(before);
         foreach(int i in new[]{0,2,4})moves[i].Apply(actual);
         var late=Start();
+        foreach(int capacity in new[]{0,70,140})
+        {
+            string key=capacity==0?"bag":"bird";
+            var initial=Schedule.Copy(before);
+            if(capacity!=0)initial[key]=new Stack?[capacity];
+            var batch=new List<Transfer>();
+            for(int i=0;i<3;i++)
+            {
+                var x=Item((uint)(6000+i));
+                int slot=initial[key].Length-1-i;
+                initial[key][slot]=x;
+                batch.Add(new(new(key,slot),new("bag",i),x,null));
+            }
+            var replayedGoal=Schedule.Copy(initial);
+            foreach(var step in batch)step.Apply(replayedGoal);
+            var partial=Schedule.Copy(initial);
+            batch[2].Apply(partial);batch[0].Apply(partial);
+            var localRun=new TransferRun(new(initial,replayedGoal,[new(key,[..batch])],0),1,2){Executing=true,Fast=true,Width=3};
+            test(localRun.TryBatch(0,BatchTests.Resolve,(_,_)=>0) && localRun.TryRecover(9000),
+                $"LocalResume {capacity} starts settling only after timeout");
+            var pouch=capacity==0?null:partial["bird"];
+            var pack=partial["bag"];
+            test(!localRun.TryResumeHere(pack,pouch,9100) && !localRun.TryResumeHere(pack,new Stack?[35],9800) &&
+                localRun.TotalConfirmed==0 && localRun.PendingCount==3,$"LocalResume {capacity} unstable or truncated page cannot confirm");
+            var tampered=pack.ToArray();tampered[12]=Item(7020);
+            test(!localRun.TryResumeHere(tampered,pouch,9900) && !localRun.TryResumeHere(tampered,pouch,10600) &&
+                !localRun.TryResumeHere(pack,pouch,10700) && localRun.TryResumeHere(pack,pouch,11400) &&
+                localRun.Verify(partial) && localRun.TotalConfirmed==2 && localRun.Current.Moves[localRun.Index]==batch[1] &&
+                localRun.Metrics.ResumedHere==1 && localRun.Limit==1 && !localRun.TryResumeHere(pack,pouch,11600),
+                $"LocalResume {capacity} rejects unrelated edits, then resumes outstanding moves exactly once");
+        }
+        late.Metrics.Started=100;
+        late.Metrics.Bells=2;late.Metrics.Selections=7;late.Metrics.Birds=1;
+        late.Metrics.Handoff(200,true);late.Metrics.Handoff(600,true);late.Metrics.Handoff(2300,false);
+        late.Metrics.Handoff(2800,true);late.Metrics.Handoff(4000,false);
         test(late.TryRecover(9000) && !late.StableBag(actual["bag"],9100) && late.StableBag(actual["bag"],9800) &&
             late.TryResumeHere(actual["bag"],actual["A"],9800) && late.TotalConfirmed==682 &&
             late.Executing && !late.Recovering && late.RetainerOpens==7 && late.Limit==1 &&
             late.Current.Moves.Skip(late.Index).SequenceEqual(new[]{moves[1],moves[3]}) && late.Verify(actual),
             "ResumeCase partial five-step batch stays at current retainer and skips three confirmed moves");
+        var report=late.Metrics.Snapshot(10000,false,late);
+        test(report is {WaitMs:3300,Bells:2,Selections:7,Birds:1,Opens:7,ResumedHere:1,Rereads:0,Confirmed:682,Elapsed:9900,Completed:false},
+            "RunReport handoff timing counts continuous intervals once and separates local recovery");
         var done=Start();
         done.TryRecover(9000);done.StableBag(goal["bag"],9100);
         test(done.StableBag(goal["bag"],9800) && done.TryResumeHere(goal["bag"],goal["A"],9800) &&
@@ -118,6 +156,16 @@ internal static class RecoveryTests
         test(rest.Count==2 && rest.Visits.SelectMany(v=>v.Moves).All(m=>m.Item.Id is 5001 or 5003) &&
             rest.Before.Count==6,"replan only the missing two of five commands across all six stores");
         var resumed=job.Resume(rest);
+        test(ReferenceEquals(resumed.Metrics,job.Metrics) && resumed.Metrics.Rereads==1,
+            "RunReport replan carries the original counters without duplicating a read");
+        var tracked=new TransferRun(rest,1,1);
+        tracked.Metrics.OpenRetainer("private-retainer-a");
+        tracked.Metrics.OpenRetainer("private-retainer-b");
+        var continued=tracked.Resume(rest);
+        continued.Metrics.OpenRetainer("private-retainer-a");
+        var aggregate=continued.Metrics.Snapshot(Environment.TickCount64,true,continued);
+        test(aggregate is {Opens:3,Repeats:1} && !aggregate.ToString().Contains("private-retainer"),
+            "RunReport repeat counts span replans without retaining names or identifiers in history");
         test(resumed.RetainerOpens==7,"retainer openings include preflight and earlier recovery attempts");
         test(resumed.Verify(actual) && resumed.Owner==11 && resumed.Zone==22 && resumed.Limit==1 &&
             resumed.TotalConfirmed==679 && resumed.StartedAt==100 && resumed.Pending==null && resumed.Recoveries==1,

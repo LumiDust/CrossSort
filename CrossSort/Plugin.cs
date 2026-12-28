@@ -13,6 +13,7 @@ namespace CrossSort;
 
 public sealed class Config : IPluginConfiguration
 {
+    public Dictionary<uint,Dictionary<uint,MarketQuote>> MarketPrices {get;set;}=new();
     public AdvisorSettings Advisor {get;set;}=new();
     public int Version { get; set; } = 1;
     public Dictionary<string, Options> Characters { get; set; } = new();
@@ -75,7 +76,7 @@ public sealed partial class Plugin : IDalamudPlugin
     public Plugin(IDalamudPluginInterface pi, ICommandManager commands, ITextureProvider textures,
         IGameInventory inventory, IDataManager data, IClientState client, IPlayerState player,
         IGameGui gui, ICondition condition, IContextMenu menu, IPluginLog log,
-        IFramework framework, IObjectTable objects, IToastGui toasts, IChatGui chat)
+        IFramework framework, IObjectTable objects, IToastGui toasts, IChatGui chat, IGameInteropProvider interop)
     {
         this.pi=pi; this.commands=commands; this.textures=textures; this.inventory=inventory;
         this.data=data; this.client=client; this.player=player; this.gui=gui;
@@ -90,6 +91,7 @@ public sealed partial class Plugin : IDalamudPlugin
             e=>log.Warning(e,"CrossSort 部分用途表不可用，使用游戏原生分类"));
         config=pi.GetPluginConfig() as Config ?? new();
         config.Advisor??=new();
+        config.MarketPrices??=new();
         commands.AddHandler(Command,new CommandInfo((_,args)=>{
             if(native!=null && !args.Trim().Equals("stop",StringComparison.OrdinalIgnoreCase))return;
             switch(args.Trim().ToLowerInvariant())
@@ -115,10 +117,14 @@ public sealed partial class Plugin : IDalamudPlugin
         pi.UiBuilder.OpenConfigUi+=OpenDefaults;
         menu.OnMenuOpened+=OnMenu;
         RegisterStockIpc();
+        RegisterStockDetail(interop);
     }
 
     public void Dispose()
     {
+        UnregisterStockDetail();
+        SaveJournal();
+        StopQuotes();marketHttp.Dispose();
         ResetAdvisor();advisorHttp.Dispose();
         UnregisterStockIpc();
         shelfItemReader?.Dispose();
@@ -142,6 +148,7 @@ public sealed partial class Plugin : IDalamudPlugin
         if(!opened)
         {
             dirty=true;
+            if(section==ArmoryPage)ResetArmory();
             if(EquipmentPage && ReviewingGear)Navigate(section,gearSelected);
         }
         opened=true;revealMain=true;nextRead=0;error="";
@@ -163,38 +170,24 @@ public sealed partial class Plugin : IDalamudPlugin
         bool hq=item.IsHq;
         bool Ready()
         {
-            if(Running || native!=null || sortDialog || owner!=character || owner!=player.ContentId)return false;
+            if(Running || native!=null || sortDialog || ipcRequest?.Active==true || owner!=character || owner!=player.ContentId)return false;
             if(demo)Reset(false);
             return true;
         }
+        if(backpack && !demo && id>19 && HasPickupSource(id))
+            args.AddMenuItem(new MenuItem{PrefixChar='C',PrefixColor=34,Name="快捷取货…",OnClicked=_=>{
+                if(Ready())OpenQuickPickup(id,hq);
+            }});
         if(backpack && !demo && !settings.Rules.ContainsKey(id))
-            args.AddMenuItem(new MenuItem{UseDefaultPrefix=true,Name="留在背包（常用）",OnClicked=_=>{
+            args.AddMenuItem(new MenuItem{PrefixChar='C',PrefixColor=34,Name="设为常用",OnClicked=_=>{
                 if(Ready())AddFavorites([id]);
             }});
-        args.AddMenuItem(new MenuItem{UseDefaultPrefix=true,Name="跨仓整理",IsSubmenu=true,OnClicked=click=>{
+        args.AddMenuItem(new MenuItem{PrefixChar='C',PrefixColor=34,Name="跨仓整理",IsSubmenu=true,OnClicked=click=>{
             if(!Ready())return;
-            List<IMenuItem> choices=[NativeCustomGroups(id,Ready)];
-            if(storage)
-            {
-                int group=HomeGroup(settings.Classify(Info(id),hq));
-                choices.Add(NativeHome(id,0,Ready));
-                if(settings.Classes.ContainsKey(group))choices.Add(NativeHome(id,group,Ready));
-            }
-            choices.Add(new MenuItem{Name="查找库存与配方",OnClicked=_=>{if(Ready()){Open();LookUp(id);}}});
-            if(!backpack){click.OpenSubmenu(choices);return;}
-            bool away=settings.NoBag.Contains(id);
-            choices.AddRange([
-                new MenuItem{Name=away?"不放入背包 · "+NoBagLabel(settings.NoBagTargets.GetValueOrDefault(id)):"不放入背包（长期）",IsSubmenu=true,OnClicked=sub=>{
-                    if(!Ready())return;
-                    List<IMenuItem> targets=[new MenuItem{Name="自动分配",OnClicked=_=>{if(Ready())MarkNoBag([id],true,"auto");}}];
-                    foreach(string key in DepositKeys())
-                        targets.Add(new MenuItem{Name=NoBagLabel(key),OnClicked=_=>{if(Ready())MarkNoBag([id],true,key);}});
-                    if(away)targets.Add(new MenuItem{Name="取消限制，恢复自动",OnClicked=_=>{if(Ready())MarkNoBag([id],false);}});
-                    sub.OpenSubmenu("长期首选 · 满仓自动转存",targets);
-                }},
-                new MenuItem{Name=settings.TransitOnly?"背包仅中转 · 查看整理预览":"仅本次存入 · 数量与仓库…",OnClicked=_=>{
-                    if(!Ready())return;
-                    if(settings.TransitOnly){OpenScope();return;}
+            List<IMenuItem> choices=[new MenuItem{Name="库存与配方",OnClicked=_=>{if(Ready()){Open();LookUp(id);}}}];
+            if(backpack && !settings.TransitOnly)
+                choices.Add(new MenuItem{Name="本次存入…",OnClicked=_=>{
+                    if(!Ready() || settings.TransitOnly)return;
                     Open();
                     var live=Read(Bag,140);
                     if(live!=null)Remember("bag","背包",live);
@@ -206,9 +199,13 @@ public sealed partial class Plugin : IDalamudPlugin
                         EditDeposits([WithMark(Snapshot(pos,x))]);
                     }
                     else {OpenDepositList(id);tourNotice="背包物品已变化或受保护，请重新选择。";}
-                }},
-                new MenuItem{Name="查看整理预览",OnClicked=_=>{if(Ready()){Open();Refresh();FocusBagItem(id,slot);}}}
-            ]);
+                }});
+            choices.Add(NativeCustomGroups(id,Ready));
+            if(storage && id>19)choices.Add(NativeKits(id,Ready));
+            if(storage)choices.Add(NativePreferences(id,hq,backpack,Ready));
+            if(backpack)choices.Add(new MenuItem{Name="整理预览",OnClicked=_=>{
+                if(Ready()){Open();Refresh();FocusBagItem(id,slot);}
+            }});
             click.OpenSubmenu(choices);
         }});
     }
@@ -228,12 +225,15 @@ public sealed partial class Plugin : IDalamudPlugin
     }
     private void Reset(bool example)
     {
+        ResetArmory();
+        ResetJournal(example);
+        StopQuotes();
         ResetAdvisor();
         ipcRequest=null;
         ClearSuggestion();
         repairReview=null;checkedBagWear=false;cabinetRepairs.Clear();repairNotice="";repairExpanded=false;repairUntil=0;
         EndTour();ResetCabinet();gearPending=null;leveChoices.Clear();levePreview=null;leveConsent=false;bellFault=false;nextBellPoll=0;
-        previewRead=null;
+        previewRead=null;recentRuns.Clear();
         sessionLocks.Clear();failedStep=null;requiresRead=false;
         warmRows=null;
         ResetSupplyWindow();
@@ -241,7 +241,7 @@ public sealed partial class Plugin : IDalamudPlugin
         gearSelected=0;gearRows=[];gearSnapshot=null;
         ResetNotebook();
         native=null;production=null;proposal=null;productionResult="";probeLinks=!example;
-        demo=example; stores.Clear(); roster.Clear(); rosterVerified=false; manual.Clear();ClearDeposits();bagList=BagList.Favorites;manualStatus="";previewStores.Clear(); displayOrders.Clear();orderState.Clear();
+        demo=example; stores.Clear(); roster.Clear(); rosterVerified=false; manual.Clear();ClearDeposits();bagList=BagList.Favorites;onlyHandy=false;favoriteFilter="";manualStatus="";previewStores.Clear(); displayOrders.Clear();orderState.Clear();
         movingGroup=0;search=favoriteFilter=groupFilter="";changesOnly=false;sortDialog=false;
         selected.Clear();bagSelection.Clear();dropItems=[];editingDeposits=[];editRequested=false;collapseSlot=-1;
         focus=0;section=0;view="bag";page=0;nextRead=0;dirty=true;
@@ -356,17 +356,19 @@ public sealed partial class Plugin : IDalamudPlugin
     private void Remember(string key,string name,Stack?[] slots,DateTime? observed=null)
     {
         bool changed=!stores.TryGetValue(key,out var old) || old.Name!=name || !slots.SequenceEqual(old.Slots);
-        if(changed){dirty=true;noteRefresh=0;}
+        if(changed){dirty=true;noteRefresh=0;kitNotice="";}
         if(key=="bird" && old==null && slots.Any(s=>s!=null))
             log.Information("CrossSort "+BirdSummary(slots));
         if(key=="bag" && old==null && Ordered(key))
         {
+            if(!demo && !Running && character!=0)CheckArmoryReady(slots);
             var local=Planner.BagOnly(slots,settings,Info);
             var last=Array.FindLastIndex(slots,x=>x!=null)+1;
             var end=Array.FindLastIndex(local.Result[key],x=>x!=null)+1;
             log.Information($"CrossSort 仅排背包预估，已用 {slots.Count(x=>x!=null)} 格，最后占用格 {last} → {end}，提示 {local.Warnings.Count} 条。");
         }
         stores[key]=new(key,name,slots,observed??DateTime.Now);
+        if(Ordered(key) && !Moving)JournalRead(key,slots,changed);
         if(retainerCache!=null && key!="bag" && Ordered(key) && character==player.ContentId &&
            (changed || !retainerCache.Rows.TryGetValue(key,out var prior) || observed>prior.Time ||
             DateTime.Now-prior.Time>TimeSpan.FromMinutes(5) || cacheRetry.ContainsKey(key)) &&

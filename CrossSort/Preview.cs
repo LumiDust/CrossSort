@@ -74,19 +74,20 @@ public sealed partial class Plugin
         finally { ImGui.EndChild(); }
         if(Running)return;
         string? localKey=BagOnlyPreview?"bag":RetainerOnlyPreview?view:section==6?"supplies":null;
-        if((dirty || plannedLocal!=localKey || plannedQuick!=quickMode) && stores.TryGetValue("bag",out var pack))
+        if((dirty || plannedLocal!=localKey || plannedQuick!=quickMode || plannedTarget!=sortTarget) && stores.TryGetValue("bag",out var pack))
         {
-            familyView=null;
+            familyView=null;capacityTrial=null;capacityChoice=0;
             bool enteringRetainer=RetainerOnlyPreview && plannedLocal!=localKey;
-            plannedLocal=localKey;plannedQuick=quickMode;
+            plannedLocal=localKey;plannedQuick=quickMode;plannedTarget=sortTarget;
             previewStores=LookupStores().Select(s=>s.ForPreview(x=>Make(x.Id,x.Hq,x.Count,x.Locked))).ToDictionary(s=>s.Key);
             stockIndex=new StockIndex(previewStores.Values,Included);
             supplyTree=settings.Targets.Count==0?new():SupplyTree.Calculate(stockIndex,settings,Recipes);
             refreshResults=true;
             plan=BagOnlyPreview?Planner.BagOnly(pack.Slots,settings,Info):
                 RetainerOnlyPreview?Planner.RetainerOnly(pack,stores[view],settings,Info):
-                (section==6?MissingLive:MissingScope)?new(PreviewScope().ToDictionary(s=>s.Key,s=>s.Slots),["尚未读全所选仓库，仅显示已读库存。"]):
-                section==6?Restock.Build(Scope(),settings,supplyTree,Name):CrossPlan(PreviewScope(),quick:quickMode);
+                (section==6?MissingLive:MissingScope)?(section==0?LocalFreePreview():null)??
+                    new(PreviewScope().ToDictionary(s=>s.Key,s=>s.Slots),["尚未读全所选仓库，仅显示已读库存。"]):
+                section==6?Restock.Build(Scope(),settings,supplyTree,Name):CrossPlan(PreviewScope(),quick:quickMode,goal:plannedTarget);
             analysis=localKey==null && !MissingScope?SpaceAnalysis.Analyze(PreviewScope(),plan):[];
             mergeEstimate=mergeTrial=null;
             spaceBreakdown=null;
@@ -107,7 +108,7 @@ public sealed partial class Plugin
         ImGui.GetWindowDrawList().AddLine(line-new Vector2(3*Scale,0),line+new Vector2(-3*Scale,ImGui.GetContentRegionAvail().Y),ImGui.GetColorU32(Rgb(colors.Edge)));
         ImGui.SetCursorPosX(ImGui.GetCursorPosX()+5*Scale);
         int active=section;
-        bool footer=section!=SettingsPage && section!=3 && !(EquipmentPage && ReviewingGear);
+        bool footer=section!=SettingsPage && section!=3 && section!=ArmoryPage && !(EquipmentPage && ReviewingGear);
         float body=footer?Math.Max(100*Scale,ImGui.GetContentRegionAvail().Y-ImGui.GetFrameHeight()-18*Scale):0;
         ImGui.BeginGroup();
         ImGui.PushStyleColor(ImGuiCol.ChildBg,Rgb(colors.Base));
@@ -132,6 +133,7 @@ public sealed partial class Plugin
 
     private void ActionBar()
     {
+        if(InKits && kitCopy is {} copy){KitCopyActions(copy);return;}
         if(section==1 && boardTab==0 && shelfProposal!=null && !MissingScope && !requiresRead && error=="")
         {ProposalActions(shelfProposal);return;}
         if(demo)
@@ -143,9 +145,10 @@ public sealed partial class Plugin
             return;
         }
         if(EquipmentPage){GearActions();return;}
+        if(InKits){KitActions();return;}
         if(section==SpacePage){SpaceActions();return;}
         bool local=BagOnlyPreview || RetainerOnlyPreview;
-        bool need=!local && (requiresRead || (section==6?MissingLive:MissingScope));
+        bool need=!local && (requiresRead || (section==6?MissingLive:MissingScope && !LocalFreePlan));
         string read=BagOnlyPreview?"刷新背包":RetainerOnlyPreview?"返回整理预览":need?"读取库存":"刷新库存";
         bool rules=section is 2 or 3;
         bool cross=section is 0 or 1;
@@ -232,6 +235,7 @@ public sealed partial class Plugin
             if(Button("解除临时保护")){sessionLocks.Clear();InvalidateSnapshots();return;}
             Same();ImGui.TextWrapped("临时保护    "+string.Join("、",sessionLocks.Select(Name)));
         }
+        if(section==ArmoryPage){DrawArmory();return;}
         if(EquipmentPage || section==SpacePage)
         {
             if(dirty){Hint("正在更新库存…");return;}
@@ -259,13 +263,24 @@ public sealed partial class Plugin
         if(section==3) {SpecialGroups();return;}
         if(section==2)
         {
-            if(Button("返回存放偏好")){ChangeBoardTab(0);Navigate(1);return;}
-            Same();if(Button("返回整理预览")){Navigate(0);return;}
-            Favorites();return;
+            if(InKits && kitCopy is {} copy){DrawKitCopy(copy);return;}
+            if(StorageTabs())return;
+            ImGui.Separator();
+            if(InKits){SupplyStatus();KitWindow();}
+            else Favorites();
+            return;
         }
         if(section==6) {SupplyWindow();return;}
         if(PreviewModes())return;
-        if(!showWarnings && plan.Warnings.FirstOrDefault()?.StartsWith("预览未应用")==true)
+        if(plan.Block is {} blocked && section==0)
+        {
+            ImGui.TextColored(Amber,$"预览未应用 · {Name(blocked.Item.Id)} {blocked.Item.Grade} 还需 {blocked.Slots} 格");
+            if(focus!=0 && !showWarnings)
+            {
+                Same();if(ImGui.SmallButton("查看满仓原因"))showWarnings=true;
+            }
+        }
+        else if(!showWarnings && plan.Warnings.FirstOrDefault()?.StartsWith("预览未应用")==true)
             ImGui.TextWrapped(plan.Warnings[0]);
         Preview();
     }
@@ -394,7 +409,12 @@ public sealed partial class Plugin
         float detailHeight=below?Math.Max(200*Scale,ImGui.GetContentRegionAvail().Y-3*Scale):h;
         if(Panel(showWarnings?"##warnings":"##detail",0,detailHeight))
         {
-            if(showWarnings)
+            if(section==0 && plan.Block is {} issue && (showWarnings || focus==0))
+            {
+                if(showWarnings && focus!=0 && ImGui.SmallButton("返回物品"))showWarnings=false;
+                DrawCapacityBlock(issue);
+            }
+            else if(showWarnings)
             {
                 ImGui.TextColored(Gold,$"整理提示  {plan.Warnings.Count}");
                 Same();if(ImGui.SmallButton("返回详情"))showWarnings=false;
@@ -413,7 +433,7 @@ public sealed partial class Plugin
             else if(focus!=0)
             {
                 Inspector();
-                ImGui.Separator();ImGui.TextColored(Gold,"同名物品总量变化");
+                ImGui.Separator();ImGui.TextColored(Gold,"本次预览 · 按品质查看数量与位置");
                 ImGui.PushTextWrapPos(0);
                 try { Movement(focus); }
                 finally { ImGui.PopTextWrapPos(); }

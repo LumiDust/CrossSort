@@ -11,6 +11,7 @@ public sealed partial class Plugin
     private void RecoverOrStop(TransferRun job,string reason,PreviewDrift drift=PreviewDrift.None)
     {
         if(run!=job)return;
+        if(job.Path.Armory!=null){EndTour("兵装库任务已停止，请重新预览。"+reason);return;}
         if(gearPickup!=null){EndTour("装备取件与预览不符。"+reason);return;}
         if(!job.TryRecover(Environment.TickCount64,drift))
         {
@@ -129,6 +130,30 @@ public sealed partial class Plugin
                 }
             }
             else if(BlockingReason()!="" || bellSession.CoolingDown(now))return true;
+            else if(job.CheckOpenWindow(now) && job.Current.Key is ("bird" or "bag") &&
+                    SaddleLayout.PlanFits(job.Expected,CurrentBirdCapacity()))
+            {
+                // A delayed local batch must not cause a new tour of every
+                // retainer. Never approve a partial or reordered saddlebag.
+                if(now-Interlocked.Read(ref lastInventoryChange)<1000)
+                {stableInventory.Clear();return true;}
+                Stack?[]? saddle=null;
+                if(job.Current.Key=="bird")
+                {
+                    if(Ready("InventoryBuddy")==null || SorterBusy("bird"))
+                    {stableInventory.Clear();return true;}
+                    saddle=ReadSaddle();
+                    if(saddle==null || !Ordered("bird") || saddle.Length!=job.Expected["bird"].Length)
+                    {stableInventory.Clear();return true;}
+                    if(!stableInventory.Accept("bird",saddle))return true;
+                }
+                if(job.TryResumeHere(bag,saddle,now))
+                {
+                    stableInventory.Clear();nextTour=now+job.PollMs;
+                    log.Information($"CrossSort 本地原地恢复，{job.Description}，后续逐步核对。");
+                    return true;
+                }
+            }
             tour=null;staged.Clear();
             job.BeginReread();
             StartTour();
@@ -168,7 +193,7 @@ public sealed partial class Plugin
                     ?Planner.RetainerOnly(scope.Single(s=>s.Key=="bag"),scope.Single(s=>s.Key==only),settings,Info)
                     :transit!=null
                     ?Planner.Build(scope,settings,Name,Info,transit:transit)
-                    :CrossPlan(scope,job.TotalConfirmed==0?null:job.OriginalBag??job.Path.Before["bag"],job.Path.HasDeposits,job.Path.Quick);
+                    :CrossPlan(scope,job.TotalConfirmed==0?null:job.OriginalBag??job.Path.Before["bag"],job.Path.HasDeposits,job.Path.Quick,goal:job.Path.Target);
                 if(allocation.Warnings.FirstOrDefault() is {} warning && warning.StartsWith("预览未应用"))
                 {EndTour(warning);return true;}
                 log.Information("CrossSort 实读物品或堆叠有变化，已按已确认的范围和分类规则重新分配。");

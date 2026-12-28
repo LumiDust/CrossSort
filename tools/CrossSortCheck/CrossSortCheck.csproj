@@ -24,10 +24,16 @@
     <Compile Include="../../CrossSort/RepairPlan.cs" Link="RepairPlan.cs"/>
     <Compile Include="../../CrossSort/CabinetBatch.cs" Link="CabinetBatch.cs"/>
     <Compile Include="../../CrossSort/GearPlan.cs" Link="GearPlan.cs"/>
+    <Compile Include="../../CrossSort/ArmoryPlan.cs" Link="ArmoryPlan.cs"/>
     <Compile Include="../../CrossSort/GearAdvice.cs" Link="GearAdvice.cs"/>
     <Compile Include="../../CrossSort/SpaceBreakdown.cs" Link="SpaceBreakdown.cs"/>
     <Compile Include="../../CrossSort/MergePlanner.cs" Link="MergePlanner.cs"/>
     <Compile Include="../../CrossSort/QuickStorage.cs" Link="QuickStorage.cs"/>
+    <Compile Include="../../CrossSort/Kits.cs" Link="Kits.cs"/>
+    <Compile Include="../../CrossSort/Market.cs" Link="Market.cs"/>
+    <Compile Include="../../CrossSort/InventoryJournal.cs" Link="InventoryJournal.cs"/>
+    <Compile Include="../../CrossSort/CapacityBlock.cs" Link="CapacityBlock.cs"/>
+    <Compile Include="../../CrossSort/StockHints.cs" Link="StockHints.cs"/>
     <Compile Include="../../CrossSort/Planner.cs" Link="Planner.cs"/>
     <Compile Include="../../CrossSort/TransitBag.cs" Link="TransitBag.cs"/>
     <Compile Include="../../CrossSort/Supplies.cs" Link="Supplies.cs"/>
@@ -58,6 +64,7 @@
     <Compile Include="../../CrossSort/InventoryGate.cs" Link="InventoryGate.cs"/>
     <Compile Include="../../CrossSort/InteractionApproach.cs" Link="InteractionApproach.cs"/>
     <Compile Include="../../CrossSort/BellSession.cs" Link="BellSession.cs"/>
+    <Compile Include="../../CrossSort/BellRoutes.cs" Link="BellRoutes.cs"/>
     <Compile Include="../../CrossSort/RetainerTour.cs" Link="RetainerTour.cs"/>
     <Compile Include="../../CrossSort/DisplayOrder.cs" Link="DisplayOrder.cs"/>
     <Compile Include="../../CrossSort/SaddleLayout.cs" Link="SaddleLayout.cs"/>
@@ -68,6 +75,7 @@
     <Compile Include="../../CrossSort/ShuttlePlanner.cs" Link="ShuttlePlanner.cs"/>
     <Compile Include="../../CrossSort/TransferRun.cs" Link="TransferRun.cs"/>
     <Compile Include="../../CrossSort/Recovery.cs" Link="Recovery.cs"/>
+    <Compile Include="../../CrossSort/RunMetrics.cs" Link="RunMetrics.cs"/>
     <Compile Include="../../CrossSort/BatchMoves.cs" Link="BatchMoves.cs"/>
     <Compile Include="../../CrossSort/Groups.g.cs" Link="Groups.g.cs"/>
   </ItemGroup>

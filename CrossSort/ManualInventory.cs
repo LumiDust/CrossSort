@@ -62,6 +62,7 @@ public sealed partial class Plugin
         }
         long now=Environment.TickCount64;
         if(now<manualRetry)return;
+        JournalPulse(changed,now);
         try {ObserveWarehouse(now,changed);}
         catch(Exception ex)
         {

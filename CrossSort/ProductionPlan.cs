@@ -6,9 +6,34 @@ namespace CrossSort;
 internal sealed record ProductionPlan(RecipeBatch Batch,Dictionary<uint,List<Formula>> Recipes,
     Dictionary<uint,Dictionary<uint,int>> Crystals)
 {
-    internal static string Request(RecipeBatch batch,bool consumeIntermediates)=>JsonSerializer.Serialize(new
+    internal RecipeBatch[] Finals {get;init;}=[Batch];
+    internal static RecipeBatch[] KitOrders(RecipeBatch kit,StockIndex bag,Options rules,
+        Dictionary<uint,List<Formula>> recipes,Dictionary<uint,string> skipped)
     {
-        name="跨仓备料",recipes=new[]{new {recipeId=batch.Recipe.Id,crafts=batch.Times}},
+        List<RecipeBatch> result=[];
+        foreach(var (id,n) in kit.Pickup!)
+        {
+            var mix=kit.Mix?.GetValueOrDefault(id);
+            var need=Restock.Count(bag,rules,id,n,mix);
+            if(need.Short==0)continue;
+            var grade=rules.Rules.GetValueOrDefault(id)?.Quality;
+            if(!rules.CanRefill(id) || grade==Quality.HqOnly && mix?.RequiredNQ>0 ||
+                grade==Quality.NqOnly && mix?.RequiredHQ>0)
+            {skipped[id]="背包规则限制";continue;}
+            if(need.Take>0){skipped[id]="仍有可取库存";continue;}
+            uint chosen=rules.Targets.GetValueOrDefault(id)?.RecipeId??rules.RecipeChoices.GetValueOrDefault(id);
+            var f=recipes.GetValueOrDefault(id)?.FirstOrDefault(x=>x.Product==id && (chosen==0 || x.Id==chosen));
+            if(f==null){skipped[id]="无可用配方";continue;}
+            int times=f.Crafts(need.Short,0);
+            if(times>RecipeBatch.Limit){skipped[id]="超过单次制作上限";continue;}
+            result.Add(new(f,times){External=true});
+        }
+        return result.ToArray();
+    }
+    internal static string Request(RecipeBatch batch,bool consumeIntermediates)=>ListRequest([batch],consumeIntermediates);
+    internal static string ListRequest(RecipeBatch[] batches,bool consumeIntermediates)=>JsonSerializer.Serialize(new
+    {
+        name="跨仓备料",recipes=batches.Select(batch=>new {recipeId=batch.Recipe.Id,crafts=batch.Times}),
         skipIfEnough=consumeIntermediates,skipFinalIfEnough=false,retainerRestock=false
     });
     internal static string GatherRequest(Dictionary<uint,int> targets)
@@ -24,22 +49,27 @@ internal sealed record ProductionPlan(RecipeBatch Batch,Dictionary<uint,List<For
             throw new InvalidOperationException(result.TryGetProperty("error",out var err)?err.GetString():"联动请求被拒绝。");
         return result;
     }
-    internal static JsonElement ReadPlan(RecipeBatch batch,string json)
+    internal static JsonElement ReadPlan(RecipeBatch batch,string json)=>ReadList([batch],json);
+    private static JsonElement ReadList(RecipeBatch[] batches,string json)
     {
         var plan=Reply(json);
-        var final=plan.GetProperty("finals");
-        if(final.GetArrayLength()!=1 || final[0].GetProperty("recipeId").GetUInt32()!=batch.Recipe.Id ||
-           final[0].GetProperty("itemId").GetUInt32()!=batch.Recipe.Product ||
-           final[0].GetProperty("plannedCrafts").GetInt32()!=batch.Times ||
-           final[0].GetProperty("requestedItems").GetInt32()!=checked(batch.Times*batch.Recipe.Yield))
-            throw new InvalidOperationException("Vulcan 的配方或制作次数与本次请求不符。");
+        var pending=batches.ToDictionary(b=>b.Recipe.Product);
+        foreach(var row in plan.GetProperty("finals").EnumerateArray())
+            if(!pending.Remove(row.GetProperty("itemId").GetUInt32(),out var batch) ||
+               row.GetProperty("recipeId").GetUInt32()!=batch.Recipe.Id ||
+               row.GetProperty("plannedCrafts").GetInt32()!=batch.Times ||
+               row.GetProperty("requestedItems").GetInt32()!=checked(batch.Times*batch.Recipe.Yield))
+                throw new InvalidOperationException("Vulcan 的配方或制作次数与本次请求不符。");
+        if(pending.Count!=0)throw new InvalidOperationException("Vulcan 没有返回全部制作目标。");
         return plan;
     }
     internal static ProductionPlan Parse(RecipeBatch batch,string json,
+        Func<uint,Dictionary<uint,int>,Formula?> read)=>ParseList([batch],json,read);
+    internal static ProductionPlan ParseList(RecipeBatch[] batches,string json,
         Func<uint,Dictionary<uint,int>,Formula?> read)
     {
-        var plan=ReadPlan(batch,json);
-        var result=new ProductionPlan(batch,new(),new());
+        var plan=ReadList(batches,json);
+        var result=new ProductionPlan(batches[0],new(),new()){Finals=batches};
         void Add(uint id,uint product)
         {
             var crystals=new Dictionary<uint,int>();
@@ -48,15 +78,15 @@ internal sealed record ProductionPlan(RecipeBatch Batch,Dictionary<uint,List<For
                 throw new InvalidOperationException("半成品配方不明确，已取消联动。");
             result.Crystals.Add(product,crystals);
         }
-        Add(batch.Recipe.Id,batch.Recipe.Product);
+        foreach(var batch in batches)Add(batch.Recipe.Id,batch.Recipe.Product);
         foreach(var p in plan.GetProperty("precrafts").EnumerateArray())
             Add(p.GetProperty("recipeId").GetUInt32(),p.GetProperty("itemId").GetUInt32());
         return result;
     }
     internal SupplyTree Calculate(StockIndex stock,Options settings)
     {
-        var f=Batch.Recipe;
-        var tree=SupplyTree.Calculate(stock,settings,Recipes,new(){{f.Product,new(f.Id,1)}},Batch);
+        var goals=Finals.ToDictionary(b=>b.Recipe.Product,b=>new StockTarget(b.Recipe.Id,1));
+        var tree=SupplyTree.Calculate(stock,settings,Recipes,goals,Batch,Finals.ToDictionary(b=>b.Recipe.Product,b=>b.Times));
         if(tree.Error!="")throw new InvalidOperationException(tree.Error);
         return tree;
     }
@@ -71,8 +101,8 @@ internal sealed record ProductionPlan(RecipeBatch Batch,Dictionary<uint,List<For
     // Compare both engines after withdrawals. Never let a different subrecipe silently start a new gather run.
     internal void CheckExecutionPlan(SupplyTree tree,string json)
     {
-        var plan=ReadPlan(Batch,json);
-        var subs=tree.Crafts.Where(p=>p.Key!=Batch.Recipe.Product && p.Value>0)
+        var plan=ReadList(Finals,json);
+        var subs=tree.Crafts.Where(p=>!Finals.Any(b=>b.Recipe.Product==p.Key) && p.Value>0)
             .ToDictionary(p=>Recipes[p.Key][0].Id,p=>p.Value);
         var raw=tree.Needs.Where(p=>!Recipes.ContainsKey(p.Key)).ToDictionary();
         foreach(var p in plan.GetProperty("precrafts").EnumerateArray())
@@ -103,7 +133,7 @@ internal sealed record ProductionPlan(RecipeBatch Batch,Dictionary<uint,List<For
             if(held!=d.Bag)
                 throw new InvalidOperationException($"材料 #{id} 有保护或品质限制，外部插件无法区分。");
             if(d.Short<=0)continue;
-            if(settings.Rules.GetValueOrDefault(id)?.Quality!=Quality.HqOnly && canGather(id))
+            if(settings.CanRefill(id) && settings.Rules.GetValueOrDefault(id)?.Quality!=Quality.HqOnly && canGather(id))
                 gather[id]=checked(held+d.Short);
             else missing[id]=d.Short;
         }

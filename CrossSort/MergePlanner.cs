@@ -92,7 +92,22 @@ internal static class MergePlanner
                 .ThenByDescending(k=>rows.Where(r=>r.Cell.Key==k).Sum(r=>r.Amount))
                 .ThenBy(k=>k=="bird").ToList();
             bool localBag=transit==null && rows.All(p=>p.Cell.Key==Bag && p.Item.Count==p.Amount) && !rules.NoBag.Contains(key.Id);
-            if(localBag && !rules.ItemHomes.ContainsKey(item.Id))destinations.Insert(0,Bag);
+            // Automatic merges include the capacity fallback of a full sort.
+            // Never reverse a bag assignment just because another stack is larger.
+            bool assignedBag=transit==null && rules.PrimaryOf(item.Group)==Bag &&
+                !rules.NoBag.Contains(key.Id) && rules.HomeFor(key.Id)==null && !rules.Avoids(item.Group,Bag);
+            if(assignedBag && (chosen==Auto || chosen==Bag))
+            {
+                // A quantity rule or reserved stack may limit what goes into
+                // the bag. Don't silently turn it into an unlimited refill.
+                if(!localBag && (rules.Rules.ContainsKey(key.Id) || reserve.Values.Any(s=>Transfer.SameKind(s,item))))
+                {
+                    if(resume)throw new InvalidOperationException("背包保留规则发生变化，已停止合堆。");
+                    Skip("首选背包且有保留数量限制，保持原位");continue;
+                }
+                destinations=[Bag];
+            }
+            else if(localBag && !rules.ItemHomes.ContainsKey(item.Id))destinations.Insert(0,Bag);
             if(chosen!=Auto)
             {
                 if(!destinations.Contains(chosen))
@@ -143,7 +158,7 @@ internal static class MergePlanner
                             var to=receivers.Where(c=>Room(c)>0).OrderBy(c=>Room(c)>=left?0:1)
                                 .ThenBy(c=>Room(c)).First();
                             int amount=Math.Min(left,Room(to));
-                            if(from.Key!=Bag && (from.Key!=target || amount<At(from)!.Count))
+                            if(from.Key!=Bag && (target!=Bag && from.Key!=target || amount<At(from)!.Count))
                             {
                                 if(Scratch() is not {} tmp)return false;
                                 Move(from,tmp);from=tmp;

@@ -10,6 +10,7 @@ internal sealed class BellSession
     public string Message { get; private set; } = "";
     public int ApproachIndex {get;private set;}=-1;
     public void Walking(string text){if(Searching)Message=text;}
+    public void AllowApproach(long now){if(Searching)deadline=now+120000;}
     public bool Searching => Phase==BellPhase.Searching;
     public bool Pending => Phase is BellPhase.Searching or BellPhase.Opening;
     public bool CoolingDown(long now)=>now<cooldown;
@@ -64,7 +65,7 @@ internal sealed class BellSession
         }
         if(Pending && now>=deadline)
         {
-            Stop(Searching?"45 秒内未找到可交互的雇员铃，已停止。":"雇员列表未打开，请靠近雇员铃并确认没有遮挡后重试。");
+            Stop(Searching?"寻找可交互的雇员铃超时，已停止。":"雇员列表未打开，请靠近雇员铃并确认没有遮挡后重试。");
             return -1;
         }
         if(Phase==BellPhase.Opening) return -1;

@@ -5,7 +5,7 @@ namespace CrossSort;
 
 public sealed partial class Plugin
 {
-    private const int SpacePage=7,GearPage=8,LevePage=9,CabinetPage=10,SettingsPage=11;
+    private const int SpacePage=7,GearPage=8,LevePage=9,CabinetPage=10,SettingsPage=11,ArmoryPage=12;
     private bool EquipmentPage=>section is GearPage or LevePage or CabinetPage;
     private bool ReviewingGear=>repairReview!=null || gearPending!=null || cabinetReview!=null || levePreview!=null;
     private bool showWarnings;
@@ -13,7 +13,7 @@ public sealed partial class Plugin
     private void Navigate(int id,uint item=0)
     {
         if(Running || sortDialog)return;
-        if(section!=id){ClearDepotSelection();specialDraft=null;routeTrial=null;}
+        if(section!=id){ClearDepotSelection();specialDraft=null;routeTrial=null;kitCopy=null;ResetArmory();}
         if(section==SettingsPage && id!=section){presetReview=null;presetFiles=null;LeaveAdvisorSettings();}
         if(id!=section && bellSession.Searching)StopBell();
         if(id!=CabinetPage && repairUntil!=0){repairUntil=0;repairNotice="已取消打开修理。";}
@@ -88,6 +88,7 @@ public sealed partial class Plugin
         Link(0,"整理预览");Link(1,"存放偏好");Link(SpacePage,"空间分析");Link(6,"查找与备料");
         ImGui.Dummy(new Vector2(0,6*Scale));
         Group("装备");
+        Link(ArmoryPage,"兵装库");
         Link(GearPage,"装备用途");Link(LevePage,"制作理符",leveChoices.Count);Link(CabinetPage,"收藏柜",cabinetChoices.Count);
         ImGui.SetCursorPosY(ImGui.GetCursorPosY()+Math.Max(0,ImGui.GetContentRegionAvail().Y-row-9*Scale));
         ImGui.Separator();
@@ -136,8 +137,8 @@ public sealed partial class Plugin
             if(quickMode)
             {
                 ImGui.AlignTextToFramePadding();
-                ImGui.TextColored(Gold,"只存余量 · 保留原仓");
-                if(ImGui.IsItemHovered())ImGui.SetTooltip("当前只存不取。用「开始整理」旁的箭头切回全面整理后可选分配模式。");
+                ImGui.TextColored(Gold,sortTarget?.Label??"背包整理");
+                if(ImGui.IsItemHovered())ImGui.SetTooltip(ModeHint(true));
             }
             else StorageModePicker();
             var keys=LookupKeys().ToArray();

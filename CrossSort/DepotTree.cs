@@ -1,5 +1,46 @@
 namespace CrossSort;
 
+public sealed partial class Options
+{
+    // Placement order belongs to a store. Matching precedence stays in Priority.
+    public Dictionary<string,List<int>> StorePriorities {get;set;}=[];
+    internal IEnumerable<int> LocalRows(string key,IEnumerable<int> ids)
+    {
+        if(StorePriorities?.GetValueOrDefault(key) is not {Count:>0} order)return ids;
+        return ids.OrderBy(id=>{int at=order.IndexOf(id);return at>=0?at:int.MaxValue;});
+    }
+    internal int PlacementRank(string key,int id)
+    {
+        int global=Priority.IndexOf(id);
+        if(global<0)return int.MaxValue;
+        if(StorePriorities?.GetValueOrDefault(key) is not {Count:>0} order)return global;
+        int root=-1,child=-1;
+        for(int p=id,depth=0;p!=0 && depth<MaxDepth;p=ParentOf(p),depth++)
+        {
+            int at=order.IndexOf(p);
+            if(at>=0){if(child<0)child=at;root=at;}
+            if(ParentOf(p)==0 || !Assigned(ParentOf(p),key))break;
+        }
+        int size=Priority.Count+1;
+        return root<0?size*size+global:root*size+(child==root?size-1:child);
+    }
+    internal static List<int>? InsertRows(IEnumerable<int> rows,IReadOnlySet<int> selected,int near,bool after)
+    {
+        var list=rows.Distinct().ToList();
+        var move=list.Where(selected.Contains).ToList();
+        if(move.Count==0 || move.Count!=selected.Count || selected.Contains(near) || !list.Contains(near))return null;
+        var next=list.Where(id=>!selected.Contains(id)).ToList();
+        next.InsertRange(next.IndexOf(near)+(after?1:0),move);
+        return list.SequenceEqual(next)?null:next;
+    }
+    internal void SetLocalRows(string key,List<int> order)
+    {
+        StorePriorities??=[];
+        var previous=StorePriorities.GetValueOrDefault(key)??[];
+        StorePriorities[key]=order.Concat(previous).Where(Classes.ContainsKey).Distinct().ToList();
+    }
+}
+
 internal readonly record struct DepotRow(int Id,int Depth,bool Branch,bool Open,bool Summary);
 internal enum DepotAction { None, Reorder, Follow, Assign }
 
@@ -48,11 +89,11 @@ internal sealed class DepotTree
             bool open=branch && expanded.Contains((key,id));
             rows.Add(new(id,depth,branch,open,false));
             if(open)
-                foreach(int child in children[id])Show(child,depth+1);
+                foreach(int child in rules.LocalRows(key,children[id]))Show(child,depth+1);
             else if(exceptions.TryGetValue(id,out var list))
                 foreach(int child in list)rows.Add(new(child,depth+1,false,false,true));
         }
-        foreach(int id in owners)if(IsRoot(id,key))Show(id,0);
+        foreach(int id in rules.LocalRows(key,owners.Where(id=>IsRoot(id,key))))Show(id,0);
         return rows;
     }
 

@@ -29,6 +29,7 @@ public sealed partial class Plugin
     private sealed record NoteRequest(RecipeBatch Batch,bool Refill,ulong Owner,uint Zone)
     {
         internal long Started {get;}=Environment.TickCount64;
+        internal RunMetrics Metrics {get;}=new();
         internal Dictionary<uint,int> EstimatedShort {get;}=new();
         internal Dictionary<string,Store> Verified {get;set;}=new();
         internal HashSet<string>? Check {get;set;}
@@ -54,7 +55,10 @@ public sealed partial class Plugin
             if(refill && InventoryView.Find("bag") is {} bag && (settings.NoRetainers || InventoryView.HasRoster && LookupKeys().Any()))
             {
                 request.Check=NextChecks(request,bag);
-                if(request.Check.Count==0){FinishNotebook("当前没有可取材料。");return;}
+                if(request.Check.Count==0 && !(production?.Kit!=null && Visible("RetainerList")))
+                {
+                    FinishNotebook(batch.FromKit?KitResult(batch,bag):"当前没有可取材料。",batch.FromKit);return;
+                }
             }
             pendingNote=request;
             StartTour();
@@ -68,11 +72,19 @@ public sealed partial class Plugin
         request.Verified=InventoryScope.VerifiedSources(request.Verified,available,birdCapacity);
         var hints=LookupStores().Where(s=>available.Contains(s.Key) && !request.Verified.ContainsKey(s.Key)).ToList();
         var batch=PickupBatch(request,hints.Concat(request.Verified.Values).Prepend(bag));
-        return Restock.CheckSources(batch,settings,bag,hints,request.Verified,available,request.EstimatedShort);
+        var checks=Restock.CheckSources(batch,settings,bag,hints,request.Verified,available,request.EstimatedShort);
+        if(production?.Kit!=null)
+        {
+            var known=new StockIndex(request.Verified.Values.Concat(hints).Prepend(bag),_=>true);
+            if(batch.DirectNeeds().Needs.Any(p=>settings.CanRefill(p.Key) &&
+                Restock.Count(known,settings,p.Key,p.Value,batch.Mix?.GetValueOrDefault(p.Key)).Short>0))
+                checks.UnionWith(available.Except(request.Verified.Keys));
+        }
+        return checks;
     }
     private RecipeBatch PickupBatch(NoteRequest request,IEnumerable<Store> scope)
     {
-        if(production is not {Phase:Stage.Pickup} task)return request.Batch;
+        if(request.Batch.FromKit || production is not {Phase:Stage.Pickup} task)return request.Batch;
         var tree=task.Plan.Calculate(new(scope,Included),settings);
         return request.Batch with{Pickup=tree.Needs};
     }
@@ -97,11 +109,10 @@ public sealed partial class Plugin
         var batch=PickupBatch(request,source);
         var path=Restock.ForNotebook(source,settings,batch,Name,out _);
         if(path.FirstRetainer!=job.Current?.Key || path.Before.Count!=staged.Count+1)return false;
-        var next=NewRun(path,batch);
+        var next=NewRun(path,batch,request.Metrics);
         next.UsingPreview=next.Path.OnDemand;
         if(!job.ContinueInPlace(now,next.NextRetainers()))return false;
         pendingNote=null;failedStep=null;run=next;
-        next.RetainerOpens=staged.Count;
         BeginTransfers(slots,next,true);
         return true;
     }
@@ -133,23 +144,51 @@ public sealed partial class Plugin
             var path=Restock.ForNotebook(source,settings,batch,Name,out var warnings);
             if(path.Count==0)
             {
-                FinishNotebook(warnings.Count==0?"背包材料已齐，无需补货。":"当前无可取材料。"+warnings[0]);
+                FinishNotebook(batch.FromKit?KitResult(batch,bag):
+                    warnings.Count==0?"背包材料已齐，无需补货。":"当前无可取材料。"+warnings[0],batch.FromKit);
                 return;
             }
-            log.Information(batch.External?$"CrossSort IPC 清单补货，{path.Count} 步。":
+            log.Information(batch.Withdrawal!=null?$"CrossSort 快捷取货，{path.Count} 步。":
+                batch.FromKit?$"CrossSort 物资清单补货，{path.Count} 步。":
+                batch.External?$"CrossSort IPC 清单补货，{path.Count} 步。":
                 native!=null?$"CrossSort {native.Partner} 清单补货，{path.Count} 步。":
                 $"CrossSort 制作笔记补货，配方 #{batch.Recipe.Id}，制作 {batch.Times} 次，{path.Count} 步。");
-            ConfirmSort(path,batch);
+            ConfirmSort(path,batch,request.Metrics);
         }
         catch(InvalidOperationException ex){EndTour(ex.Message);}
     }
-    private void FinishNotebook(string message)
+    private string KitResult(RecipeBatch batch,Store bag)
     {
+        var index=new StockIndex([bag],_=>true);
+        int missing=batch.ShortKinds(index,settings);
+        return missing==0?"物资清单已补齐":$"物资清单仍缺 {missing} 种，请检查品质、库存或补货限制";
+    }
+    private void FinishNotebook(string message,bool kit=false)
+    {
+        if(kit)
+        {
+            noteResult=returnToNote=false;noteRefresh=nextRead=0;
+            ReturnToKits(message);
+            if(production is {Phase:Stage.Pickup,Kit:not null} pending)pending.Verify(Environment.TickCount64);
+            return;
+        }
         bool external=ipcRequest is {State:"running"};
         if(external && ipcRequest is {} request && stores.TryGetValue("bag",out var bag))
         {
             request.Finish(bag,settings);
-            if(request.State=="fulfilled")message="外部清单所需材料已在背包。";
+            if(request.Quick is {} quick)
+            {
+                var pick=quick.Selected;
+                int taken=Math.Max(0,pick.Count(bag)-pick.Before);
+                message=$"{Name(pick.Id)} {pick.Grade} · 背包增加 {taken} / {quick.Quantity} 个";
+                if(taken<quick.Quantity)message+="，可取库存不足";
+                noteResult=returnToNote=false;noteRefresh=nextRead=0;
+                if(quick.ReturnClosed)opened=false;
+                else {section=0;view="bag";page=0;tourNotice=message;}
+                toasts.ShowNormal(message);
+                return;
+            }
+            if(request.State=="fulfilled")message=request.Local?"已达到背包目标。":"外部清单所需材料已在背包。";
         }
         if(native is {Picking:true} list)
         {
@@ -221,7 +260,7 @@ public sealed partial class Plugin
         var overview=CurrentNeeds(formula);
         var size=ImGui.GetIO().DisplaySize;
         float width=Math.Min(644*Scale,Math.Max(1,size.X-12));
-        float height=Math.Min(size.Y-12,(275+formula.Materials.Count*36)*Scale);
+        float height=Math.Min(size.Y-12,(308+formula.Materials.Count*36)*Scale);
         var mode=settings.NotebookPosition;
         bool inline=mode==NotePosition.Inline && !noteResult;
         bool expanded=noteExpanded && !noteResult && mode is NotePosition.Auto or NotePosition.Summary;
@@ -294,9 +333,11 @@ public sealed partial class Plugin
             int cached=read.Count(s=>s.Cached);
             bool incomplete=requiresRead || MissingScope;
             int missing=overview.Short,take=overview.Take,ready=overview.Ready;
-            var needs=batch.DirectNeeds().Needs;
+            var direct=batch.DirectNeeds();
+            var needs=direct.Needs;
+            DrawCost(direct,noteIndex,formula.Product,formula.Yield*noteTimes,true);
             if(ImGui.BeginTable("##noteMaterials",7,ImGuiTableFlags.RowBg|ImGuiTableFlags.BordersInnerH|
-                ImGuiTableFlags.ScrollY,new Vector2(0,Math.Max(76*Scale,ImGui.GetContentRegionAvail().Y-163*Scale))))
+                ImGuiTableFlags.ScrollY,new Vector2(0,Math.Max(76*Scale,ImGui.GetContentRegionAvail().Y-196*Scale))))
             {
                 try
                 {
@@ -306,7 +347,7 @@ public sealed partial class Plugin
                     ImGui.TableSetupColumn("雇员 / 鸟包",ImGuiTableColumnFlags.WidthStretch,1.45f);
                     foreach(string label in new[]{"待取","仍缺"}) ImGui.TableSetupColumn(label,ImGuiTableColumnFlags.WidthFixed,42*Scale);
                     ImGui.TableSetupColumn("获取",ImGuiTableColumnFlags.WidthFixed,67*Scale);
-                    ImGui.TableHeadersRow();
+                    LedgerHeaders(7,1,2,4,5);
                     foreach(var (id,quantity) in needs.OrderBy(p=>overview.Items[p.Key].Short>0?0:overview.Items[p.Key].Take>0?1:2))
                     {
                         var d=overview.Items[id];
@@ -379,15 +420,15 @@ public sealed partial class Plugin
             (!settings.CanRefill(id)?"    禁止补充":""));
         ItemGroupPopup(id,"note");
         ImGui.PopID();
-        ImGui.TableNextColumn();Text(need.ToString());
-        ImGui.TableNextColumn();ImGui.TextColored(d.Bag>=need?Aqua:Gold,d.Bag.ToString());
+        ImGui.TableNextColumn();NumericCell(need.ToString());
+        ImGui.TableNextColumn();NumericCell(d.Bag.ToString(),d.Bag>=need?Aqua:Gold);
         ImGui.TableNextColumn();ImGui.TextWrapped(string.Join("  ",sources.DefaultIfEmpty(incomplete?"未读全":"—")));
         if(ImGui.IsItemHovered() && rows.Count!=0)
             ImGui.SetTooltip(string.Join("\n",rows.SelectMany(g=>g.Select(x=>
                 $"{Label(g.Key)}  {WorkspaceLayout.SlotLabel(g.Key,x.Store.Slots.Length,x.Slot)}  {x.Item.Grade} ×{x.Item.Count}"+
                 (x.Store.Cached?$"  缓存于 {x.Store.Time:yyyy-MM-dd HH:mm}":"")+
                 (x.Item.Locked?" 已保护":"")+(!StockIndex.Allowed(x.Item,rule?.Quality??Quality.Any)?" 品质不符":"")))));
-        ImGui.TableNextColumn();ImGui.TextColored(d.Take>0?Gold:Aqua,d.Take.ToString());
-        ImGui.TableNextColumn();ImGui.TextColored(d.Short>0?Amber:Aqua,incomplete && d.Short>0?"?":d.Short.ToString());
+        ImGui.TableNextColumn();NumericCell(d.Take.ToString(),d.Take>0?Gold:Aqua);
+        ImGui.TableNextColumn();NumericCell(incomplete && d.Short>0?"?":d.Short.ToString(),d.Short>0?Amber:Aqua);
     }
 }

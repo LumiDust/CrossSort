@@ -44,7 +44,10 @@ public sealed partial class Plugin
         switch(action)
         {
             case WindowAction.CloseBird: agent->Hide();return;
-            case WindowAction.OpenBird: agent->Show();return;
+            case WindowAction.OpenBird:
+                agent->Show();
+                if(CurrentMetrics is {} metrics)metrics.Birds++;
+                return;
             case WindowAction.Wait:return;
         }
         gate=null;
@@ -106,7 +109,7 @@ public sealed partial class Plugin
         if(job.Pending!=null){EndTour("上一批尚未确认，无法切换仓库。");return;}
         if(job.Done){CompleteTransfers(job,Read(Bag,140));return;}
         job.Description="准备整理"+Label(job.Current.Key);
-        if(job.Current.Key=="bag")return;
+        if(job.Current.Key is "bag" or ArmoryLayout.Key)return;
         if(job.UsingPreview && job.Visit==0 && job.Path.FirstRetainer!=null && Visible("RetainerList"))
         {BeginBellTour();return;}
         SwitchWindow(job.Current.Key=="bird"?WindowTarget.MoveBird:WindowTarget.Retainers);

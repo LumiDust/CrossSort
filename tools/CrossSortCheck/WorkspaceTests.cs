@@ -4,6 +4,25 @@ internal static class WorkspaceTests
 {
     internal static void Run(Action<bool,string> test)
     {
+        {
+            var ring=new CrossSort.Stack(34816,false,1,1,1);
+            CrossSort.Stack?[] bag=new CrossSort.Stack?[140],goal=new CrossSort.Stack?[140];
+            bag[8]=goal[22]=ring;
+            Store[] scope=[new("bag","背包",bag,default),new("A","示例雇员",[ring with{Hq=true}],default)];
+            var preview=new Plan(new(){{"bag",goal},{"A",scope[1].Slots}},[]);
+            PreviewMovement[] Rows()=>PreviewMovement.Compare(34816,false,scope,preview).ToArray();
+            test(Rows().Single().Describe()=="留在背包 · 仅换位   第 1 页 9 格 → 第 1 页 23 格",
+                "Preview movement shows actual ring slot change without implying retainer transfer");
+            preview.Result["bag"]=bag;
+            test(Rows().Single().Describe().Contains("原位保留"),"Preview movement distinguishes untouched stack");
+            preview.Result["bag"]=[null];preview.Result["A"]=[scope[1].Slots[0],ring];
+            test(Rows().Select(r=>r.Delta).SequenceEqual(new[]{-1,1}) &&
+                Rows()[1].Describe().StartsWith("示例雇员 · 转入 1 个"),"Preview movement separates cross-store deltas by quality");
+            var mat=ring with{Limit=99};
+            scope[0]=new("bag","背包",[mat,mat],default);
+            preview.Result["bag"]=[mat with{Count=2},null];preview.Result.Remove("A");
+            test(Rows().Single().Describe().Contains("合堆"),"Preview movement distinguishes internal merges and skips excluded stores");
+        }
         foreach(bool defaultQuick in new[]{true,false})
         {
             var mode=new SortChoice();

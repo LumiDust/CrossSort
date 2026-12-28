@@ -15,10 +15,22 @@ internal static class StockIpc
         PropertyNamingPolicy=JsonNamingPolicy.CamelCase,MaxDepth=8,
         UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow,AllowDuplicateProperties=false
     };
-    internal sealed record Goal(uint ItemId,int Target);
+    internal sealed record Goal(uint ItemId,int Target)
+    {
+        internal MaterialMix? Exact {get;init;}
+    }
+    private sealed record QualityGoal([property:JsonRequired]uint ItemId,
+        [property:JsonRequired]int Hq,[property:JsonRequired]int Nq);
     internal sealed record Source(string Kind,bool Cached,DateTime ReadAtUtc,int Nq,int Hq);
     internal sealed record Row(uint ItemId,int Target,int Bag,int TakeNq,int TakeHq,int Short,
-        bool Blocked,Source[] Sources);
+        bool Blocked,Source[] Sources)
+    {
+        internal MaterialMix? Exact {get;init;}
+        [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+        public int? RequiredHq=>Exact?.RequiredHQ;
+        [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+        public int? RequiredNq=>Exact?.RequiredNQ;
+    }
     internal sealed record Report(bool Incomplete,Row[] Items)
     {
         internal string Reply(string? requestId=null)=>Serialize(new{ok=true,requestId,Incomplete,Items});
@@ -26,16 +38,31 @@ internal static class StockIpc
 
     private static string Serialize<T>(T value)=>JsonSerializer.Serialize(value,Json);
     internal static string Error(string error)=>Serialize(new{ok=false,error});
-    internal static Goal[]? Parse(string? input,Func<uint,bool> validItem)
+    internal enum Query { Totals, Batch, Quality }
+    internal static Goal[]? Parse(string? input,Func<uint,bool> validItem,Query query=Query.Totals)
     {
         if(input is not {Length:>0 and <=8192})return null;
         try
         {
-            var goals=JsonSerializer.Deserialize<Goal[]>(input,Json);
+            Goal[]? goals;
+            if(query==Query.Batch)
+            {
+                var batch=JsonSerializer.Deserialize<uint[]>(input,Json);
+                if(batch is not {Length:>0 and <=MaxItems})return null;
+                goals=batch.Select(id=>new Goal(id,0)).ToArray();
+            }
+            else if(query==Query.Quality)
+            {
+                var exact=JsonSerializer.Deserialize<QualityGoal[]>(input,Json);
+                if(exact is not {Length:>0 and <=MaxItems} ||
+                    exact.Any(g=>g==null || g.Hq<0 || g.Nq<0 || (long)g.Hq+g.Nq>MaxTarget))return null;
+                goals=exact.Select(g=>new Goal(g.ItemId,g.Hq+g.Nq){Exact=new(g.Hq,g.Nq,0,0)}).ToArray();
+            }
+            else goals=JsonSerializer.Deserialize<Goal[]>(input,Json);
             if(goals is not {Length:>0 and <=MaxItems})return null;
             var ids=new HashSet<uint>();
             foreach(var goal in goals)
-                if(goal==null || goal.ItemId is <=19 or >=1000000 || goal.Target is <1 or >MaxTarget ||
+                if(goal==null || goal.ItemId is <=19 or >=1000000 || (query!=Query.Batch && goal.Target is <1 or >MaxTarget) ||
                    !ids.Add(goal.ItemId) || !validItem(goal.ItemId))return null;
             return goals;
         }
@@ -52,7 +79,7 @@ internal static class StockIpc
         Row Describe(Goal goal)
         {
             var (id,target)=goal;
-            var demand=Restock.Count(stock,options,id,target);
+            var demand=Restock.Count(stock,options,id,target,goal.Exact);
             bool blocked=Blocked(options,id);
             var sources=stock.Find(id).GroupBy(x=>x.Store).Select(group=>
             {
@@ -62,7 +89,7 @@ internal static class StockIpc
                     group.Where(x=>x.Item.Hq).Sum(x=>x.Item.Count));
             }).ToArray();
             return new(id,target,demand.Bag,blocked?0:demand.Nq,blocked?0:demand.Hq,
-                blocked?Math.Max(0,target-demand.Bag):demand.Short,blocked,sources);
+                demand.Short,blocked,sources){Exact=goal.Exact};
         }
         return new(incomplete,goals.Select(Describe).ToArray());
     }
@@ -72,7 +99,9 @@ internal static class StockIpc
 internal sealed class RestockReview(StockIpc.Report report,ulong owner,uint zone,long created)
 {
     internal readonly string Id=Guid.NewGuid().ToString("N");
-    internal readonly StockIpc.Report Report=report;
+    internal StockIpc.Report Report {get;private set;}=report;
+    internal QuickPickup? Quick {get;init;}
+    internal bool Local {get;init;}
     internal string State {get;private set;}="review";
     internal bool Active=>State is "review" or "running";
     internal void Poll(ulong current,uint territory,long now,bool busy,bool running)
@@ -95,9 +124,18 @@ internal sealed class RestockReview(StockIpc.Report report,ulong owner,uint zone
     {
         if(Active)State=State=="review"?"cancelled":"stopped";
     }
-    internal RecipeBatch? Confirm(Options options,ulong current,uint territory,long now,bool busy)
+    internal RecipeBatch? Confirm(Options options,ulong current,uint territory,long now,bool busy,Store? liveBag=null)
     {
         if(!Check(current,territory,now,busy))return null;
+        if(Quick is {} quick)
+        {
+            var pick=quick.Selected;
+            if(!Local || liveBag is not {Key:"bag",Cached:false} || pick.Count(liveBag)!=pick.Before ||
+               quick.Quantity<1 || quick.Quantity>pick.Maximum || !options.CanRefill(pick.Id) ||
+               !StockIndex.Allowed(new(pick.Id,pick.Hq,1,1,0),options.Rules.GetValueOrDefault(pick.Id)?.Quality??Quality.Any))
+            {Stop();return null;}
+            Report=StockIpc.Inspect([pick.Goal(quick.Quantity)],options,[liveBag],false);
+        }
         if(Report.Items.Any(x=>x.Blocked || StockIpc.Blocked(options,x.ItemId)))
         {Stop();return null;}
         State="running";
@@ -105,14 +143,16 @@ internal sealed class RestockReview(StockIpc.Report report,ulong owner,uint zone
         // recipe steps, or the quantities estimated from cached warehouses.
         return new RecipeBatch(new(0,0,1,new()),1)
         {
-            Pickup=Report.Items.ToDictionary(x=>x.ItemId,x=>x.Target),External=true
+            Pickup=Report.Items.ToDictionary(x=>x.ItemId,x=>x.Target),External=true,
+            Withdrawal=Quick?.Selected,
+            Mix=Report.Items.Any(x=>x.Exact!=null)?Report.Items.ToDictionary(x=>x.ItemId,x=>x.Exact??default):null
         };
     }
     internal void Finish(Store bag,Options options)
     {
         if(State!="running" || bag.Key!="bag" || bag.Cached)return;
         var stock=new StockIndex([bag],_=>true);
-        State=Report.Items.All(x=>stock.Stock(x.ItemId,options.Rules.GetValueOrDefault(x.ItemId),true)>=x.Target)
+        State=Report.Items.All(x=>Restock.Count(stock,options,x.ItemId,x.Target,x.Exact).Short==0)
             ?"fulfilled":"short";
     }
 }

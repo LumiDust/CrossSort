@@ -75,6 +75,18 @@ public sealed partial class Plugin
 
     private void ItemGroupMenu(IEnumerable<uint> ids)
     {
+        if(ImGui.BeginMenu("加入物资清单"))
+        {
+            var list=ids.Distinct().ToArray();
+            if(ImGui.MenuItem("新建清单并编辑…"))AddKitItems(null,list);
+            for(int i=0;i<settings.Kits.Count;i++)
+            {
+                var kit=settings.Kits[i];
+                bool all=list.All(kit.Items.ContainsKey);
+                if(ImGui.MenuItem(kit.Name+"###kit"+i,"",all,!all))AddKitItems(kit,list);
+            }
+            ImGui.EndMenu();
+        }
         if(!ImGui.BeginMenu(JoinGroupLabel))return;
         uint[] items=ids.Where(i=>i!=0).Distinct().ToArray();
         int bound=items.Count(i=>settings.ItemGroups.ContainsKey(i));

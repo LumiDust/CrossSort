@@ -53,7 +53,7 @@ public sealed partial class Options
     internal Options WithoutBagRequests()
     {
         var copy=(Options)MemberwiseClone();
-        copy.Rules=[];copy.Targets=[];copy.Handy=[];
+        copy.Rules=[];copy.Targets=[];copy.Handy=[];copy.Kits=[];copy.StockBands=[];
         return copy;
     }
     internal void SetHandy(uint id,bool enabled)
@@ -65,10 +65,14 @@ public sealed partial class Options
 }
 internal sealed record Plan(Dictionary<string,Stack?[]> Result, List<string> Warnings)
 {
+    public CapacityBlock? Block {get;init;}
     public bool WarehouseSort {get;init;}
+    public bool PartialSort {get;init;}
     public TransitBag? Transit {get;init;}
     public DepositStage? Deposits {get;init;}
     public List<Transfer>? Inbound {get;init;}
+    internal HashSet<uint>? KitPickups {get;init;}
+    public QuickGoal? Goal {get;init;}
     public MergePlan? Merge {get;init;}
     public IReadOnlySet<(uint Id,bool Hq)>? BagKeeps {get;init;}
 }
@@ -78,16 +82,17 @@ internal static class Planner
 
     // Use the same order when reserving capacity and when arranging final
     // slots. Never let the order in which retainers were read break up a family.
-    private static (int Group,int Theme,int Box,int Category,int Sub,int Native,int Job,int Level,uint Id)
-        Order(Stack item,Options settings,Func<uint,ItemFacts>? facts)
+    private static (int Group,int Subgroup,int Theme,int Box,int Category,int Sub,int Native,int Job,int Level,uint Id)
+        Order(Stack item,Options settings,Func<uint,ItemFacts>? facts,string? store=null)
     {
-        int priority=Rank(settings.Priority.IndexOf(item.Group));
+        int priority=settings.PlacementRank(store??settings.PrimaryOf(item.Group),item.Group);
         var info=facts?.Invoke(item.Id);
-        if(info==null)return (priority,0,0,0,0,0,0,0,item.Id);
+        int subgroup=Rank(settings.Priority.IndexOf(item.Group));
+        if(info==null)return (priority,subgroup,0,0,0,0,0,0,0,item.Id);
         int theme=settings.Classes.GetValueOrDefault(item.Group)?.Dyes==true
             ?info.Weapon?0:info.Dye?1:2:0;
         int level=info.GearBox?info.BoxLevel:info.Equippable || info.Category==58?info.ItemLevel:0;
-        return (priority,theme,info.GearBox?0:1,info.FamilyCategory,info.Sub,
+        return (priority,subgroup,theme,info.GearBox?0:1,info.FamilyCategory,info.Sub,
             info.Sub==0?info.SortCategory:info.Category,info.Equippable?info.JobCategory:0,level,item.Id);
     }
     private static bool Preferred(Stack item,Options settings)=>
@@ -101,7 +106,8 @@ internal static class Planner
         var before = scope.ToDictionary(s=>s.Key,s=>s.Slots);
         var output = scope.ToDictionary(s=>s.Key,s=>new Stack?[s.Slots.Length]);
         var notes = new List<string>();
-        Plan Abort(string error) => new(before, ["预览未应用，保留原布局。"+error]);
+        CapacityBlock? block=null;
+        Plan Abort(string error) => new(before, ["预览未应用，保留原布局。"+error]){Block=block};
         if (!output.ContainsKey(bag)) return Abort("请先读取背包。");
         if(settings.TransitOnly || transit!=null)
         {
@@ -239,6 +245,49 @@ internal static class Planner
             }
             if(left>0)notes.Add($"备料 · {name(id)} 还缺 {left} 个，请检查库存、品质和补充设置。");
         }
+        // Active kits only guard current holdings. Taking missing items is an
+        // explicit refill, never a side effect of a warehouse sort.
+        var kitGoals=settings.BagGoals(originalBag??before[bag]);
+        foreach(var (id,goal) in kitGoals)
+        {
+            if(duplicates.Contains(id))continue;
+            var local=items.Where(x=>x.Key==bag && x.Item.Id==id).Select(x=>x.Item).ToArray();
+            int Held(bool hq)=>protectedStacks.Where(p=>p.Item.Id==id && p.Item.Hq==hq).Sum(p=>p.Count)+
+                keptInBag.Where(x=>x.Id==id && x.Hq==hq).Sum(x=>x.Count);
+            int Supply(bool hq)
+            {
+                int original=originalBag?.OfType<Stack>().Where(x=>x.Id==id && x.Hq==hq && !x.Locked).Sum(x=>x.Count)??int.MaxValue;
+                int now=local.Where(x=>x.Hq==hq).Sum(x=>x.Count)+keptInBag.Where(x=>x.Id==id && x.Hq==hq).Sum(x=>x.Count);
+                return Math.Max(Held(hq),Math.Min(original,now));
+            }
+            int ah=Supply(true),an=Supply(false),h=Held(true),n=Held(false);
+            var keep=settings.Rules.GetValueOrDefault(id);
+            var desired=goal.Reserve((ah,an),(h,n),
+                (keep==null || keep is {Amount:>0,Pin:<0,Quality:Quality.Any}) && !keptInBag.Any(x=>x.Id==id));
+            int shift=Math.Max(0,n-desired.Nq)-Math.Max(0,h-desired.Hq);
+            if(shift!=0)
+            {
+                int release=Math.Abs(shift);
+                for(int i=protectedStacks.Count-1;i>=0 && release>0;i--)
+                {
+                    var prior=protectedStacks[i];
+                    if(prior.Item.Id!=id || prior.Item.Hq!=(shift<0))continue;
+                    int count=Math.Min(prior.Count,release);
+                    remaining[(id,prior.Item.Hq)]+=count;
+                    release-=count;prior.Count-=count;
+                    if(prior.Count==0)protectedStacks.RemoveAt(i);
+                    else protectedStacks[i]=prior;
+                }
+                h=Held(true);n=Held(false);
+            }
+            foreach(var x in local.DistinctBy(x=>x.Hq))
+            {
+                int add=x.Hq?desired.Hq-h:desired.Nq-n;
+                if(add<=0)continue;
+                protectedStacks.Add((x,add,-1,keep?.Front??false));
+                remaining[(id,x.Hq)]-=add;
+            }
+        }
         foreach(var p in protectedStacks.Where(p=>p.Pin>=0))
         {
             if(Add(bag,p.Item,p.Count,p.Pin)==0) return Abort($"背包第 {p.Pin+1} 格固定位置冲突。");
@@ -286,7 +335,7 @@ internal static class Planner
             var f=facts?.Invoke(x.Id);
             return f is {Category:>0} ? (f.FamilyCategory,f.Category==58?0:f.Sub,0u) : (0,0,x.Id);
         }
-        bool Reserved(Stack x)=>settings.Rules.ContainsKey(x.Id) || needs.ContainsKey(x.Id);
+        bool Reserved(Stack x)=>settings.Rules.ContainsKey(x.Id) || needs.ContainsKey(x.Id) || kitGoals.ContainsKey(x.Id);
         var existing=scope.ToDictionary(s=>s.Key,s=>s.Slots.OfType<Stack>().Where(x=>!x.Locked).ToLookup(Family));
         // Keep existing homes when concentrating would displace unrelated stock.
         // Only reserve a slot if the item can stay without wasting a partial stack.
@@ -414,7 +463,9 @@ internal static class Planner
                         left-=placed;
                         if(left==0)break;
                     }
-                    if(left>0 && batch.Key.Limit!=null)return $"「{name(item.Id)}」排除指定仓库后空间不足，请增加其他仓位或恢复接收该分类。";
+                    if(left==0)continue;
+                    block=CapacityBlock.Describe(item,left,settings,before,output,transit!=null,remoteOnly,BagRoom(item));
+                    if(batch.Key.Limit!=null)return $"「{name(item.Id)}」排除指定仓库后空间不足，请增加其他仓位或恢复接收该分类。";
                     if(left>0 && !away && transit==null && left>BagRoom(item))
                         return $"「{name(item.Id)}」{item.Grade} 有 {left} 个无仓位。背包只留原有余量，不从其他仓库取回杂物。请腾出仓位或调整去向。";
                     if(left>0)return away?$"「{name(item.Id)}」设为不放入背包，仍有 {left} 个没有可用仓位。请勾选更多仓库或检查「只收指定组」。":
@@ -461,7 +512,29 @@ internal static class Planner
             if(left>0)awayRows.Add((item,left,preferred));
             remaining[g.Key]=0;
         }
-        if(PlaceFamilies(awayRows,true) is {} awayError)return Abort(awayError);
+        // Discard speculative placements. A blocked destination doesn't
+        // invalidate independent merges into existing stacks.
+        Plan CapacityFallback(string error)
+        {
+            if(transit!=null || depositKept is {Count:>0} || originalBag!=null &&
+               Totals(before[bag]).Any(p=>p.Value>bagLimit.GetValueOrDefault(p.Key)))return Abort(error);
+            var picks=items.Where(p=>!p.Item.Unique && p.Item.Limit>p.Item.Count)
+                .GroupBy(p=>new MergeKey(p.Item.Id,p.Item.Hq))
+                .Where(g=>g.Count()>1 && g.Sum(p=>(long)p.Item.Count)<=(long)(g.Count()-1)*g.First().Item.Limit)
+                .ToDictionary(g=>g.Key,_=>MergePlanner.Auto);
+            if(picks.Count==0)return Abort(error);
+            var partial=MergePlanner.Build(scope,picks,settings,supplies,[],name);
+            if(partial.Merge is not {Targets.Count:>0} done)return Abort(error);
+            var packed=BagOnly(partial.Result[bag],settings,facts);
+            if(packed.Warnings.Count!=0)return Abort(error);
+            partial.Result[bag]=packed.Result[bag];
+            foreach(var s in scope.Where(s=>s.Key!=bag))
+                partial.Result[s.Key]=Pack(s.Key,partial.Result[s.Key],settings,facts,null);
+            string warning=$"部分整理 · 可合并 {done.Targets.Count} 项，省 {done.Savings.Values.Sum()} 格。仅合堆并排列仓内顺序，其他跨仓分配暂缓。"+error;
+            return new(partial.Result,[warning]){WarehouseSort=true,PartialSort=true,
+                BagKeeps=protectedStacks.Select(p=>(p.Item.Id,p.Item.Hq)).ToHashSet()};
+        }
+        if(PlaceFamilies(awayRows,true) is {} awayError)return CapacityFallback(awayError);
         foreach(var g in awayGroups)
         {
             var item=g.First().Item;
@@ -549,18 +622,18 @@ internal static class Planner
         int priorNotes=notes.Count;
         if(Allocate(new(remaining)) is {} error)
         {
-            if(checkpoint==null)return Abort(error);
-            output=checkpoint;
+            if(checkpoint==null)return CapacityFallback(error);
+            output=checkpoint;block=null;
             notes.RemoveRange(priorNotes,notes.Count-priorNotes);
             foreach(var (kind,amount) in deferred)remaining[kind]-=amount;
-            if((Allocate(remaining,true)??Allocate(deferred)) is {} reason)return Abort(reason);
+            if((Allocate(remaining,true)??Allocate(deferred)) is {} reason)return CapacityFallback(reason);
         }
         if(keepSpace && settings.Handy.Count>0)
         {
             // A category may already have filled its retainer. Exchange only
             // whole, unprotected stacks in flexible stores, before packing.
             bool Free(Stack x)=>!x.Locked && !x.Unique && !settings.NoBag.Contains(x.Id) && !settings.Rules.ContainsKey(x.Id)
-                && !needs.ContainsKey(x.Id) && !settings.ItemGroups.ContainsKey(x.Id) && !settings.ItemHomes.ContainsKey(x.Id);
+                && !needs.ContainsKey(x.Id) && !kitGoals.ContainsKey(x.Id) && !settings.ItemGroups.ContainsKey(x.Id) && !settings.ItemHomes.ContainsKey(x.Id);
             var options=output.Where(e=>e.Key is not ("bag" or "bird") && !settings.Strict.Contains(e.Key))
                 .SelectMany(e=>Enumerable.Range(0,e.Value.Length).Where(i=>e.Value[i] is {} x &&
                     Free(x) && settings.Handy.Contains(x.Id)).Select(i=>(Key:e.Key,Index:i))).ToList();
@@ -639,7 +712,7 @@ internal static class Planner
         // copies. A shared route must not interleave coffers and exchange tokens.
         var ordered=loose.OrderBy(x=>Rank(front?.IndexOf(x.Id)??-1))
             .ThenBy(x=>!bag && !settings.Assigned(x.Group,key))
-            .ThenBy(x=>Order(x,settings,facts))
+            .ThenBy(x=>Order(x,settings,facts,key))
             .ThenByDescending(x=>Preferred(x,settings))
             .ThenByDescending(x=>x.Count);
         int next=0;

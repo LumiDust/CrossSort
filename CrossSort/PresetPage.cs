@@ -65,7 +65,7 @@ public sealed partial class Plugin
     {
         if(dirty || MissingScope || requiresRead)return "库存未读全，暂时只能对照规则。";
         if(quickMode || !settings.TransitOnly && (deposits.Count>0 || delivered.Count>0))
-            return "仅存余量或有单次入库时，仅对照规则。";
+            return "背包整理或有单次入库时，仅对照规则。";
         if(autoImpact is {} last && ReferenceEquals(last.Source,plan) && ReferenceEquals(last.Draft,next))
             return last.Summary;
         // Only destinations differ, so existing stack classifications remain valid.

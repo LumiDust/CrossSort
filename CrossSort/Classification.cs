@@ -108,6 +108,7 @@ public sealed partial class Options
     internal static bool Builtin(int id)=>id>0 && id<Groups.Names.Length;
     internal void Normalize()
     {
+        NormalizeKits();
         ProtectedGear??=[];
         NoBag??=[];
         NoBagTargets??=new();

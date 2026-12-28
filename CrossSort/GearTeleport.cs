@@ -74,28 +74,33 @@ public sealed partial class Plugin
     private string ZoneLabel(uint zone)=>data.GetExcelSheet<TerritoryType>().GetRow(zone).PlaceName.Value.Name.ToString();
     private bool LifeBusy()=>PartnerFlag("Lifestream.IsBusy")==true;
 
-    private unsafe bool AtCityCrystal(GearJob job,TravelHop hop)
+    private unsafe bool AtCityCrystal(NavigationRun job,TravelHop hop)
     {
         if(!LifeNetworkReady() || State.Instance()==null || !State.Instance()->IsAetheryteUnlocked(hop.Point!.Id))
             throw new InvalidOperationException("城内传送网未解锁或接口不可用。");
         uint active=pi.GetIpcSubscriber<uint>("Lifestream.GetActiveAetheryte").InvokeFunc();
         var sheet=data.GetExcelSheet<Aetheryte>();
+        var group=sheet.GetRow(hop.Point.Id).AethernetGroup;
+        if(group==0)throw new InvalidOperationException("城内传送网信息不完整。");
         bool Usable(uint id)=>id!=0 && sheet.GetRowOrDefault(id) is {} node && node.Territory.RowId==hop.From &&
-            node.AethernetGroup==1 && State.Instance()->IsAetheryteUnlocked(id);
+            node.AethernetGroup==group && State.Instance()->IsAetheryteUnlocked(id);
         if(Usable(active))
         {
             if(job.Walking==GearNavigation.Manual)return true;
-            StopGearPath(job);job.Next=Environment.TickCount64+700;return false;
+            StopGearPath(job);
+            if(job is GearJob gear)gear.Next=Environment.TickCount64+700;
+            else nextBellPoll=Environment.TickCount64+700;
+            return false;
         }
         var loc=objects.LocalPlayer!.Position;
         var closest=objects.Where(o=>o.ObjectKind==ObjectKind.Aetheryte && Usable(o.BaseId))
             .MinBy(o=>Vector3.DistanceSquared(o.Position,loc));
         Vector3? crystal=closest?.Position;
-        if(crystal==null && hop.From is 128 or 129)
+        if(crystal==null)
         {
             // A shard may not have spawned yet. Only approach its map marker.
             // Lifestream must independently report an active node before transfer.
-            var map=data.GetExcelSheet<Map>().GetRow(hop.From==128?11u:12u);
+            var map=data.GetExcelSheet<TerritoryType>().GetRow(hop.From).Map.Value;
             if(map.TerritoryType.RowId==hop.From && map.SizeFactor>0)
             {
                 foreach(var marker in data.GetSubrowExcelSheet<MapMarker>().GetRow(map.MapMarkerRange))
@@ -113,7 +118,7 @@ public sealed partial class Plugin
         if(crystal==null || Vector3.DistanceSquared(crystal.Value,loc)<4)
         {
             if(job.Walking!=GearNavigation.Manual)StopGearPath(job);
-            job.Message="等待 Lifestream 识别利姆萨·罗敏萨城内以太之光。";return false;
+            job.Message="等待 Lifestream 识别城内以太之光。";return false;
         }
         ApproachGear(job,crystal.Value,"城内以太之光");
         return false;
@@ -154,15 +159,17 @@ public sealed partial class Plugin
         job.InTransit=hop;
         job.Enter(GearStep.Travel,$"正在传送至{point.Name} · 本段 {fare} 金币",60);
         job.Next=now+500;
-        bool sent=hop.Local?pi.GetIpcSubscriber<uint,bool>("Lifestream.AethernetTeleportById").InvokeFunc(point.Id):
-            hop.Via==GearTravel.Lifestream?pi.GetIpcSubscriber<uint,byte,bool>("Lifestream.Teleport").InvokeFunc(point.Id,0):
-            Telepo.Instance()->Teleport(point.Id,0);
-        if(!sent)
+        if(!SendHop(hop,point))
         {
             job.InTransit=null;
             throw new InvalidOperationException("传送请求未被接受，不会重复发送。");
         }
     }
+
+    private unsafe bool SendHop(TravelHop hop,TravelPoint point)=>
+        hop.Local?pi.GetIpcSubscriber<uint,bool>("Lifestream.AethernetTeleportById").InvokeFunc(point.Id):
+        hop.Via==GearTravel.Lifestream?pi.GetIpcSubscriber<uint,byte,bool>("Lifestream.Teleport").InvokeFunc(point.Id,0):
+        Telepo.Instance()->Teleport(point.Id,0);
 
     private unsafe void PollHop(GearJob job,long now)
     {

@@ -18,7 +18,12 @@ internal sealed class ShelfProposal
     internal bool Pending=>NeedsAnalysis || selectionChanged;
     internal int AutomaticCount=>offers.Count;
     internal int SelectedCount=>offers.Keys.Count(Checked);
-    internal int ManualCount=>Picks.Keys.Union(Excluded.Select(x=>x.Group)).Count();
+    private readonly Dictionary<string,List<int>> orders=[];
+    internal int ManualCount=>Picks.Keys.Union(Excluded.Select(x=>x.Group)).Count()+orders.Count;
+    internal void Reorder(string key,List<int> order)
+    {
+        orders[key]=order;NeedsAnalysis=true;
+    }
     internal bool CanApply=>!Pending && Report.Forecast && (SelectedCount>0 || ManualCount>0);
     internal bool Suggested(int id)=>offers.ContainsKey(id);
     internal string Target(int id)=>offers.TryGetValue(id,out var key)?key:Rules.PrimaryOf(id);
@@ -49,6 +54,7 @@ internal sealed class ShelfProposal
     }
     internal void ManualEdits(Options o)
     {
+        foreach(var (key,order) in orders)o.SetLocalRows(key,order);
         foreach(var (id,key) in Excluded)
             if(o.Classes.ContainsKey(id))o.RemoveFromStore(id,key);
         foreach(var (id,key) in Picks.OrderBy(p=>o.Depth(p.Key)))

@@ -99,6 +99,7 @@ public sealed partial class Plugin
                 pen.AddRect(p,end,ImGui.GetColorU32(Gold),4*Scale,ImDrawFlags.None,1.2f*Scale);
             }
             else if(over)pen.AddRectFilled(p,end,ImGui.GetColorU32(Rgb(colors.Field)),4*Scale);
+            InsertTarget(key,rows,index,p,end);
             if(row.Depth>0)
             {
                 float x=p.X+indent-6*Scale;
@@ -172,11 +173,15 @@ public sealed partial class Plugin
             }
             if(!row.Summary)
             {
-                bool Sibling(DepotRow r)=>!r.Summary && settings.ParentOf(r.Id)==parent;
-                int previous=rows.Take(index).LastOrDefault(Sibling).Id;
-                int next=rows.Skip(index+1).FirstOrDefault(Sibling).Id;
-                if(previous!=0 && ImGui.MenuItem("提高同级优先级"))Route(id,settings.PrimaryOf(id),previous);
-                if(next!=0 && ImGui.MenuItem("降低同级优先级"))Route(id,settings.PrimaryOf(id),next);
+                var peers=Peers(settings,rows,row).ToList();
+                int at=peers.IndexOf(id);
+                void Shift(int offset)
+                {
+                    peers.RemoveAt(at);peers.Insert(at+offset,id);
+                    settings.SetLocalRows(key,peers);Change();
+                }
+                if(at>0 && ImGui.MenuItem("提高本仓优先级"))Shift(-1);
+                if(at>=0 && at+1<peers.Count && ImGui.MenuItem("降低本仓优先级"))Shift(1);
             }
             ImGui.Separator();DestinationMenu(id);ImGui.EndPopup();
         }

@@ -2,6 +2,11 @@ using System.Collections;
 
 namespace CrossSort;
 
+public sealed partial class Options
+{
+    public bool ReviewProcurement {get;set;}
+}
+
 // Both native planners provide totals for the next withdrawal pass.
 internal sealed record NativeStock(Formula? First,Dictionary<uint,int> Raw,Dictionary<uint,int> Parts,
     Dictionary<uint,MaterialMix>? Mix,Dictionary<uint,Formula> Formulas)
@@ -42,6 +47,15 @@ internal sealed record NativeStock(Formula? First,Dictionary<uint,int> Raw,Dicti
     internal bool NeedsInventory(StockIndex bag,Options settings)=>Parts.Concat(Raw)
         .Any(p=>p.Key>19 && settings.CanRefill(p.Key) &&
             Restock.Count(bag,settings,p.Key,p.Value,Mix?[p.Key]).Short>0);
+
+    // The native planner already expanded intermediate recipes. Do not add
+    // optional precrafts a second time on top of their raw materials.
+    internal SupplyTree Materials()
+    {
+        var tree=new SupplyTree{Mix=Mix};
+        foreach(var (id,n) in Raw)if(id>19 && n>0)tree.Needs[id]=n;
+        return tree;
+    }
 
     internal RecipeBatch? Next(StockIndex stock,Options settings)
     {

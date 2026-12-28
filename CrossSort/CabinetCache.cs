@@ -2,6 +2,22 @@ using System.Text.Json;
 
 namespace CrossSort;
 
+internal readonly record struct CabinetCounts(int Stored,int Missing,int Unknown)
+{
+    internal int Total=>Stored+Missing+Unknown;
+    internal bool Complete=>Stored>0 && Stored==Total;
+    internal static CabinetCounts Read(GearAdvice advice,Func<GearUse,bool?> status)
+    {
+        int stored=0,missing=0,unknown=0;
+        foreach(var use in advice.Uses)
+        {
+            if(use.Cabinet==null)continue;
+            switch(status(use)){case true:stored++;break;case false:missing++;break;default:unknown++;break;}
+        }
+        return new(stored,missing,unknown);
+    }
+}
+
 // Snapshot by item ID, never by cabinet row position. New items stay unknown
 // until this character next opens the armoire. Deposits always require live data.
 internal sealed class CabinetCache(string directory,ulong owner)

@@ -2,7 +2,8 @@
 [CmdletBinding()]
 param(
     [string]$Tag,
-    [string]$GameDirectory
+    [string]$GameDirectory,
+    [string]$OutputRoot = 'dist'
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -36,7 +37,7 @@ try {
     }
     $source.AssemblyVersion = "$version.0"
     $source | ConvertTo-Json -Depth 10 | Set-Content "$bin/CrossSort.json" -Encoding utf8NoBOM
-    $dest = (New-Item -ItemType Directory -Force "dist/$Tag").FullName
+    $dest = (New-Item -ItemType Directory -Force (Join-Path $OutputRoot $Tag)).FullName
     $zip = "$dest/latest.zip"
     $archive = [IO.Compression.ZipArchive]::new([IO.File]::Create($zip),[IO.Compression.ZipArchiveMode]::Create)
     try {

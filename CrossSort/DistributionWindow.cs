@@ -103,7 +103,7 @@ public sealed partial class Plugin
             if(plan.Warnings.FirstOrDefault() is {} warning)ImGui.TextWrapped(warning);
             else Hint("库存待更新，暂不提供试算。");
         }
-        else if(quickMode)Hint("仅存背包余量 · 不重新分配仓内物品");
+        else if(quickMode)Hint("背包整理 · 不重新分配仓内物品");
         if(boardTab==2){BoardAdvice(data);return;}
         if(boardTab==0)PlacementView(data,stores);
         else

@@ -1,0 +1,191 @@
+namespace CrossSort;
+
+// Preserve persisted values. The previous Ctrl-only mode (0) migrates to Always.
+public enum StockHintMode { Off=1, Owned=2, Always=3 }
+
+public sealed class SupplyKit
+{
+    public string Name {get;set;}="新清单";
+    public bool Active {get;set;}
+    public Dictionary<uint,KitAmount> Items {get;set;}=[];
+
+    internal static SupplyKit Capture(string name,IEnumerable<Stack?> bag,Func<uint,bool>? include=null)
+    {
+        var kit=new SupplyKit{Name=name};
+        foreach(var group in bag.OfType<Stack>().Where(x=>!x.Locked && x.Id>19).GroupBy(x=>x.Id))
+        {
+            if(include!=null && !include(group.Key))continue;
+            int h=group.Where(x=>x.Hq).Sum(x=>x.Count),n=group.Where(x=>!x.Hq).Sum(x=>x.Count);
+            kit.Items[group.Key]=new(h+n,h,n);
+        }
+        return kit;
+    }
+}
+
+internal sealed class KitCopyDraft
+{
+    internal readonly SupplyKit Source;
+    internal readonly HashSet<uint> Craftable;
+    internal readonly HashSet<uint> Selected=[];
+    internal string Query="";
+    internal int Filter;
+
+    internal KitCopyDraft(SupplyKit source,Func<uint,bool> hasRecipe)
+    {
+        Source=source;
+        Craftable=source.Items.Keys.Where(hasRecipe).ToHashSet();
+    }
+
+    internal IEnumerable<uint> Visible(Func<uint,string> name)
+    {
+        string term=Query.Trim();
+        foreach(uint id in Source.Items.Keys)
+        {
+            if(Filter==1 && !Craftable.Contains(id) || Filter==2 && Craftable.Contains(id) ||
+               Filter==3 && !Selected.Contains(id))continue;
+            if(term=="" || id.ToString().Contains(term) || name(id).Contains(term,StringComparison.OrdinalIgnoreCase))
+                yield return id;
+        }
+    }
+
+    internal SupplyKit? Build(SupplyKit current)
+    {
+        if(Selected.Count==0 || Selected.Any(id=>!Source.Items.TryGetValue(id,out var q) ||
+            current.Items.GetValueOrDefault(id)!=q))return null;
+        return new(){Items=Source.Items.Where(p=>Selected.Contains(p.Key)).ToDictionary()};
+    }
+}
+
+// Minimum holdings, not consumption. A specific grade also counts towards
+// any-grade targets. Repeated demands of the same grade share their stock.
+public sealed record KitAmount(int Total,int Hq=0,int Nq=0)
+{
+    // A separate any-grade list still needs its full quantity even if
+    // another list's required grade is unavailable. Derived, never saved.
+    internal int AnyFloor {get;init;}=Total>Hq+Nq?Total:0;
+    internal KitAmount Union(KitAmount other)
+    {
+        int h=Math.Max(Hq,other.Hq),n=Math.Max(Nq,other.Nq);
+        return new(Math.Max(h+n,Math.Max(Total,other.Total)),h,n){AnyFloor=Math.Max(AnyFloor,other.AnyFloor)};
+    }
+    internal bool Includes(bool hq)=>Total>Hq+Nq || (hq?Hq:Nq)>0;
+    // For a quality-neutral keep, substitute local units of the required
+    // grade before reserving extra slots. Never exchange pinned holdings.
+    internal (int Hq,int Nq) Reserve((int Hq,int Nq) available,(int Hq,int Nq) kept,bool share)
+    {
+        var (ah,an)=available;
+        var (h,n)=kept;
+        if(share)
+        {
+            int shift=Math.Min(Math.Max(0,Math.Min(ah,Hq)-h),Math.Max(0,n-Nq))-
+                Math.Min(Math.Max(0,Math.Min(an,Nq)-n),Math.Max(0,h-Hq));
+            h+=shift;n-=shift;
+        }
+        h=Math.Min(ah,Math.Max(Hq,h));n=Math.Min(an,Math.Max(Nq,n));
+        int extra=Math.Max(0,AnyFloor-h-n);
+        // Keep NQ first for the flexible remainder, matching Restock.Count.
+        return (Math.Min(ah,h+Math.Max(0,extra-(an-n))),Math.Min(an,n+extra));
+    }
+}
+
+public sealed partial class Options
+{
+    public List<SupplyKit> Kits {get;set;}=[];
+    private StockHintMode stockHints=StockHintMode.Always;
+    public StockHintMode StockHints
+    {
+        get=>stockHints;
+        set=>stockHints=Enum.IsDefined(value)?value:StockHintMode.Always;
+    }
+    public int FreeSlotTarget {get;set;}=20;
+    public bool FreeByDefault {get;set;}
+    public bool KitTopUp {get;set;}
+    public bool KitAutoCraft {get;set;}
+    public bool FoodKitActive {get;set;}
+    public bool ArrangeBackpack {get;set;}
+    public bool RefillBackpackKits {get;set;}=true;
+    internal bool FoodRule(uint id,Func<uint,ItemFacts>? facts)=>!NoBag.Contains(id) &&
+        facts?.Invoke(id).Category is 44 or 46;
+    internal SupplyKit CaptureBagKit(IEnumerable<Stack?> slots,Func<uint,bool>? hasRecipe)=>
+        SupplyKit.Capture("",slots,id=>!NoBag.Contains(id) && (hasRecipe==null || hasRecipe(id)));
+
+    internal void NormalizeKits()
+    {
+        StockBands??=[];
+        foreach(var id in StockBands.Where(x=>x.Key<=19 || x.Value is not {Valid:true}).Select(x=>x.Key).ToList())
+            StockBands.Remove(id);
+        IdleDays=Math.Clamp(IdleDays,1,365);
+        FreeSlotTarget=Math.Clamp(FreeSlotTarget,1,140);
+        Kits??=[];
+        Kits.RemoveAll(k=>k==null);
+        foreach(var kit in Kits)
+        {
+            if(string.IsNullOrWhiteSpace(kit.Name))kit.Name="物资清单";
+            kit.Items??=[];
+            foreach(var (id,q) in kit.Items.ToArray())
+                if(id<=19 || q==null || q.Total is <=0 or >999999 || q.Hq<0 || q.Nq<0 || (long)q.Hq+q.Nq>q.Total)
+                    kit.Items.Remove(id);
+        }
+    }
+
+    // One row per item. Keep the independently editable sources intact.
+    internal IEnumerable<(uint Id,Rule? Common,KitAmount? Kit,bool Handy)> BagPreferences(bool onlyHandy=false)
+    {
+        var goals=KitGoals();
+        IEnumerable<uint> ids=onlyHandy?Handy:Rules.Keys.Union(goals.Keys).Union(Handy);
+        foreach(uint id in ids)
+            if(!NoBag.Contains(id))yield return (id,Rules.GetValueOrDefault(id),goals.GetValueOrDefault(id),Handy.Contains(id));
+    }
+
+    internal Dictionary<uint,KitAmount> KitGoals()
+    {
+        Dictionary<uint,KitAmount> result=[];
+        foreach(var kit in Kits.Where(k=>k.Active))
+        foreach(var (id,amount) in kit.Items)
+            if(!NoBag.Contains(id))
+                result[id]=result.TryGetValue(id,out var old)?old.Union(amount):amount;
+        foreach(uint id in result.Keys.ToArray())
+        {
+            var q=result[id];
+            result[id]=Rules.GetValueOrDefault(id)?.Quality switch
+            {
+                Quality.HqOnly=>q with{Hq=q.Total-q.Nq},
+                Quality.NqOnly=>q with{Nq=q.Total-q.Hq},
+                _=>q
+            };
+        }
+        return result;
+    }
+    internal RecipeBatch KitBatch(SupplyTree? supplies=null,Func<uint,ItemFacts>? facts=null)
+    {
+        var goals=KitGoals();
+        if(FoodKitActive)
+            foreach(var (id,rule) in Rules)
+            {
+                if(rule.Amount<=0 || !rule.Refill || !FoodRule(id,facts))continue;
+                var q=new KitAmount(rule.Amount,rule.Quality==Quality.HqOnly?rule.Amount:0,
+                    rule.Quality==Quality.NqOnly?rule.Amount:0);
+                goals[id]=goals.TryGetValue(id,out var old)?old.Union(q):q;
+            }
+        if(KitTopUp)
+            foreach(uint id in goals.Keys.ToArray())
+            {
+                int total=Math.Max(Rules.GetValueOrDefault(id)?.Amount??0,
+                    Math.Max(supplies?.Needs.GetValueOrDefault(id)??0,StockBands.GetValueOrDefault(id)?.High??0));
+                if(total>0)goals[id]=goals[id].Union(new(total));
+            }
+        return new(new(0,0,1,[]),1)
+        {
+            External=true,FromKit=true,Pickup=goals.ToDictionary(p=>p.Key,p=>p.Value.Total),
+            Mix=goals.ToDictionary(p=>p.Key,p=>new MaterialMix(p.Value.Hq,p.Value.Nq,0,0){AnyFloor=p.Value.AnyFloor})
+        };
+    }
+}
+
+internal sealed record QuickGoal(int FreeSlots=0,IReadOnlyDictionary<uint,KitAmount>? Returns=null)
+{
+    internal bool Arrange {get;init;}
+    internal bool Refill {get;init;}
+    internal string Label=>Returns!=null?"清单归还":FreeSlots>0?$"背包 · 留空 {FreeSlots} 格":"背包整理";
+    internal bool Allows(Stack x)=>Returns==null || Returns.TryGetValue(x.Id,out var amount) && amount.Includes(x.Hq);
+}

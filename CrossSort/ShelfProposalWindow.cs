@@ -33,6 +33,7 @@ public sealed partial class Plugin
 
     private void DrawShelfProposal()
     {
+        if(shelfProposal==null || shelfRequested)ClearDepotSelection();
         var draft=shelfProposal??=new();
         if(adviceRequested || advice!=null){DrawAdvisor(draft);return;}
         if(shelfRequested || draft.Pending || !ReferenceEquals(proposalSource,plan))
@@ -65,7 +66,7 @@ public sealed partial class Plugin
         Flow(hint);ImGui.TextDisabled(hint);
         if(AdviceBar())return;
         ImGui.TextWrapped($"第 {analysisSerial} 次 · {data.Analyzed:HH:mm:ss}    "+analysisResult);
-        if(quickMode)ImGui.TextDisabled("草案按全面整理估算。仅存背包余量不会调整其他仓库中的物品。");
+        if(quickMode)ImGui.TextDisabled("草案按全面整理估算。背包整理不会重排其他仓库。");
         if(!data.Forecast)
         {
             ImGui.PushStyleColor(ImGuiCol.Text,Amber);
@@ -94,6 +95,7 @@ public sealed partial class Plugin
         int lines=(cards.Length+cols-1)/cols;
         float w=(space.X-gap.X*(cols-1)-1)/cols;
         float h=Math.Max(210*Scale,(space.Y-gap.Y*(lines-1)-2)/lines);
+        dropHint="";
         if(movingGroup!=0 && ImGui.GetMouseDragDelta(ImGuiMouseButton.Left,0).Length()>4*Scale)draggingGroup=true;
         for(int i=0;i<cards.Length;i++)
         {
@@ -101,7 +103,7 @@ public sealed partial class Plugin
             ProposalCard(draft,cards[i],w,h);
         }
         if(movingGroup!=0 && draggingGroup)
-            ImGui.SetTooltip(depotSelection.Count>1?$"移动 {depotSelection.Count} 组":rules.GroupPath(movingGroup));
+            DragCard(rules);
         if(!ImGui.IsMouseDown(ImGuiMouseButton.Left)){movingGroup=0;draggingGroup=false;}
     }
 
@@ -121,7 +123,7 @@ public sealed partial class Plugin
             if(ImGui.SmallButton("选分类")){shelfExpanded.Clear();shelfQuery="";ImGui.OpenPopup("select");}
             Same();if(ImGui.SmallButton("新建组"))EditSpecial(0,key);
             if(ImGui.BeginPopup("select")){ShelfPicker(key,draft);ImGui.EndPopup();}
-            var rows=draft.Groups.Where(id=>draft.Target(id)==key)
+            var rows=rules.LocalRows(key,draft.Groups.Where(id=>draft.Target(id)==key))
                 .Select(id=>new DepotRow(id,0,false,false,false)).ToList();
             int total=rows.Count(r=>draft.Suggested(r.Id));
             if(total>0)
@@ -136,6 +138,7 @@ public sealed partial class Plugin
                 int Used(int id)=>card.Rows.FirstOrDefault(r=>r.Group==id)?.Slots??0;
                 if(key=="bag")ImGui.TextDisabled(rows.Count==0?"拖到这里将整组放入背包":"手动指定 · 整组入包");
                 else if(rows.Count==0)ImGui.TextDisabled("拖到这里指定首选分类");
+                DragScroll();
                 for(int j=0;j<rows.Count;j++)ProposalRow(draft,card,rows,j);
                 int extra=card.After-rows.Where(r=>!draft.Suggested(r.Id) || draft.Checked(r.Id)).Sum(r=>Used(r.Id));
                 if(key=="bag")DrawBagUsage(card,draft.Report.Forecast);
@@ -145,7 +148,9 @@ public sealed partial class Plugin
         }
         EndPanel();
         if(movingGroup==0 || !draggingGroup || !ImGui.IsMouseHoveringRect(at,at+new Vector2(width,height)))return;
-        ImGui.GetWindowDrawList().AddRect(at,at+new Vector2(width,height),ImGui.GetColorU32(Aqua),6*Scale,ImDrawFlags.None,2*Scale);
+        if(movingFrom==key)return;
+        dropHint="首选仓库 → "+SpaceLabel(key);
+        ImGui.GetForegroundDrawList().AddRect(at,at+new Vector2(width,height),ImGui.GetColorU32(Aqua),6*Scale,ImDrawFlags.None,2*Scale);
         if(ImGui.IsMouseReleased(ImGuiMouseButton.Left) && movingFrom!=key)
         {
             foreach(int id in depotSelection.Ids)draft.Place(id,key);
@@ -172,6 +177,7 @@ public sealed partial class Plugin
         var pos=ImGui.GetCursorScreenPos();
         var size=new Vector2(Math.Max(1,ImGui.GetContentRegionAvail().X),Math.Max(ImGui.GetFrameHeight(),ImGui.GetTextLineHeight()+11*Scale));
         ImGui.InvisibleButton("##route",size);
+        InsertTarget(card.Key,rows,index,pos,pos+size,draft);
         if(ImGui.IsItemClicked())
         {
             var io=ImGui.GetIO();

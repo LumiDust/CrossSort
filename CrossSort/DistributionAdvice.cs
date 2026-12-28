@@ -59,7 +59,7 @@ public sealed partial class Plugin
                 saved=merged.Savings.Values.Sum();
                 if(saved>0)
                 {
-                    if(Button("查看合堆")){compareSpacePlan=false;spaceFilter="";Navigate(SpacePage);return;}
+                    if(Button("查看合堆")){activityPage=0;valuePage=compareSpacePlan=false;spaceFilter="";Navigate(SpacePage);return;}
                     Same();ImGui.TextWrapped($"单独合并同品质物品预计省 {saved} 格。与全面整理的收益可能重复。");
                 }
             }

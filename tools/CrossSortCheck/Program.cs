@@ -25,6 +25,10 @@ TransitTests.Run(Test);
 ShuttleTests.Run(Test);
 PreviewReadTests.Run(Test);
 SupplyTests.Run(Test);
+KitTests.Run(Test);
+MarketTests.Run(Test);
+JournalTests.Run(Test);
+CapacityTests.Run(Test);
 StockIpcTests.Run(Test);
 AdvisorTests.Run(Test);
 CacheTests.Run(Test);
@@ -35,6 +39,8 @@ CabinetWaveTests.Run(Test);
 StorageTests.Run(Test);
 MergeTests.Run(Test);
 TravelTests.Run(Test);
+BellRouteTests.Run(Test);
+ArmoryTests.Run(Test);
 {
     var gearContext=new GearContext(GearAction.Open,1,962,1037264,30,1581,0);
     var piece=new GearPiece(35676,1,19,false,0,10000,0);
@@ -348,6 +354,7 @@ context.Unload();
 if(args.Length==1)
 {
     using var sheets=new Lumina.GameData(Path.Combine(args[0],"sqpack"),new Lumina.LuminaOptions{DefaultExcelLanguage=Lumina.Data.Language.ChineseSimplified});
+    BellRouteTests.CheckMaps(sheets,Test);
     var items=sheets.GetExcelSheet<Lumina.Excel.Sheets.Item>()!;
     var messages=sheets.GetExcelSheet<Lumina.Excel.Sheets.LogMessage>()!;
     foreach(uint code in new uint[]{488,1980,7471,9066})

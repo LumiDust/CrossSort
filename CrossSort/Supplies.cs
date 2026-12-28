@@ -52,12 +52,16 @@ internal sealed record RecipeBatch(Formula Recipe,int Times)
     // A linked job freezes its verified withdrawal targets for transfer recovery.
     internal IReadOnlyDictionary<uint,int>? Pickup {get;init;}
     internal bool External {get;init;}
+    internal QuickQuote? Withdrawal {get;init;}
+    internal bool FromKit {get;init;}
     internal IReadOnlyDictionary<uint,MaterialMix>? Mix {get;init;}
     public const int Limit=999;
+    internal int ShortKinds(StockIndex stock,Options options)=>DirectNeeds().Needs.Count(p=>
+        Restock.Count(stock,options,p.Key,p.Value,Mix?.GetValueOrDefault(p.Key)).Short>0);
     internal SupplyTree DirectNeeds()
     {
         if(Times is <1 or >Limit)throw new ArgumentOutOfRangeException(nameof(Times));
-        var tree=new SupplyTree{Mix=Mix};
+        var tree=new SupplyTree{Mix=Mix,Withdrawal=Withdrawal};
         if(Pickup!=null)
         {
             foreach(var (id,n) in Pickup)tree.Needs[id]=n;
@@ -97,12 +101,14 @@ internal sealed class StockIndex
 // In particular two foods sharing flour use the same stock and batch yield.
 internal sealed class SupplyTree
 {
+    internal QuickQuote? Withdrawal {get;init;}
     internal IReadOnlyDictionary<uint,MaterialMix>? Mix {get;init;}
     internal readonly Dictionary<uint,Formula> Formulas=new();
     internal readonly Dictionary<uint,int> Required=new(),Crafts=new(),Needs=new();
     internal string Error="";
     internal static SupplyTree Calculate(StockIndex stock,Options options,
-        Dictionary<uint,List<Formula>> recipes,Dictionary<uint,StockTarget>? targets=null,RecipeBatch? additional=null)
+        Dictionary<uint,List<Formula>> recipes,Dictionary<uint,StockTarget>? targets=null,RecipeBatch? additional=null,
+        IReadOnlyDictionary<uint,int>? forcedCrafts=null)
     {
         targets??=options.Targets;
         var tree=new SupplyTree();
@@ -146,7 +152,8 @@ internal sealed class SupplyTree
                 if(take>0)tree.Needs[id]=take;
                 int goal=targets.GetValueOrDefault(id)?.Amount??0;
                 int missing=checked(need-take+Math.Max(0,goal-(available-take)));
-                int crafts=tree.Crafts[id]=additional?.Recipe.Product==id?additional.Times:formula.Crafts(missing,0);
+                int crafts=tree.Crafts[id]=forcedCrafts?.TryGetValue(id,out int forced)==true?forced:
+                    additional?.Recipe.Product==id?additional.Times:formula.Crafts(missing,0);
                 foreach(var (part,count) in formula.Materials)
                     tree.Required[part]=checked(tree.Required.GetValueOrDefault(part)+count*crafts);
             }

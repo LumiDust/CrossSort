@@ -65,6 +65,8 @@ public sealed partial class Options
     public bool AutoRecover {get;set;}=true;
     public bool QuickByDefault {get;set;}
     public bool WalkToBell {get;set;}=true;
+    public bool TravelToBell {get;set;}
+    public uint BellDestination {get;set;}
     public bool BellShortcuts {get;set;}=true;
 
     internal int RouteOwner(int group)

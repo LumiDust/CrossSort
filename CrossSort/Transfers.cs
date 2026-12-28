@@ -69,22 +69,27 @@ internal sealed record Schedule(Dictionary<string,Stack?[]> Before,Dictionary<st
 {
     public int Count=>Visits.Sum(b=>b.Moves.Count);
     public bool OnDemand {get;init;}
+    public ArmoryLayout? Armory {get;init;}
+    public bool InternalArmory=>Armory!=null && Before.Count==2 && Before.ContainsKey("bag") &&
+        Before.ContainsKey(ArmoryLayout.Key) && Visits.All(v=>v.Key==ArmoryLayout.Key);
     public bool WarehouseSort {get;init;}
     public TransitBag? Transit {get;init;}
     public HashSet<uint>? GearIds {get;init;}
     public bool HasDeposits {get;init;}
     public bool Quick {get;init;}
+    public bool PartialSort {get;init;}
+    public QuickGoal? Target {get;init;}
     public MergePlan? Merge {get;init;}
     public int SavedSteps {get;init;}
     public int SavedVisits {get;init;}
     public int PreviousRetainerVisits {get;init;}
     public int PreviousSteps {get;init;}
-    public int RetainerVisits=>Visits.Count(v=>v.Key is not ("bag" or "bird"));
+    public int RetainerVisits=>Visits.Count(v=>v.Key is not ("bag" or "bird" or ArmoryLayout.Key));
     public int PickupVisits=>Visits.Count(v=>v.Moves.Any(m=>m.From.Key!="bag" && m.To.Key=="bag"));
-    public string? FirstRetainer=>Visits.FirstOrDefault()?.Key is {} key && key is not ("bag" or "bird")?key:null;
+    public string? FirstRetainer=>Visits.FirstOrDefault()?.Key is {} key && key is not ("bag" or "bird" or ArmoryLayout.Key)?key:null;
     public string? ReuseAfterCheck(bool bellOpen)=>Before.ContainsKey("bird") && bellOpen?null:FirstRetainer;
     public int ExpectedOpens(bool fromPreview,bool bellOpen)=>RetainerVisits+(fromPreview?0:
-        Before.Keys.Count(k=>k is not ("bag" or "bird"))-(ReuseAfterCheck(bellOpen)==null?0:1));
+        Before.Keys.Count(k=>k is not ("bag" or "bird" or ArmoryLayout.Key))-(ReuseAfterCheck(bellOpen)==null?0:1));
     public static Dictionary<string,Stack?[]> Copy(Dictionary<string,Stack?[]> source)=>
         source.ToDictionary(e=>e.Key,e=>e.Value.ToArray());
 }
@@ -329,7 +334,7 @@ internal sealed partial class TransferPlanner
 
     private static Schedule BuildCore(List<Store> scope,Plan plan)
     {
-        if(plan.Transit is not {} transit)return RehearsePlan(scope,plan);
+        if(plan.Transit is not {} transit)return RehearsePlan(scope,plan) with{PartialSort=plan.PartialSort};
         if(plan.Deposits!=null || plan.Inbound!=null)
             throw new InvalidOperationException("背包仅供中转，不能执行背包入库。");
         var bag=scope.Single(s=>s.Key==Bag);

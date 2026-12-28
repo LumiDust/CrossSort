@@ -16,16 +16,17 @@ internal sealed record PreviewRead(ulong Owner,uint Zone,long At,HashSet<string>
 internal sealed partial class TransferRun(Schedule path,ulong owner,uint zone)
 {
     public readonly ulong Owner=owner;
-    public readonly uint Zone=zone;
+    public uint Zone {get;internal set;}=zone;
     public Schedule Path {get;private set;}=path;
     public readonly Dictionary<string,Stack?[]> Expected=Schedule.Copy(path.Before);
     public bool Executing;
     public Func<string,int,ushort,int>? LocatePhysical {get;init;}
     // Keep the original transfer order. Only consecutive retainers can share a bell session.
     public List<string> NextRetainers()=>Path.Visits.Skip(Visit).Select(v=>v.Key)
-        .TakeWhile(k=>k is not ("bag" or "bird")).ToList();
+        .TakeWhile(k=>k is not ("bag" or "bird" or ArmoryLayout.Key)).ToList();
     public int Visit,Index,Completed;
-    public int RetainerOpens;
+    internal RunMetrics Metrics {get;init;}=new();
+    public int RetainerOpens {get=>Metrics.Opens;set=>Metrics.Opens=value;}
     public bool UsingPreview;
     public bool VerifiedEnd(string key,Stack?[]? observed)
     {
@@ -263,6 +264,7 @@ internal sealed partial class TransferRun(Schedule path,ulong owner,uint zone)
             if(alignment.Remote is {} remote)Expected[Current.Key]=remote;
         }
         if(PendingCount>1){Batches++;BatchedMoves+=PendingCount;}
+        Metrics.OnVerified?.Invoke(this,PendingCount);
         Index+=PendingCount;Completed+=PendingCount;PendingCount=0;
         Pending=null;Trace=ErrorToast="";Result=0;LastProgress=now;
         fastPending=false;

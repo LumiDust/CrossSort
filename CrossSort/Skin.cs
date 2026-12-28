@@ -20,7 +20,7 @@ public sealed partial class Plugin
     private Vector4 Amber=>Rgb(colors.Loss);
     private int pushedColors,pushedVars;
     private int lastTheme=-1;
-    private unsafe void Style()
+    private unsafe void ReadGamePalette()
     {
         var stage=AtkStage.Instance();
         int theme=stage!=null && stage->AtkUIColorHolder!=null?stage->AtkUIColorHolder->ActiveColorThemeType:0;
@@ -29,7 +29,11 @@ public sealed partial class Plugin
             log.Information($"CrossSort 当前游戏主题 {theme}");
             lastTheme=theme;
         }
-        colors=Palettes[theme<Palettes.Length?theme:0];
+        colors=Palettes[(uint)theme<Palettes.Length?theme:0];
+    }
+    private void Style()
+    {
+        ReadGamePalette();
         void C(ImGuiCol c,int value) {ImGui.PushStyleColor(c,Rgb(value));pushedColors++;}
         void F(ImGuiStyleVar v,float value) {ImGui.PushStyleVar(v,value*Scale);pushedVars++;}
         void V(ImGuiStyleVar v,float x,float y) {ImGui.PushStyleVar(v,new Vector2(x,y)*Scale);pushedVars++;}
@@ -43,12 +47,17 @@ public sealed partial class Plugin
         C(ImGuiCol.FrameBg,t.Field);C(ImGuiCol.FrameBgHovered,t.Active);C(ImGuiCol.FrameBgActive,t.Active);
         C(ImGuiCol.Header,t.Field);C(ImGuiCol.HeaderHovered,t.Active);C(ImGuiCol.HeaderActive,t.Active);
         C(ImGuiCol.CheckMark,t.Accent);C(ImGuiCol.SliderGrab,t.Accent);C(ImGuiCol.PlotHistogram,t.Active);
-        C(ImGuiCol.TableHeaderBg,t.Field);C(ImGuiCol.TableBorderLight,t.Field);C(ImGuiCol.TableBorderStrong,t.Edge);
+        C(ImGuiCol.TableHeaderBg,t.Field);C(ImGuiCol.TableBorderStrong,t.Edge);
+        C(ImGuiCol.TableRowBg,t.Panel);
+        ImGui.PushStyleColor(ImGuiCol.TableRowBgAlt,Vector4.Lerp(Rgb(t.Panel),Rgb(t.Base),0.52f));pushedColors++;
+        ImGui.PushStyleColor(ImGuiCol.TableBorderLight,Vector4.Lerp(Rgb(t.Panel),Rgb(t.Edge),0.30f));pushedColors++;
+        C(ImGuiCol.TextSelectedBg,t.Active);
         C(ImGuiCol.ScrollbarBg,t.Base);C(ImGuiCol.ScrollbarGrab,t.Edge);C(ImGuiCol.ScrollbarGrabHovered,t.Accent);
         C(ImGuiCol.ScrollbarGrabActive,t.Active);C(ImGuiCol.ResizeGrip,t.Edge);C(ImGuiCol.ResizeGripHovered,t.Accent);
         F(ImGuiStyleVar.WindowRounding,12);F(ImGuiStyleVar.ChildRounding,6);F(ImGuiStyleVar.FrameRounding,4);
         F(ImGuiStyleVar.WindowBorderSize,1.5f);F(ImGuiStyleVar.FrameBorderSize,0);F(ImGuiStyleVar.ChildBorderSize,0);
         F(ImGuiStyleVar.ScrollbarSize,10);F(ImGuiStyleVar.PopupRounding,7);
+        V(ImGuiStyleVar.CellPadding,5,3);
         V(ImGuiStyleVar.WindowPadding,13,11);V(ImGuiStyleVar.ItemSpacing,7,6);V(ImGuiStyleVar.FramePadding,10,5);
     }
     private void Unstyle()

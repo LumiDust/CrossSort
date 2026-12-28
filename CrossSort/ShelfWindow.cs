@@ -34,6 +34,32 @@ public sealed partial class Plugin
     {
         shelfMessage=message;shelfNoticeUntil=Environment.TickCount64+7500;
     }
+    private bool StorageTabs()
+    {
+        int count=settings.ItemHomes.Count+settings.NoBagTargets.Count+BoardData().Pinned.Count(p=>!settings.Recommended(p.Id))+settings.AvoidStores.Sum(p=>p.Value.Count);
+        if(count==0)shelfSaved=false;
+        bool onBoard=section==1;
+        if(ViewTab("仓库分工",onBoard && !shelfSaved) && (!onBoard || shelfSaved))
+        {
+            if(!onBoard){ChangeBoardTab(0);Navigate(1);}
+            shelfSaved=false;return true;
+        }
+        if(count>0)
+        {
+            Flow("我的指定  "+count);
+            if(ViewTab("我的指定  "+count,onBoard && shelfSaved) && (!onBoard || !shelfSaved))
+            {
+                ChangeBoardTab(0);Navigate(1);shelfSaved=true;return true;
+            }
+        }
+        Flow("背包常用");
+        if(ViewTab("背包常用",section==2 && !InKits) && (section!=2 || InKits)){Navigate(2);return true;}
+        Flow("物资清单");
+        if(ViewTab("物资清单",InKits) && !InKits){ShowKits();return true;}
+        RightButtons("高级分类");
+        if(Button("高级分类")){OpenAdvancedRoutes();return true;}
+        return false;
+    }
     private void PreferencesPage()
     {
         if(dirty){Hint("正在按细分预设核对库存…");return;}
@@ -56,13 +82,7 @@ public sealed partial class Plugin
         }
         var report=shelfReport;
         if(ready && (shelfRequested || shelfProposal!=null)){DrawShelfProposal();return;}
-        int count=settings.ItemHomes.Count+settings.NoBagTargets.Count+BoardData().Pinned.Count(p=>!settings.Recommended(p.Id))+settings.AvoidStores.Sum(p=>p.Value.Count);
-        if(count==0)shelfSaved=false;
-        if(ViewTab("仓库分工",!shelfSaved))shelfSaved=false;
-        if(count>0){Same();if(ViewTab("我的指定  "+count,shelfSaved))shelfSaved=true;}
-        Flow("背包常用与限制");if(ViewTab("背包常用与限制",false)){Navigate(2);return;}
-        RightButtons("高级分类");
-        if(Button("高级分类")){OpenAdvancedRoutes();return;}
+        if(StorageTabs())return;
         if(AdviceBar())return;
         if(analysisResult!="")
         {
@@ -77,7 +97,7 @@ public sealed partial class Plugin
         if(!ready)ImGui.TextWrapped("库存未读全，仍可提前设置分类。点下方「读取库存」补齐。");
         else if(!report.Forecast && plan.Warnings.FirstOrDefault(w=>w.StartsWith("预览未应用")) is {} warning)
         {ImGui.PushStyleColor(ImGuiCol.Text,Amber);ImGui.TextWrapped(warning);ImGui.PopStyleColor();}
-        if(quickMode)ImGui.TextDisabled("快速入库仅存背包余量。移出仓内旧物品请使用全面整理。");
+        if(quickMode)ImGui.TextDisabled("背包整理保留仓内顺序。要重排仓内物品，请切换全面整理。");
         ClassicBoard(report);
     }
 
@@ -141,10 +161,10 @@ public sealed partial class Plugin
             ImGui.PushID("predicted");
             ImGui.TextDisabled(!forecast?"现有库存":ShelfLayout.UnassignedStrict(settings,key)?
                 "原仓暂留 · 可移出":"自动分配 · 可调整");
-            var rows=auto.Select(r=>new DepotRow(r.Group,0,false,false,false)).ToList();
+            var rows=settings.LocalRows(key,auto.Select(r=>r.Group)).Select(id=>new DepotRow(id,0,false,false,false)).ToList();
             for(int i=0;i<auto.Length;i++)
             {
-                var entry=auto[i];
+                var entry=auto.First(r=>r.Group==rows[i].Id);
                 DepotGroup(key,rows,i,entry.Starter?"预设":entry.Slots+" 格",tree,entry);
             }
             ImGui.PopID();

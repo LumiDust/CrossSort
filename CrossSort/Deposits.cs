@@ -21,11 +21,12 @@ internal static class Deposits
     // as unavailable until all cross-store traffic has finished.
     internal static Plan Build(List<Store> scope,Options settings,Func<uint,string> name,
         IReadOnlyCollection<DepositPick> picks,IReadOnlyDictionary<Cell,Stack> delivered,
-        Func<uint,ItemFacts>? facts=null,Stack?[]? original=null,Dictionary<uint,List<Formula>>? recipes=null,bool quick=false)
+        Func<uint,ItemFacts>? facts=null,Stack?[]? original=null,Dictionary<uint,List<Formula>>? recipes=null,bool quick=false,
+        QuickGoal? goal=null)
     {
         var before=scope.ToDictionary(s=>s.Key,s=>s.Slots);
         Plan Abort(string reason)=>new(before,["预览未应用，"+reason]);
-        if(settings.TransitOnly)return Abort("背包只作中转，指定入库与仅存余量已暂停。");
+        if(settings.TransitOnly)return Abort("背包只作中转，指定入库与背包整理已暂停。");
         var state=Schedule.Copy(before);
         var bag=state["bag"];
         var held=new HashSet<Cell>();
@@ -100,11 +101,11 @@ internal static class Deposits
             var move=new Transfer(from,dest,x,state[dest.Key][dest.Slot]){Pick=pick};
             move.Apply(state);start.Add(move);held.Add(dest);
         }
-        if(quick)return QuickStorage.Build(scope,settings,name,state,start,held,recipes,facts);
+        if(quick)return QuickStorage.Build(scope,settings,name,state,start,held,recipes,facts,goal);
         foreach(var c in held)state[c.Key][c.Slot]=state[c.Key][c.Slot]! with{Locked=true};
         var kept=held.Where(c=>c.Key=="bag").Select(c=>c.Slot).ToHashSet();
         var body=Planner.Build(scope.Select(s=>s with{Slots=state[s.Key]}).ToList(),settings,name,facts,original??before["bag"],recipes,kept);
-        if(body.Warnings.Any(w=>w.StartsWith("预览未应用")))return new(before,body.Warnings);
+        if(body.Warnings.Any(w=>w.StartsWith("预览未应用")))return body with{Result=before};
         var final=Schedule.Copy(body.Result);
         foreach(var c in held)final[c.Key][c.Slot]=final[c.Key][c.Slot]! with{Locked=false};
         foreach(string key in held.Select(c=>c.Key).Distinct())
@@ -114,7 +115,7 @@ internal static class Deposits
             if(packed.Warnings.Count!=0)return new(before,packed.Warnings);
             final[key]=packed.Result[key];
         }
-        return new(final,body.Warnings){Deposits=new(start,held,body.Result),BagKeeps=body.BagKeeps};
+        return new(final,body.Warnings){Deposits=new(start,held,body.Result),BagKeeps=body.BagKeeps,PartialSort=body.PartialSort};
     }
 }
 

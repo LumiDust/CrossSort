@@ -112,10 +112,33 @@ public sealed partial class Plugin
         }
     }
 
+    private IMenuItem NativePreferences(uint id,bool hq,bool backpack,Func<bool> ready)=>
+        new MenuItem{Name="存放偏好",IsSubmenu=true,OnClicked=click=>
+        {
+            if(!ready())return;
+            int group=HomeGroup(settings.Classify(Info(id),hq));
+            List<IMenuItem> rows=[NativeHome(id,0,ready)];
+            if(settings.Classes.ContainsKey(group))rows.Add(NativeHome(id,group,ready));
+            if(backpack)
+            {
+                bool away=settings.NoBag.Contains(id);
+                rows.Add(new MenuItem{Name=away?"不放背包 · "+NoBagLabel(settings.NoBagTargets.GetValueOrDefault(id)):"不放背包",
+                    IsSubmenu=true,OnClicked=sub=>{
+                        if(!ready())return;
+                        List<IMenuItem> targets=[new MenuItem{Name="自动分配",OnClicked=_=>{if(ready())MarkNoBag([id],true,"auto");}}];
+                        foreach(string key in DepositKeys())
+                            targets.Add(new MenuItem{Name=NoBagLabel(key),OnClicked=_=>{if(ready())MarkNoBag([id],true,key);}});
+                        if(away)targets.Add(new MenuItem{Name="取消限制",OnClicked=_=>{if(ready())MarkNoBag([id],false);}});
+                        sub.OpenSubmenu("长期首选 · 满仓自动转存",targets);
+                    }});
+            }
+            click.OpenSubmenu("存放偏好 · 长期生效",rows);
+        }};
+
     private IMenuItem NativeHome(uint id,int group,Func<bool> ready)
     {
         bool family=group>0;
-        return new MenuItem{Name=family?"同类优先存到 · "+settings.GroupName(group):"此物品优先存到",IsSubmenu=true,OnClicked=sub=>
+        return new MenuItem{Name=family?"同类首选 · "+settings.GroupName(group):"单品首选",IsSubmenu=true,OnClicked=sub=>
         {
             if(!ready() || family && !settings.Classes.ContainsKey(group))return;
             void Pick(string? key)

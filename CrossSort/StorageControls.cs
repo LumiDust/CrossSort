@@ -173,10 +173,10 @@ public sealed partial class Plugin
                 Row("自定义 · 同类集中","空间不足时，是否允许为了集中同类而挪动其他物品。优先留位和明确指定的去向优先。",ExchangePreference);
                 Toggle("手动存入后提示","确认后才记住去向。仅在背包和已打开仓库的数量变化一致时提示。",settings.SuggestPreferences,
                     v=>{settings.SuggestPreferences=v;ClearSuggestion();SavePreferences();});
-                Row("默认整理方式",ModeHint(settings.QuickByDefault),()=>
+                Row("默认整理方式",settings.FreeByDefault?FreeHint:ModeHint(settings.QuickByDefault),()=>
                 {
                     ImGui.SetNextItemWidth(208*Scale);
-                    if(ImGui.BeginCombo("##defaultSort",SortChoice.Name(settings.QuickByDefault)))
+                    if(ImGui.BeginCombo("##defaultSort",settings.FreeByDefault?$"背包整理 · 留空 {settings.FreeSlotTarget} 格":SortChoice.Name(settings.QuickByDefault)))
                     {ModeOptions(true);ImGui.EndCombo();}
                 });
                 Toggle("优先腾空背包和鸟包","未指定去处的物品优先存入雇员，尽量给常用物品和备料留空。",
@@ -197,8 +197,14 @@ public sealed partial class Plugin
                 break;
             case 1:
                 Row("自动寻路","雇员铃、修理工、理符和收藏柜共用。",GearPathSettings);
-                Toggle("自动走近雇员铃","只寻找当前地图已加载的铃。选择自行走近时不会自动移动。",
+                Toggle("自动走近雇员铃","优先找附近的铃，距离较远时按当前地图的铃位置寻路。",
                     settings.WalkToBell,v=>{settings.WalkToBell=v;SavePreferences();});
+                Toggle("无铃时跨图找铃",!settings.WalkToBell || settings.GearPath==GearNavigation.Manual ||
+                    settings.LeveTravel==GearTravel.Manual?"需开启自动走近，并选择自动寻路和传送方式。":
+                    "仅在需要雇员时传送。优先使用当前地图的铃，跨图费用受下方上限限制。",
+                    settings.TravelToBell,v=>{settings.TravelToBell=v;SavePreferences();});
+                if(settings.TravelToBell)Row("找铃首选目的地",
+                    "首选不可用或超预算时自动挑选直达点。自动模式兼顾落地后到铃的距离与传送费。",BellDestinationSettings);
                 Row("跨地图传送","执行前核对路线和报价。",TravelSettings);
                 if(settings.LeveTravel!=GearTravel.Manual)Row("每批传送费上限","设为 0 只允许免费传送。修理费单独计算。",()=>
                 {
@@ -223,6 +229,8 @@ public sealed partial class Plugin
                 });
                 break;
             case 2:
+                Toggle("清单缺料时核对采购预算","Artisan 或 Vulcan 清单取料后仍有原料缺口时，先查看估价和缺料表。可继续原流程或停止并自行采购。",settings.ReviewProcurement,
+                    v=>{settings.ReviewProcurement=v;SavePreferences();});
                 if(artisanFailed)Row("Artisan 清单未接入",artisanIssue,()=>
                 {
                     ImGui.BeginDisabled(Running || native!=null || production!=null || order!=null || demo);
@@ -245,6 +253,15 @@ public sealed partial class Plugin
                     settings.ExpandRecipes,v=>{settings.ExpandRecipes=v;Change();});
                 break;
             case 3:
+                Row("物品库存提示","悬停物品时，在游戏原生详情中显示存放位置和数量。",()=>
+                {
+                    string[] labels=["自动显示","仅已持有","关闭"];
+                    StockHintMode[] modes=[StockHintMode.Always,StockHintMode.Owned,StockHintMode.Off];
+                    int mode=Math.Max(0,Array.IndexOf(modes,settings.StockHints));
+                    ImGui.SetNextItemWidth(170*Scale);
+                    if(ImGui.Combo("##stockHint",ref mode,labels,labels.Length))
+                    {settings.StockHints=modes[mode];hintRefresh=0;SavePreferences();}
+                });
                 Toggle("登录后打开主窗口","登录当前角色时显示跨仓整理。",settings.OpenOnLogin,v=>{settings.OpenOnLogin=v;SavePreferences();});
                 Toggle("雇员铃快捷操作","打开雇员名单时显示整理入口，使用同一套整理默认值。",
                     settings.BellShortcuts,v=>{settings.BellShortcuts=v;SavePreferences();});
@@ -257,11 +274,22 @@ public sealed partial class Plugin
                     if(Button(Environment.TickCount64<diagnosisCopiedUntil?"已复制###stockReport":"复制诊断###stockReport"))
                     {
                         var bird=new BirdRead(birdSlotsRead,!demo && Visible("InventoryBuddy"),!demo && Ordered("bird"),UnknownSaddlePages);
-                        ImGui.SetClipboardText(InventoryView.Diagnostics(typeof(Plugin).Assembly.GetName().Version,
-                            demo,!settings.NoRetainers,Included,requiresRead,Running,bird));
+                        string report=InventoryView.Diagnostics(typeof(Plugin).Assembly.GetName().Version,
+                            demo,!settings.NoRetainers,Included,requiresRead,Running,bird);
+                        if(recentRuns.FirstOrDefault() is {} latest)report+="\n"+latest.Title+"\n"+latest.Detail;
+                        ImGui.SetClipboardText(report);
                         diagnosisCopiedUntil=Environment.TickCount64+2500;
                     }
                 });
+                if(recentRuns.Count>0 && ImGui.CollapsingHeader("最近整理记录"))
+                {
+                    ImGui.TextWrapped("仅保留本次会话最近 5 次。次数按插件发出的请求计，名单等待含其他插件轮询及稳定核对。复制诊断仅附上最近一次。");
+                    foreach(var entry in recentRuns)
+                    {
+                        ImGui.Separator();ImGui.TextColored(entry.Completed?Aqua:Amber,entry.Title);
+                        ImGui.TextWrapped(entry.Detail);
+                    }
+                }
                 break;
         }
         ImGui.TextDisabled(demo?"示例设置不会保存":"设置按角色自动保存");
@@ -272,9 +300,14 @@ public sealed partial class Plugin
     private bool onlySaving;
     private void DrawSpacePage(List<Store> scope)
     {
-        if(ViewTab("合并物品",!compareSpacePlan))compareSpacePlan=false;
-        Same();if(ViewTab("整理前后对比",compareSpacePlan))compareSpacePlan=true;
-        Same();ImGui.TextDisabled(compareSpacePlan?("当前方案 · "+SortModeLabel):
+        if(ViewTab("合并物品",activityPage==0 && !compareSpacePlan && !valuePage)){compareSpacePlan=valuePage=false;activityPage=0;}
+        Same();if(ViewTab("整理前后对比",activityPage==0 && compareSpacePlan && !valuePage)){compareSpacePlan=true;valuePage=false;activityPage=0;}
+        Same();if(ViewTab("库存估值",activityPage==0 && valuePage)){valuePage=true;activityPage=0;}
+        Flow("出入库记录");if(ViewTab("出入库记录",activityPage==1))activityPage=1;
+        Flow("库存建议");if(ViewTab("库存建议",activityPage==2))activityPage=2;
+        if(activityPage!=0){ImGui.Separator();DrawActivity(scope);return;}
+        if(valuePage){ImGui.Separator();DrawValuation(scope);return;}
+        Flow(275*Scale);ImGui.TextDisabled(compareSpacePlan?("当前方案 · "+SortModeLabel):
             (settings.TransitOnly?"背包仅中转 · ":"")+"点数量指定目标，右键表头批量指定");
         ImGui.Separator();
         if(MissingScope || requiresRead || scope.Count==0){Hint("所选库存尚未读全，刷新库存后可分析。");return;}

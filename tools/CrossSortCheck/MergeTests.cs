@@ -8,6 +8,54 @@ internal static class MergeTests
         static Stack X(uint id,int n,bool hq=false)=>new(id,hq,n,99,1);
         static Store S(string key,params Stack?[] cells)=>new(key,key,cells,default);
         static string Name(uint id)=>id.ToString();
+        {
+            var o=Options.Defaults();
+            o.AssignDepot(286,"bag");
+            var card=X(43867,1) with{Group=286};
+            var silver=X(300,77) with{Group=0};
+            o.SetNoBag(301,true);
+            o.SetNoBag(302,true);
+            List<Store> scenario=[S("bag",card,X(301,1),X(302,1),X(52,5),null,null),
+                S("A",card with{Count=4},silver,X(52,15))];
+            var result=Planner.Build(scenario,o,Name);
+            int Cards(string key)=>result.Result[key].OfType<Stack>().Where(x=>x.Id==43867).Sum(x=>x.Count);
+            check(Cards("bag")==5 && Cards("A")==0 && result.Result["A"].Any(x=>x is {Id:52,Count:20}),
+                $"43867 manual bag route and unrelated merge on full store: bag 1 -> {Cards("bag")}, retainer 4 -> {Cards("A")}, partial={result.PartialSort}");
+            check(TransferPlanner.Forecast(scenario,result).Goal["bag"].Any(x=>x is {Id:43867,Count:5}),
+                "43867 full-sort rehearsal keeps assigned cards in bag");
+            var simple=new List<Store>{S("bag",card),S("A",card with{Count=4})};
+            var key=new MergeKey(43867,false);
+            Plan Trial(string target)=>MergePlanner.Build(simple,new Dictionary<MergeKey,string>{{key,target}},o,new(),[],Name);
+            var merged=Trial("auto");
+            check(merged.Merge?.Targets[key]=="bag" && TransferPlanner.Forecast(simple,merged).Goal["bag"][0]?.Count==5,
+                "43867 space analysis merges directly into full bag without scratch");
+            check(Trial("A").Result["A"][0]?.Count==5,"43867 explicitly chosen one-time merge target wins");
+            var inbound=QuickStorage.Build(simple,o,Name,Schedule.Copy(simple.ToDictionary(s=>s.Key,s=>s.Slots)),[],[],null,null,new());
+            check(inbound.Result["bag"][0]==card && inbound.Inbound!.Count==0,"43867 backpack mode neither exports assigned card nor withdraws extras");
+            o.TransitOnly=true;
+            check(Trial("auto").Result["bag"][0]==card,"43867 transit bag remains untouched");
+            o.TransitOnly=false;o.SetNoBag(43867,true);
+            check(Trial("auto").Result["A"][0]?.Count==5,"43867 explicit no-bag rule wins over bag group");
+        }
+        {
+            var prefs=new Options();
+            prefs.SetNoBag(8,true);
+            prefs.Strict.Add("bird");
+            prefs.Routes[1]="A";
+            prefs.Rules[51]=new();
+            List<Store> tightScope=[S("bag",X(8,1),X(51,2),X(52,5),X(52,1,true),null,null,null),
+                S("A",X(20,77),X(51,20),X(52,15)),S("bird",null,null)];
+            var p=Planner.Build(tightScope,prefs,Name);
+            var path=TransferPlanner.Forecast(tightScope,p);
+            check(p.PartialSort && path.Count>0 && p.Result["A"].Any(x=>x is {Id:52,Count:20}) &&
+                p.Result["A"].Any(x=>x is {Id:20,Count:77}) && p.Result["bird"].All(x=>x==null) &&
+                p.Result["bag"].OfType<Stack>().Select(x=>x.Id).Order().SequenceEqual(new uint[]{8,51,52}) &&
+                p.Result["bag"].Any(x=>x is {Id:52,Hq:true}),"Full warehouse merges matching materia without evicting silver or touching reserved items");
+            string Why(uint id)=>PreviewMovement.Compare(id,false,tightScope,p).Single(x=>x.Key=="bag")
+                .RetentionReason(p,tightScope.ToDictionary(s=>s.Key),prefs,new());
+            check(Why(8).Contains("雇员已满") && Why(8).Contains("鸟包只收指定组") && Why(8).Contains("只合堆") &&
+                Why(51)=="常用保留现有量" && Why(52)=="","Retention reason separates full, strict, reserved and moved items");
+        }
         static Schedule Verify(List<Store> scope,Dictionary<MergeKey,string> picks,Options? rules=null,
             SupplyTree? tree=null,int[]? marks=null)
         {
