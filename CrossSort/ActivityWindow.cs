@@ -104,12 +104,7 @@ public sealed partial class Plugin
         finally{ImGui.EndTable();}
     }
 
-    private void PlanReturn(StockEvent row)
-    {
-        if(Read(Bag,140) is not {} bag || !Ordered("bag")){journalNotice="背包尚未就绪。";return;}
-        int target=bag.OfType<Stack>().Where(x=>x.Id==row.Id && x.Hq==row.Hq && !x.Locked).Sum(x=>x.Count)+row.Count;
-        ReviewLocal([new StockIpc.Goal(row.Id,target){Exact=new(row.Hq?target:0,row.Hq?0:target,0,0)}]);
-    }
+    private void PlanReturn(StockEvent row)=>OpenQuickPickup(row.Id,row.Hq,row.Count);
 
     private void ReviewLocal(StockIpc.Goal[] goals)
     {
@@ -172,14 +167,11 @@ public sealed partial class Plugin
             var rule=settings.Rules.GetValueOrDefault(id);
             int n=stockIndex.Stock(id,rule,true);
             bool blocked=!settings.CanRefill(id);
-            int high=Math.Max(band.High,Math.Max(rule?.Amount??0,Math.Max(supplyTree.Needs.GetValueOrDefault(id),kits.GetValueOrDefault(id)?.Total??0)));
+            int floor=Math.Max(band.High,Math.Max(rule?.Amount??0,supplyTree.Needs.GetValueOrDefault(id)));
+            var goal=kits.TryGetValue(id,out var kit)?kit.BandGoal(id,floor):new StockIpc.Goal(id,floor);
+            int high=goal.Target;
             string action=blocked?"禁止补货":n<band.Low?$"补至 {high}":n>high?"可归还":"正常";
-            if(!blocked && n<band.Low)
-            {
-                var goal=new StockIpc.Goal(id,high);
-                if(kits.TryGetValue(id,out var kit))goal=goal with{Exact=new(kit.Hq,kit.Nq,0,0){AnyFloor=high}};
-                goals.Add(goal);
-            }
+            if(!blocked && n<band.Low)goals.Add(goal);
             rows.Add((id,n,band,action));
         }
         suggestedPicks.IntersectWith(goals.Select(g=>g.ItemId));

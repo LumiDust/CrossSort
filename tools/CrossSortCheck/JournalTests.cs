@@ -7,6 +7,11 @@ internal static class JournalTests
     {
         static Stack M(uint id,int count,bool hq=false)=>new(id,hq,count,99,6);
         static Store S(string key,params Stack?[] slots)=>new(key,key,slots,default);
+        var stable=new JournalBag();
+        var probeBag=new Stack?[140];probeBag[0]=M(100,10);
+        test(!stable.Accept(probeBag) && !stable.Accept(new Stack?[140]) && !stable.Accept(probeBag) &&
+            stable.Accept(probeBag) && !stable.Accept(probeBag) && !stable.Accept(null) && !stable.Accept(probeBag),
+            "Journal ignores transient empty bag and resets after incomplete snapshots");
         var journal=new InventoryJournal{Owner=19};
         var now=new DateTime(2026,11,30,4,0,0,DateTimeKind.Utc);
         journal.Observe("A",[M(100,4),null],now.AddDays(-42));

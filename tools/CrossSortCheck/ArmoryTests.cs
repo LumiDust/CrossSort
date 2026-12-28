@@ -62,6 +62,17 @@ internal static class ArmoryTests
         test(!multi.InternalArmory && Replay(multi) && multi.RetainerVisits==2 &&
             tour.NextRetainers().SequenceEqual(["A","B"]) && multi.Visits.Last().Key=="bird",
             "Armory visits two retainers in one session before saddlebag");
+        tour.Executing=tour.UsingPreview=true;
+        foreach(var move in multi.Visits[0].Moves)move.Apply(tour.Expected);
+        var reward=tour.Expected["bag"].ToArray();
+        reward[10]=Gear(1);
+        test(!tour.AcceptArmoryRewards(reward),"Armory rejects duplicate of a staged item");
+        reward[10]=Gear(91);
+        var driftedBag=reward.ToArray();driftedBag[multi.Visits[0].Moves[0].To.Slot]=null;
+        test(!tour.AcceptArmoryRewards(driftedBag) && tour.AcceptArmoryRewards(reward) &&
+            !tour.BellBagChanged(reward) && tour.Path.Goal["bag"][10]==Gear(91) &&
+            tour.Path.Goal["bag"].OfType<Stack>().Count()==2,
+            "Armory preserves unrelated rewards and rejects changes to staging slots");
         options.ItemHomes[1]="bag";
         var keep=layout.Deposit(scope,options,[1],Info,out skipped);
         test(keep.Count==0 && skipped.ContainsKey(1),"Armory respects explicit bag preference");

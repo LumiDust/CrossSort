@@ -8,6 +8,12 @@
 
 [安装与更新](#安装与更新) · [第一次使用](#第一次使用) · [装备与装备箱](#装备与装备箱) · [设置](#设置) · [反馈问题](https://github.com/LumiDust/CrossSort/issues)
 
+## 1.6.1 修复更新
+
+修正指定品质与库存上下限叠加时的取货数量，流水取回按原品质和数量设限。优化兵装库中转、雇员收货与制作联动。估值保留成交中位数的小数部分，背包观察记录增加稳定性检查。
+
+[完整更新说明](docs/releases/v1.6.1.md) · [下载安装包](https://github.com/LumiDust/CrossSort/releases/tag/v1.6.1)
+
 ## 1.6.0 更新
 
 [完整更新说明](docs/releases/v1.6.0.md) · [下载安装包](https://github.com/LumiDust/CrossSort/releases/tag/v1.6.0)
@@ -415,13 +421,13 @@ node ./CrossSort/preset.cjs
 
 推送 main 或提交 PR 时只构建、测试和归档。可在 Actions 中手动运行并填写目标标签进行预演，手动运行不会发布。正式发布前，先将变更合入 main 并确认 CI 通过。
 
-可将面向玩家的更新说明放在 `docs/releases/v1.6.1.md`。发布脚本优先使用与标签同名的文件，缺少时由 GitHub 自动生成说明。以下以 1.6.1 为例。请在最新 main 提交上使用尚未发布的版本号。
+可将面向玩家的更新说明放在 `docs/releases/v1.6.2.md`。发布脚本优先使用与标签同名的文件，缺少时由 GitHub 自动生成说明。以下以 1.6.2 为例。请在最新 main 提交上使用尚未发布的版本号。
 
 ```bash
-git tag -a v1.6.1 -m "跨仓整理 1.6.1"
-git push origin v1.6.1
+git tag -a v1.6.2 -m "跨仓整理 1.6.2"
+git push origin v1.6.2
 ```
 
-标签必须为递增的 `v主版本.次版本.修订号`。构建脚本将标签写入程序集、打包清单与库清单，例如 `v1.6.1` 对应 `1.6.1.0`。若要在插件管理器展示自定义更新说明，提前同步 `CrossSort/CrossSort.json` 的 AssemblyVersion 和 Changelog。否则会使用该版本的 Release 链接。
+标签必须为递增的 `v主版本.次版本.修订号`。构建脚本将标签写入程序集、打包清单与库清单，例如 `v1.6.2` 对应 `1.6.2.0`。若要在插件管理器展示自定义更新说明，提前同步 `CrossSort/CrossSort.json` 的 AssemblyVersion 和 Changelog。否则会使用该版本的 Release 链接。
 
 只有主仓库的版本标签推送触发正式发布。工作流会校验标签、测试安装包、上传并核对附件，发布 GitHub Release，回下载验证后再更新 main 的 pluginmaster.json。主库链保持不变。[备用库链](https://github.com/LumiDust/CrossSort/releases/latest/download/pluginmaster.json)读取最新正式版中的同名附件。若已经发布但主清单推送失败，可在 Actions 重跑失败任务以同步清单。

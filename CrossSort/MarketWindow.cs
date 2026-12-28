@@ -47,7 +47,7 @@ public sealed partial class Plugin
     }
     private MarketQuote Quote(uint id)=>config.MarketPrices.GetValueOrDefault(marketWorld)?.GetValueOrDefault(id)??unknownPrice;
     private int? Price(uint id,bool hq)=>marketWorld==0 || !Marketable(id)?null:Quote(id).Unit(hq,priceTime);
-    private int? Estimate(uint id,bool hq)=>marketWorld==0 || !Marketable(id)?null:Quote(id).Valuation(hq,priceTime);
+    private decimal? Estimate(uint id,bool hq)=>marketWorld==0 || !Marketable(id)?null:Quote(id).Valuation(hq,priceTime);
     private string EstimateSource(uint id,bool hq)
     {
         var q=Quote(id);
@@ -65,7 +65,7 @@ public sealed partial class Plugin
         if(priceTime-q.Fetched>=TimeSpan.FromDays(1))return "报价已过期";
         return q.Uploaded==default?$"查询 {q.Fetched.LocalDateTime:MM-dd HH:mm}":$"上传 {q.Uploaded.LocalDateTime:MM-dd HH:mm}";
     }
-    private static string Coins(decimal? n)=>n?.ToString("N0")??"—";
+    private static string Coins(decimal? n)=>n?.ToString("#,0.##")??"—";
     private void StopQuotes()
     {
         StopHistory();priceSelection=null;priceOrder=null;visiblePrices=priceRows=[];visibleCounts.Clear();
@@ -147,7 +147,7 @@ public sealed partial class Plugin
             .Select(g=>$"{g.Key} {g.Sum(x=>x.Item.Count)}").ToArray();
         foreach(var line in counts.Chunk(4))ImGui.TextDisabled("已读库存 · "+string.Join("   ",line));
         if(Estimate(item.Id,item.Hq) is {} unit)
-            Text($"每个 {unit:N0} · 此格 {(decimal)unit*item.Count:N0} 金币 · {EstimateSource(item.Id,item.Hq)}");
+            Text($"每个 {Coins(unit)} · 此格 {Coins(unit*item.Count)} 金币 · {EstimateSource(item.Id,item.Hq)}");
     }
     private void DrawItemMarket(uint id)
     {

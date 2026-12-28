@@ -1,5 +1,30 @@
 namespace CrossSort;
 
+internal sealed partial class TransferRun
+{
+    // At a retainer handoff accept rewards only. Never relax checks on a
+    // staged item, change a destination, or replay any confirmed transfer.
+    internal bool AcceptArmoryRewards(Stack?[] bag)
+    {
+        if(!AtBellBoundary || Path.Armory==null || Visit==0 || bag.Length!=Expected["bag"].Length)return false;
+        var prior=Expected["bag"];
+        var remaining=Path.Visits.Skip(Visit).SelectMany(v=>v.Moves).ToArray();
+        var final=bag.ToArray();
+        foreach(var move in remaining)
+        {
+            if(move.From.Key!="bag" || move.Other!=null || !move.Preparation ||
+               final[move.From.Slot]!=move.Item || bag.Count(x=>x?.Id==move.Item.Id)!=1)return false;
+            final[move.From.Slot]=null;
+        }
+        for(int i=0;i<prior.Length;i++)
+            if(prior[i] is {} old && bag[i]!=old && (bag[i] is not {} live ||
+                live.Count<=old.Count || live.Count>old.Limit || live with{Count=old.Count}!=old))return false;
+        Expected["bag"]=bag.ToArray();
+        Path.Goal["bag"]=final;
+        return true;
+    }
+}
+
 internal sealed record ArmoryPart(string Name,int Start,int Length);
 internal sealed record ArmoryLayout(ArmoryPart[] Parts,Stack?[] Items,string[] Reasons)
 {

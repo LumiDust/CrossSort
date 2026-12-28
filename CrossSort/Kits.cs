@@ -68,6 +68,12 @@ public sealed record KitAmount(int Total,int Hq=0,int Nq=0)
         int h=Math.Max(Hq,other.Hq),n=Math.Max(Nq,other.Nq);
         return new(Math.Max(h+n,Math.Max(Total,other.Total)),h,n){AnyFloor=Math.Max(AnyFloor,other.AnyFloor)};
     }
+    internal MaterialMix Mix=>new(Hq,Nq,0,0){AnyFloor=AnyFloor};
+    internal StockIpc.Goal BandGoal(uint id,int independent)
+    {
+        var merged=Union(new(independent));
+        return new(id,merged.Total){Exact=merged.Mix};
+    }
     internal bool Includes(bool hq)=>Total>Hq+Nq || (hq?Hq:Nq)>0;
     // For a quality-neutral keep, substitute local units of the required
     // grade before reserving extra slots. Never exchange pinned holdings.
@@ -177,7 +183,7 @@ public sealed partial class Options
         return new(new(0,0,1,[]),1)
         {
             External=true,FromKit=true,Pickup=goals.ToDictionary(p=>p.Key,p=>p.Value.Total),
-            Mix=goals.ToDictionary(p=>p.Key,p=>new MaterialMix(p.Value.Hq,p.Value.Nq,0,0){AnyFloor=p.Value.AnyFloor})
+            Mix=goals.ToDictionary(p=>p.Key,p=>p.Value.Mix)
         };
     }
 }

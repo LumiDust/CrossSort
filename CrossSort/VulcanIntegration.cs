@@ -159,8 +159,8 @@ public sealed partial class Plugin
             }
             if(bellTransit!=null && Running)return;
             if(client.TerritoryType!=t.Zone){StopNative("场景已改变。");return;}
-            bool busy=t.Artisan?PartnerFlag("Artisan.IsBusy")!=false ||
-                CommandAvailable("/gatherbuddy") && !GbrIdle():!GbrIdle() || CommandAvailable("/artisan");
+            var partners=Partners(true);
+            bool busy=partners.Block!="" || (!t.Artisan || partners.Gather) && !GbrIdle();
             if(Running)
             {
                 if(t.Snapshot is ArtisanList activeList)activeList.Validate();
@@ -168,7 +168,7 @@ public sealed partial class Plugin
                 return;
             }
             if(t.Picking || t.Reading){StopNative("库存操作被取消。");return;}
-            if(!t.Artisan && CommandAvailable("/artisan")){StopNative("请在 Vulcan 右上角关闭 Artisan。");return;}
+            if(partners.Block!=""){StopNative(partners.Block);return;}
             if(now>t.Deadline){StopNative("等待仓库关闭或角色空闲超时。");return;}
             if(busy || sortDialog || production!=null || order!=null || UnsafeWindow())
             {StopNative("已有其他任务或操作尚未结束。");return;}

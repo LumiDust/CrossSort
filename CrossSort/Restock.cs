@@ -43,6 +43,15 @@ internal sealed record QuickQuote(uint Id,bool Hq,int Before,int Available,int R
 internal sealed class QuickPickup(QuickQuote nq,QuickQuote hq,bool preferHq,bool returnClosed)
 {
     internal readonly QuickQuote Nq=nq,Hq=hq;
+    internal int? HistoryLimit {get;private init;}
+    internal static QuickPickup? FromHistory(QuickQuote quote,int amount,bool closed)
+    {
+        if(amount<=0 || quote.Maximum<=0)return null;
+        var capped=quote with{Room=Math.Min(quote.Room,amount)};
+        var other=quote with{Hq=!quote.Hq,Room=0,Available=0};
+        return new(quote.Hq?other:capped,quote.Hq?capped:other,quote.Hq,closed)
+            {Quantity=capped.Maximum,HistoryLimit=amount};
+    }
     internal readonly bool ReturnClosed=returnClosed;
     internal bool High=preferHq?hq.Maximum>0:nq.Maximum==0 && hq.Maximum>0;
     internal QuickQuote Selected=>High?Hq:Nq;

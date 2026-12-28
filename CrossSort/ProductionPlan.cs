@@ -2,6 +2,18 @@ using System.Text.Json;
 
 namespace CrossSort;
 
+internal sealed class PartnerProgress
+{
+    private string? last;
+    private long changed;
+    internal string Observe(string progress,long now)
+    {
+        if(progress!=last){last=progress;changed=now;}
+        long minutes=(now-changed)/60000;
+        return minutes<3?progress:$"{progress}\n已 {minutes} 分钟未见进度变化，请检查对应插件。可停止跟踪，请勿重复提交。";
+    }
+}
+
 // The request is always a number of additional crafts, even for recipes with multiple outputs.
 internal sealed record ProductionPlan(RecipeBatch Batch,Dictionary<uint,List<Formula>> Recipes,
     Dictionary<uint,Dictionary<uint,int>> Crystals)
@@ -139,6 +151,9 @@ internal sealed record ProductionPlan(RecipeBatch Batch,Dictionary<uint,List<For
         }
         return (gather,missing);
     }
+
+    internal static bool MayGather(bool prepareOnly,bool alreadyGathered,int targets,int blocked)=>
+        !alreadyGathered && targets>0 && (prepareOnly || blocked==0);
 
     internal static bool Successful(JsonElement result,string run,bool gathering)
     {

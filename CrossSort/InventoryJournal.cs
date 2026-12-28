@@ -1,6 +1,20 @@
 using System.Text.Json;
 namespace CrossSort;
 
+// Observe only matching, complete snapshots taken on separate polls.
+internal sealed class JournalBag
+{
+    private Stack?[]? previous;
+    internal void Clear()=>previous=null;
+    internal bool Accept(Stack?[]? current)
+    {
+        if(current is not {Length:140}){Clear();return false;}
+        bool ready=previous!=null && current.SequenceEqual(previous);
+        previous=ready?null:current.ToArray();
+        return ready;
+    }
+}
+
 public sealed record StockBand(int Low,int High)
 {
     internal bool Valid=>Low>=1 && High>=Low && High<=99999;

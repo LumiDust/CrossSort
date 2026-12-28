@@ -8,7 +8,7 @@ internal sealed record TradePoint(DateTimeOffset At,bool Hq,int Price,int Quanti
 
 // A listing is an asking price, not evidence of value. Keep the summary
 // separate from the two purchase quotes and never substitute the other grade.
-public sealed record SalesSample(int Count,int Median)
+public sealed record SalesSample(int Count,decimal Median)
 {
     internal const int Minimum=3;
     internal static SalesSample Read(TradePoint[] trades,bool hq,DateTimeOffset now)
@@ -16,7 +16,7 @@ public sealed record SalesSample(int Count,int Median)
         var units=trades.Where(t=>t.Hq==hq && t.At<=now && t.At>=now.AddDays(-30) && t.Price>0)
             .Select(t=>t.Price).Order().ToArray();
         int n=units.Length;
-        return new(n,n<Minimum?0:(int)(((long)units[(n-1)/2]+units[n/2])/2));
+        return new(n,n<Minimum?0:((long)units[(n-1)/2]+units[n/2])/2m);
     }
 }
 
@@ -31,7 +31,7 @@ public sealed record MarketQuote
     };
     internal SalesSample? Sales(bool hq,DateTimeOffset now)=>now>=SalesAt && now-SalesAt<TimeSpan.FromDays(1)
         ?hq?SalesHq:SalesNq:null;
-    internal int? Valuation(bool hq,DateTimeOffset now)=>Manual(hq)?Unit(hq,now):
+    internal decimal? Valuation(bool hq,DateTimeOffset now)=>Manual(hq)?Unit(hq,now):
         Sales(hq,now) is {Count:>=SalesSample.Minimum,Median:>0} sample?sample.Median:null;
     public QuotePoint[] Trend {get;init;}=[];
     internal MarketQuote Updated(MarketQuote next)
@@ -154,7 +154,7 @@ internal static class MarketFeed
     }
 }
 
-internal sealed record ValueLine(uint Id,bool Hq,int Count,int? Unit,bool Tradable)
+internal sealed record ValueLine(uint Id,bool Hq,int Count,decimal? Unit,bool Tradable)
 {
     internal decimal? Amount=>Unit*(decimal)Count;
     internal (string Key,int Count)[] Locations {get;init;}=[];
@@ -179,12 +179,12 @@ internal sealed record WarehouseValue(string Key,ValueLine[] Rows)
         return Rows.OrderBy(x=>Metric(x)==null).ThenBy(x=>ascending?Metric(x):-Metric(x)).ToArray();
     }
     internal static WarehouseValue[] Scope(IEnumerable<Store> selected,Func<string,bool> included,
-        Func<uint,bool> tradable,Func<uint,bool,int?> unit)
+        Func<uint,bool> tradable,Func<uint,bool,decimal?> unit)
     {
         var active=selected.Where(s=>included(s.Key)).ToArray();
         return [Read("",active,tradable,unit),..active.Select(s=>Read(s.Key,[s],tradable,unit))];
     }
-    internal static WarehouseValue Read(string key,IEnumerable<Store> stores,Func<uint,bool> tradable,Func<uint,bool,int?> unit)
+    internal static WarehouseValue Read(string key,IEnumerable<Store> stores,Func<uint,bool> tradable,Func<uint,bool,decimal?> unit)
     {
         var rows=stores.SelectMany(s=>s.Slots.OfType<Stack>().Select(x=>(s.Key,x.Id,x.Hq,x.Count)))
             .GroupBy(x=>(x.Id,x.Hq)).Select(group=>

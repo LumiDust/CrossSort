@@ -57,7 +57,7 @@ public sealed partial class Plugin
         if(Running || demo || character==0 || !client.IsLoggedIn || character!=player.ContentId ||
             condition.Any(ConditionFlag.BetweenAreas,ConditionFlag.BetweenAreas51,ConditionFlag.LoggingOut))
         {
-            manual.Clear();manualStatus="";ClearSuggestion();
+            journalBag.Clear();manual.Clear();manualStatus="";ClearSuggestion();
             return;
         }
         long now=Environment.TickCount64;

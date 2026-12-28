@@ -11,6 +11,21 @@ internal static class KitTests
         {
             var flowPrefs=new Options{Kits=[new(){Active=true,Items=new(){
                 [201]=new(10,10,0),[202]=new(4),[203]=new(2),[204]=new(3),[205]=new(9)}}],NoBag=[204]};
+            var band=flowPrefs.KitGoals()[201].BandGoal(201,4);
+            var d=Restock.Count(new([S("bag"),S("A",M(201,20))],_=>true),flowPrefs,201,band.Target,band.Exact);
+            var inverse=new KitAmount(10,0,10).BandGoal(201,4);
+            var inverted=Restock.Count(new([S("bag"),S("A",M(201,20,true))],_=>true),flowPrefs,201,inverse.Target,inverse.Exact);
+            test(d is {Nq:4,Hq:0,Short:10} && inverted is {Hq:4,Nq:0,Short:10},
+                "Stock band protects independent floor without replacing kit quality");
+            test(!ProductionPlan.MayGather(false,false,1,1) && ProductionPlan.MayGather(true,false,1,1) &&
+                ProductionPlan.MayGather(false,false,1,0) && !ProductionPlan.MayGather(true,true,1,0),
+                "No wasted gathering for blocked crafts or repeated submissions");
+            var progress=new PartnerProgress();
+            test(progress.Observe("1",100)=="1" && progress.Observe("1",180100).Contains("未见进度") &&
+                progress.Observe("2",190000)=="2","Remote progress warns without cancelling long jobs");
+            test(new CraftStatus(true,true,true,false,false).Block=="" &&
+                 new CraftStatus(true,true,true,null,false).Block!="" && new CraftStatus(true,true,true,true,false).Block!="",
+                 "Vulcan tolerates idle Artisan only when explicitly reported idle");
             var kit=flowPrefs.KitBatch(null);
             var flowBag=new StockIndex([S("bag",M(201,6,true),M(201,10),M(202,1),M(205,9))],_=>true);
             Dictionary<uint,List<Formula>> flowRecipes=new(){

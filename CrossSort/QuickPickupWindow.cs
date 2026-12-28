@@ -8,7 +8,7 @@ public sealed partial class Plugin
     private bool HasPickupSource(uint id)=>settings.CanRefill(id) && LookupStores().Any(s=>s.Key!="bag" && Included(s.Key) &&
         s.Slots.Any(x=>x is {Locked:false} && x.Id==id));
 
-    private void OpenQuickPickup(uint id,bool? high)
+    private void OpenQuickPickup(uint id,bool? high,int? historyLimit=null)
     {
         void Warn(string reason)=>toasts.ShowNormal("快捷取货 · "+reason);
         if(!IpcReady || IpcConflict || ipcRequest?.Active==true){Warn("请先结束当前任务。");return;}
@@ -33,8 +33,9 @@ public sealed partial class Plugin
             return;
         }
         bool prefer=high??(quality is Quality.HqFirst or Quality.HqOnly);
-        var quick=new QuickPickup(nq,hq,prefer,!opened);
-        var report=StockIpc.Inspect([quick.Selected.Goal(1)],settings,scope.Prepend(bag).ToArray(),
+        var quick=historyLimit is int count?QuickPickup.FromHistory(prefer?hq:nq,count,!opened):new QuickPickup(nq,hq,prefer,!opened);
+        if(quick==null){Warn("该笔记录对应的品质暂无可取库存或背包空间不足。");return;}
+        var report=StockIpc.Inspect([quick.Selected.Goal(quick.Quantity)],settings,scope.Prepend(bag).ToArray(),
             requiresRead || MissingStock(freshBag:true).Any());
         ipcRequest=new(report,character,client.TerritoryType,Environment.TickCount64){Local=true,Quick=quick};
     }
@@ -51,6 +52,7 @@ public sealed partial class Plugin
             try
             {
                 uint id=quick.Selected.Id;
+                if(quick.HistoryLimit is int amount)ImGui.TextDisabled($"流水取回 · 原记录 {amount} 件，最多取 {quick.Selected.Maximum} 件");
                 StockIcon(id);ImGui.TextColored(Gold,Name(id));
                 if(quick.Nq.Maximum>0 && quick.Hq.Maximum>0)
                 {

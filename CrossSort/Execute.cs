@@ -374,6 +374,11 @@ public sealed partial class Plugin
         }
         if(job.Pending==null && !job.Match(bag,remote))
         {
+            if(job.Path.Armory!=null && remote!=null && remote.SequenceEqual(job.Expected[key]) &&
+               job.AcceptArmoryRewards(bag))
+            {
+                job.Description="已核对雇员收货，继续存入中转装备";job.LastProgress=now;return false;
+            }
             if(gearPickup==null || job.VisitDrift!=PreviewDrift.Visit)
             {RecoverOrStop(job,"实际库存与当前步骤不符。",job.VisitDrift);return false;}
             bool bagChanged=!bag.SequenceEqual(job.Expected["bag"]);

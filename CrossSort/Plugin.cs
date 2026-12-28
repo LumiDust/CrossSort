@@ -368,7 +368,11 @@ public sealed partial class Plugin : IDalamudPlugin
             log.Information($"CrossSort 仅排背包预估，已用 {slots.Count(x=>x!=null)} 格，最后占用格 {last} → {end}，提示 {local.Warnings.Count} 条。");
         }
         stores[key]=new(key,name,slots,observed??DateTime.Now);
-        if(Ordered(key) && !Moving)JournalRead(key,slots,changed);
+        if(Ordered(key) && !Moving)
+        {
+            if(key!="bag")JournalRead(key,slots,changed);
+            else if(changed && !trackBag){trackBag=true;bagDue=Environment.TickCount64+300;}
+        }
         if(retainerCache!=null && key!="bag" && Ordered(key) && character==player.ContentId &&
            (changed || !retainerCache.Rows.TryGetValue(key,out var prior) || observed>prior.Time ||
             DateTime.Now-prior.Time>TimeSpan.FromMinutes(5) || cacheRetry.ContainsKey(key)) &&

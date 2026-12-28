@@ -361,7 +361,7 @@ public sealed partial class Plugin
                     StartBell(tourWalkToBell);return;
             }
             if(wasWaiting)log.Information("CrossSort 雇员名单和库存已稳定，接续任务");
-            if(handoffBag!=null && run is {} moving && moving.BellBagChanged(handoffBag))
+            if(handoffBag!=null && run is {} moving && moving.BellBagChanged(handoffBag) && !moving.AcceptArmoryRewards(handoffBag))
             {
                 RecoverOrStop(moving,"雇员轮询后背包变化，选人前按实况重算。",PreviewDrift.Bell);
                 return;

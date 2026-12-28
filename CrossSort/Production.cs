@@ -17,6 +17,7 @@ public sealed partial class Plugin
         internal Stage Phase;
         internal string RunId="",Status="核对库存";
         internal long IdleSince;
+        internal readonly PartnerProgress Progress=new();
     }
     private sealed class Production(ProductionPlan plan,bool prepareOnly,ulong owner,uint zone):RemoteRun
     {
@@ -228,11 +229,13 @@ public sealed partial class Plugin
                 if(!item.IsEmpty && crystals.ContainsKey(item.BaseItemId))crystals[item.BaseItemId]-=(int)item.Quantity;
             foreach(var (id,n) in crystals.Where(x=>x.Value>0))missing[id]=n;
         }
-        if(gather.Count>0 && !task.Gathered)
+        if(ProductionPlan.MayGather(task.PrepareOnly,task.Gathered,gather.Count,missing.Count))
         {
             StartRemote(task,true,ProductionPlan.GatherRequest(gather));
             return;
         }
+        if(!task.PrepareOnly && !task.Gathered && missing.Count>0)
+        {EndProduction("缺少无法自动补齐的材料或水晶 · "+Describe(missing)+"。未启动采集或制作。");return;}
         foreach(var (id,n) in gather)missing[id]=n-stock.Stock(id);
         if(missing.Count>0){EndProduction("仍缺 "+Describe(missing)+"，未启动制作。");return;}
         if(task.PrepareOnly){EndProduction("已核对背包，原料已齐。");return;}
@@ -255,7 +258,13 @@ public sealed partial class Plugin
         var batch=task.Plan.Batch;
         var busy=PartnerFlag("Artisan.IsBusy");
         if(busy==null){EndProduction("Artisan 无响应，无法确认制作结果。");return;}
-        if(busy==true){task.Started=true;task.IdleSince=0;task.Status="Artisan 制作中";return;}
+        if(busy==true)
+        {
+            task.Started=true;task.IdleSince=0;
+            var live=Read(Bag,140);
+            string count=live==null?"":$" · 已新增 {Math.Max(0,ProductCount(live,batch.Recipe.Product)-task.Baseline)} 个";
+            task.Status=task.Progress.Observe("Artisan 制作中"+count,now);return;
+        }
         if(task.IdleSince==0)task.IdleSince=now;
         if(now-task.IdleSince<3000)return;
         var slots=Read(Bag,140)??throw new InvalidOperationException("背包未就绪。");
@@ -292,9 +301,9 @@ public sealed partial class Plugin
         if(status.GetProperty("active").GetBoolean() && status.TryGetProperty("runId",out var active) && active.GetString()==task.RunId)
         {
             task.IdleSince=0;
-            task.Status=gather?"GatherBuddy 补采中，剩余 "+string.Join("、",status.GetProperty("items").EnumerateArray()
+            task.Status=task.Progress.Observe(gather?"GatherBuddy 补采中，剩余 "+string.Join("、",status.GetProperty("items").EnumerateArray()
                 .Where(p=>p.GetProperty("remaining").GetInt32()>0).Select(p=>p.GetProperty("name").GetString()+" ×"+p.GetProperty("remaining").GetInt32())):
-                $"Vulcan 制作进度 {status.GetProperty("queueIndex").GetInt32()} / {status.GetProperty("queueCount").GetInt32()}";
+                $"Vulcan 制作进度 {status.GetProperty("queueIndex").GetInt32()} / {status.GetProperty("queueCount").GetInt32()}",now);
             return false;
         }
         var result=JsonSerializer.Deserialize<JsonElement>(GbrCall(channel+".GetResult",task.RunId));

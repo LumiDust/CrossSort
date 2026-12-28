@@ -53,6 +53,9 @@ internal static class MarketTests
         var even=quoted.WithSales([new(date,true,20,1),new(date,true,23,1),new(date,true,25,1),new(date,true,90,2)],date);
         test(even.Valuation(true,date)==24 && even.Valuation(false,date)==null,
             "Market even median and no-trade exclusion");
+        var half=quoted.WithSales([new(date,false,1,1),new(date,false,1,1),new(date,false,2,1),new(date,false,2,1)],date);
+        test(half.Valuation(false,date)==1.5m && new ValueLine(100,false,1000,half.Valuation(false,date),true).Amount==1500,
+            "Market fractional median retained through inventory multiplication");
         using var handler=new Mock(HttpStatusCode.OK,Feed);
         using var client=new HttpClient(handler);
         int completed=0;
@@ -68,18 +71,18 @@ internal static class MarketTests
         Store bag=new("bag","背包",[new Stack(5333,true,3,99,1),new Stack(4552,false,5,99,1)],default);
         Store bird=new("bird","鸟包",[new Stack(5333,false,4,99,1),new Stack(4552,false,1,99,1,true),new Stack(999,false,2,99,1)],default);
         int? Unit(uint id,bool hq)=>data.GetValueOrDefault(id)?.Unit(hq,now);
-        var value=WarehouseValue.Read("",[bag,bird],id=>id!=999,Unit);
+        var value=WarehouseValue.Read("",[bag,bird],id=>id!=999,(i,h)=>Unit(i,h));
         test(value.Known==3*333+6*98 && value.Rows.Length==4 && value.Missing==1 && value.Excluded==1,
             "Market combines same grade per warehouse, includes locked stock, distinguishes no quote");
         var split=value.Rows.Single(x=>x.Id==4552);
         test(split.Locations.SequenceEqual(new[]{("bag",5),("bird",1)}) && value.Priced==2 &&
             value.Dominant is {Id:5333,Hq:true} && value.Known-value.Dominant.Amount==588,
             "Market warehouse split, dominant price and remaining value");
-        var onlyBird=WarehouseValue.Scope([bag,bird],key=>key!="bag",id=>id!=999,Unit);
+        var onlyBird=WarehouseValue.Scope([bag,bird],key=>key!="bag",id=>id!=999,(i,h)=>Unit(i,h));
         test(onlyBird.Length==2 && onlyBird[1].Key=="bird" && onlyBird[0].Known==98 &&
             onlyBird[0].Rows.All(r=>r.Locations.All(l=>l.Key!="bag")) && onlyBird[0].Rows.All(r=>!r.Hq),
             "Market transit bag excluded from prices and quantities");
-        var transit=WarehouseValue.Scope([bag],_=>false,_=>true,Unit);
+        var transit=WarehouseValue.Scope([bag],_=>false,_=>true,(i,h)=>Unit(i,h));
         test(transit.Length==1 && transit[0].Dominant==null && transit[0].Rows.Length==0 &&
             value.Rows.First().Share(0)==0,"Market empty selection has no query ids and no share");
         test(WorkspaceLayout.Valuation(615,true)==(false,false,false) &&

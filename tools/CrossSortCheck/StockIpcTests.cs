@@ -24,6 +24,12 @@ internal static class StockIpcTests
                 "Quick pickup splits grade totals and skips protected stock");
             RestockReview Quick(bool high,int amount)=>new(new StockIpc.Report(false,[]),1,2,100)
                 {Local=true,Quick=new(nq,hq,high,true){Quantity=amount}};
+            var history=QuickPickup.FromHistory(nq,5,false)!;
+            var historyReview=new RestockReview(new(false,[]),1,2,100){Quick=history,Local=true};
+            test(history.Selected.Maximum==5 && history.Quantity==5 && history.Hq.Maximum==0 &&
+                historyReview.Confirm(prefs,1,2,101,false,S("bag",Potion(6)))==null &&
+                QuickPickup.FromHistory(hq,5,false) is {High:true,Quantity:4},
+                "History return caps the original grade and rejects drift from 10 to 6");
             var take=Quick(false,5);
             var order=take.Confirm(prefs,1,2,101,false,local)!;
             var plan=Restock.ForNotebook([local,retainer,saddle],prefs,order,x=>x.ToString(),out _);
