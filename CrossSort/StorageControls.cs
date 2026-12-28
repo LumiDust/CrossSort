@@ -104,6 +104,33 @@ public sealed partial class Plugin
         Open();Navigate(SettingsPage);
     }
 
+    private static readonly string[] CraftLabels=["自动选择","仅 Artisan","仅 Vulcan"];
+    private string ExecutorLabel=>CraftLabels[Enum.IsDefined(settings.CraftEngine)?(int)settings.CraftEngine:0];
+    private void UpdateLinks(bool retry=false)
+    {
+        if(retry)
+        {
+            if(vulcanEntry is {BrowserReady:false})DetachVulcan();
+            vulcanFailed=artisanFailed=false;artisanIssue=vulcanIssue="";
+        }
+        else SavePreferences();
+        nextNativeProbe=nextPartnerCheck=0;
+        kitPreview=null;
+    }
+    private string LinkSummary()
+    {
+        var state=Partners();
+        string Status(bool enabled,bool present,Version? version,Version baseline,string issue)=>
+            !enabled?"已关闭":!present?"未加载":version==null?issue==""?"等待空闲或接口就绪":"未接入 · "+issue:
+            $"{version} · "+(version==baseline?"已接入":"兼容接入");
+        string v=Status(settings.LinkVulcan,state.Vulcan,vulcanEntry?.Assembly.GetName().Version,VulcanEntry.Supported,vulcanIssue);
+        if(vulcanEntry!=null)v+=vulcanEntry.BrowserReady?" · 清单和配方页":" · 仅清单，配方页未接入 "+vulcanIssue;
+        string a=Status(settings.LinkArtisan,state.Artisan,artisanEntry?.Assembly.GetName().Version,ArtisanEntry.Supported,artisanIssue);
+        string g=!settings.GatherMissing?"补采已关闭":!state.Gather?"未加载":
+            !gatherApiReady?"自动补采接口未就绪":state.Gathering==true?"执行中":state.Gathering==false?"已加载 · 空闲":"状态未知";
+        return $"Vulcan   {v}\nArtisan   {a}\nGatherBuddy   {g}";
+    }
+
     private int preferenceTab;
     private long diagnosisCopiedUntil;
     private static readonly string[] PreferenceTabs=["整理","寻路与装备","制作备料","窗口与快捷操作","整理预设","高级分类","AI 建议"];
@@ -229,14 +256,29 @@ public sealed partial class Plugin
                 });
                 break;
             case 2:
-                Toggle("清单缺料时核对采购预算","Artisan 或 Vulcan 清单取料后仍有原料缺口时，先查看估价和缺料表。可继续原流程或停止并自行采购。",settings.ReviewProcurement,
-                    v=>{settings.ReviewProcurement=v;SavePreferences();});
-                if(artisanFailed)Row("Artisan 清单未接入",artisanIssue,()=>
+                Row("制作联动",LinkSummary(),()=>
                 {
-                    ImGui.BeginDisabled(Running || native!=null || production!=null || order!=null || demo);
-                    if(Button("重新检测")){artisanFailed=false;nextNativeProbe=0;}
+                    ImGui.BeginDisabled(Running || native!=null || production!=null || order!=null);
+                    if(Button("重新检测"))UpdateLinks(true);
                     ImGui.EndDisabled();
                 });
+                Toggle("Vulcan 开始前取料","制作清单、配方页的开始制作与简易制作。取料后交回 Vulcan，关闭后使用原生流程。",
+                    settings.LinkVulcan,v=>{settings.LinkVulcan=v;UpdateLinks();});
+                Toggle("Artisan 清单开始前取料","仅接入正常启动的清单。单次制作和强制开始不触发取料。",
+                    settings.LinkArtisan,v=>{settings.LinkArtisan=v;UpdateLinks();});
+                Toggle("优先取仓库半成品","原清单允许跳过已有半成品时，先取半成品再重算原料。关闭后仍使用背包现货。",
+                    settings.PickupPrecrafts,v=>{settings.PickupPrecrafts=v;UpdateLinks();});
+                Toggle("缺料时自动补采","使用 GatherBuddy。关闭时不自动补采，Vulcan 缺料会停止，Artisan 返回自身预检。手动指令不受影响。",
+                    settings.GatherMissing,v=>{settings.GatherMissing=v;UpdateLinks();});
+                Row("制作执行器","仅用于跨仓整理发起的联动制作。自动优先当前职业单配方 Artisan，其他交给 Vulcan。指定后不可用会停止。",()=>
+                {
+                    int engine=Array.IndexOf(CraftLabels,ExecutorLabel);
+                    ImGui.SetNextItemWidth(180*Scale);
+                    if(ImGui.Combo("##engine",ref engine,CraftLabels,CraftLabels.Length))
+                    {settings.CraftEngine=(CraftExecutor)engine;UpdateLinks();}
+                });
+                Toggle("清单缺料时核对采购预算","Artisan 或 Vulcan 取料后仍有原料缺口时，先查看估价和缺料表。可继续原流程或停止并自行采购。",settings.ReviewProcurement,
+                    v=>{settings.ReviewProcurement=v;SavePreferences();});
                 Toggle("制作笔记备料","选中配方后查看材料缺口、所在仓库和补货操作。",
                     settings.ShowRecipeNote,v=>{CloseInline();settings.ShowRecipeNote=v;nextLayout=0;noteExpanded=false;Change();});
                 if(settings.ShowRecipeNote)Row("备料面板位置","内嵌时悬停展开，点击固定。自由拖动时会记住位置。",()=>

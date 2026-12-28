@@ -3,6 +3,28 @@ using Stack=CrossSort.Stack;
 
 internal static class SupplyTests
 {
+    internal static void BrowserPickup(Formula steak,Func<uint,string> name,Action<bool,string> test)
+    {
+        var prefs=new Options();
+        var needs=new RecipeBatch(steak,20).DirectNeeds().Needs;
+        uint pepper=needs.Keys.Single(id=>name(id)=="龙息椒");
+        Store Inventory(string key,params Stack[] items)
+        {
+            var slots=new Stack?[35];items.CopyTo(slots,0);return new(key,key,slots,DateTime.Now);
+        }
+        var bag=Inventory("bag",new Stack(steak.Product,true,499,999,6),new Stack(pepper,false,14,999,6));
+        var ret=Inventory("A",needs.Where(p=>p.Key!=pepper).Select(p=>new Stack(p.Key,false,p.Value,999,6)).ToArray());
+        var bird=Inventory("bird",new Stack(pepper,false,12,999,6));
+        var stock=new StockIndex([bag,ret,bird],_=>true);
+        var plan=new NativeStock(steak,needs,new(),needs.ToDictionary(p=>p.Key,p=>new MaterialMix(0,0,0,p.Value)),new());
+        var batch=plan.Next(stock,prefs)!;
+        var target=Restock.ForNotebook([bag,ret,bird],prefs,batch,name,out _).Goal;
+        int Amount(uint id)=>target["bag"].OfType<Stack>().Where(x=>x.Id==id).Sum(x=>x.Count);
+        test(steak.Yield==3 && Amount(steak.Product)==499 && Amount(pepper)==20 &&
+            target["bird"].OfType<Stack>().Sum(x=>x.Count)==6 && needs.All(p=>Amount(p.Key)==p.Value),
+            "Vulcan CN 5616 x20 takes six peppers and retainer ingredients despite 499 HQ outputs");
+    }
+
     internal static void Run(Action<bool,string> test)
     {
         static Store S(string id,params Stack[] items)
@@ -201,6 +223,12 @@ internal static class SupplyTests
             var native=new NativeStock(recipes[100][0],new(){{400,100},{300,2}},new(){{200,3},{600,5}},
                 new(){{400,new(0,0,0,100)},{300,new(2,0,0,0)},{200,new(0,0,0,3)},{600,new(0,0,0,5)}},
                 new(){{200,new(9,200,1,new(){{600,2}})}});
+            test(prefs.LinkArtisan && prefs.LinkVulcan && prefs.PickupPrecrafts && prefs.GatherMissing &&
+                prefs.CraftEngine==CraftExecutor.Auto,"Native integration defaults preserve existing profiles");
+            test(native.Next(all,new Options{PickupPrecrafts=false})?.Pickup?.ContainsKey(200)!=true,
+                "Disabling optional native subcraft pickup does not request stocked intermediates");
+            test(native.MissingRaw(new([S("bag")],_=>true),prefs).Count>0,
+                "Vulcan manual gathering mode stops a short recipe before bridge handoff");
             var first=native.Next(all,prefs)!;
             test(first.Pickup!.Count==1 && first.Pickup[200]==3,"Vulcan first withdraw highest available precraft, defer nested raw");
             var raw=native with {Parts=new()};
@@ -233,6 +261,8 @@ internal static class SupplyTests
                 return recipes.Values.SelectMany(x=>x).Single(f=>f.Id==id);
             });
             var prefs=new Options {ExpandRecipes=false,RecipeChoices=new(){{200,4}}};
+            var manual=link.Calculate(new([S("bag",M(200,1)),S("A",M(200,5))],_=>true),new Options{PickupPrecrafts=false});
+            test(manual.Needs[200]==1 && manual.Crafts[200]>0,"Manual precraft policy uses bag only");
             var jobTree=link.Calculate(stock,prefs);
             test(jobTree.Crafts[100]==3 && jobTree.Crafts[200]==2 && jobTree.Needs[200]==2 &&
                 jobTree.Needs[400]==8 && !jobTree.Needs.ContainsKey(500) && link.CrystalCost(jobTree)[7]==10,
@@ -250,6 +280,20 @@ internal static class SupplyTests
             test(mismatch,"stale Vulcan execution plan rejected before dispatch");
             var raw=new SupplyTree();raw.Needs[400]=100;raw.Needs[300]=8;
             var have=new StockIndex([S("bag",M(400,30)),S("A",M(400,50))],_=>true);
+            var noGather=new Options{GatherMissing=false};
+            var manualGather=ProductionPlan.Split(raw,have,noGather,_=>throw new Exception("unexpected gathering probe"));
+            test(manualGather.Gather.Count==0 && manualGather.Missing.Count==2 &&
+                ArtisanStock.GatherTargets(raw.Needs,have,noGather,_=>true).Count==0,"Manual gather prevents both IPC and Artisan auto-gather");
+            test(ProductionPlan.Choose(CraftExecutor.Auto,true,true)==CraftExecutor.Artisan &&
+                ProductionPlan.Choose(CraftExecutor.Auto,false,true)==CraftExecutor.Vulcan &&
+                ProductionPlan.Choose(CraftExecutor.Vulcan,true,true)==CraftExecutor.Vulcan,"Craft executor follows explicit and automatic selection");
+            foreach(var mode in new[]{CraftExecutor.Vulcan,CraftExecutor.Artisan})
+            {
+                bool blocked=false;
+                try{ProductionPlan.Choose(mode,mode!=CraftExecutor.Artisan,mode!=CraftExecutor.Vulcan);}
+                catch(InvalidOperationException){blocked=true;}
+                test(blocked,"Unavailable pinned executor cannot silently switch to another plugin "+mode);
+            }
             var draft=ProductionPlan.Split(raw,have,prefs,_=>true);
             test(draft.Gather[400]==50,"partner preview subtracts pending warehouse stock from gather requirements");
             var live=new StockIndex([S("bag",M(400,80))],_=>true);

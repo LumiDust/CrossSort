@@ -30,6 +30,45 @@ internal static class VulcanContract
         for(int i=0;i<2;i++)
         {
             using var adapter=(IDisposable)Activator.CreateInstance(entry,flags,null,[gbr,save,fail],null)!;
+            // Browser buttons create a temporary plan and send it straight to the bridge.
+            // Never enter the live queue or initialise game services in this test process.
+            var window=start.DeclaringType!;
+            var create=window.GetMethod("CreateBrowserExecutionPlan",BindingFlags.NonPublic|BindingFlags.Static)!;
+            var bridge=gbr.GetType("GatherBuddy.Crafting.CraftingGatherBridge",true)!.GetMethod("StartQueueCraftAndGather")!;
+            var harmony=cross.GetReferencedAssemblies().Single(n=>n.Name=="0Harmony");
+            var patches=AssemblyLoadContext.GetLoadContext(cross)!.LoadFromAssemblyName(harmony)
+                .GetType("HarmonyLib.Harmony",true)!.GetMethod("GetPatchInfo")!;
+            test(patches.Invoke(null,[create])!=null && patches.Invoke(null,[bridge])!=null,
+                "Vulcan recipe browser normal/quick queue must pass through pickup before crafting");
+            var temporary=Activator.CreateInstance(list)!;
+            list.GetProperty("ID")!.SetValue(temporary,-1);
+            list.GetProperty("RetainerRestock")!.SetValue(temporary,true);
+            list.GetProperty("SkipFinalIfEnough")!.SetValue(temporary,false);
+            list.GetMethod("AddRecipe")!.Invoke(temporary,[5616u,20]);
+            var row=((System.Collections.IList)list.GetProperty("Recipes")!.GetValue(temporary)!)[0]!;
+            var mode=row.GetType().GetProperty("Options")!;
+            var options=Activator.CreateInstance(mode.PropertyType)!;
+            mode.PropertyType.GetProperty("NQOnly")!.SetValue(options,i==1);
+            mode.SetValue(row,options);
+            row.GetType().GetProperty("IsOriginalRecipe")!.SetValue(row,true);
+            var planType=create.ReturnType;
+            var browser=System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(planType);
+            planType.GetField("_planningSnapshot",flags)!.SetValue(browser,temporary);
+            copy=null;
+            var hook=cross.GetType("CrossSort.VulcanBrowser",true)!;
+            hook.GetMethod("Remember",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[browser]);
+            var before=hook.GetMethod("BeforeQueue",BindingFlags.NonPublic|BindingFlags.Static)!;
+            test((bool)before.Invoke(null,[new object(),null,null])! && copy==null,"Unrelated Vulcan queues pass through");
+            bridge.Invoke(null,[browser,null,null]);
+            test(copy!=null && (uint)copy.GetType().GetProperty("Recipe")!.GetValue(copy)! == 5616u &&
+                (int)copy.GetType().GetProperty("Times")!.GetValue(copy)! == 20 &&
+                (bool)copy.GetType().GetProperty("Quick")!.GetValue(copy)! == (i==1) &&
+                (bool)before.Invoke(null,[browser,null,null])!, "Vulcan browser #5616 keeps 20 crafts exactly once, quick="+(i==1));
+            var snapshot=copy?.GetType().GetProperty("Snapshot")?.GetValue(copy);
+            test(snapshot!=null && !(bool)list.GetProperty("RetainerRestock")!.GetValue(snapshot)! &&
+                !(bool)list.GetProperty("SkipFinalIfEnough")!.GetValue(snapshot)! &&
+                (bool)list.GetProperty("RetainerRestock")!.GetValue(temporary)!,
+                "Vulcan browser keeps the requested crafts regardless of held outputs, suppresses duplicate pickup");
             copy=null;
             start.Invoke(null,[original]);
             test(copy!=null && !ReferenceEquals(copy,original) && (bool)list.GetProperty("RetainerRestock")!.GetValue(original)! &&

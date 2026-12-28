@@ -15,11 +15,12 @@ public sealed partial class Plugin
     }
     private void CheckArtisan()
     {
-        if(!CommandAvailable("/artisan"))
+        if(!settings.LinkArtisan || !CommandAvailable("/artisan"))
         {
             DetachArtisan();artisanFailed=false;artisanIssue="";return;
         }
-        if(artisanFailed)return;
+        if(artisanFailed && FailedInstancePresent(artisanFailure))return;
+        artisanFailed=false;
         if(artisanEntry!=null)
         {
             var context=AssemblyLoadContext.GetLoadContext(artisanEntry.Assembly);
@@ -30,14 +31,10 @@ public sealed partial class Plugin
         var active=AssemblyLoadContext.All.SelectMany(c=>c.Assemblies).Where(a=>!a.IsDynamic &&
             a.GetName().Name==ArtisanEntry.PluginName).ToArray();
         if(active.Length!=1)return;
-        if(active[0].GetName().Version!=ArtisanEntry.Supported)
-        {
-            artisanIssue="当前 Artisan 版本未经验证，保留原生行为。";
-            artisanFailed=true;log.Warning("CrossSort "+artisanIssue);return;
-        }
+        artisanFailure=new(active[0]);
         artisanEntry=new(active[0],o=>QueueNative(artisanEntry,o),e=>FailNative(e,"Artisan"));
         artisanIssue="";
-        log.Information($"CrossSort 已接入 Artisan 原生清单开始事件 {ArtisanEntry.Supported}。");
+        log.Information($"CrossSort 已接入 Artisan 原生清单开始事件 {active[0].GetName().Version}。");
     }
     private NativeStock? ResolveArtisan(NativeList task,StockIndex stock,Func<uint,Formula?> read)
     {
@@ -52,7 +49,7 @@ public sealed partial class Plugin
     }
     private bool GatherForArtisan(NativeList task,StockIndex stock)
     {
-        if(task.Gaps.Count==0 || !CommandAvailable("/gatherbuddy") || !AutoGatherReady())return false;
+        if(!settings.GatherMissing || task.Gaps.Count==0 || !CommandAvailable("/gatherbuddy") || !AutoGatherReady())return false;
         var items=ArtisanStock.GatherTargets(task.Gaps,stock,settings,Gatherable);
         if(items.Count==0)return false;
         // A normal Artisan list remains the sole owner of crafting. Use only

@@ -31,6 +31,7 @@ public sealed partial class Plugin
         task.DirectArtisan=!linked;
         var tree=plan.Calculate(new(LookupStores(),Included),settings);
         CheckKitIngredients(kit,tree);
+        Executor(plan,tree,linked);
         kit.Approval?.Check(tree);
         task.Plan=plan;
         task.Phase=Stage.Pickup;
@@ -46,6 +47,7 @@ public sealed partial class Plugin
         if(linked)
             return ProductionPlan.ParseList(orders,GbrCall("Vulcan.GetPlan",ProductionPlan.ListRequest(orders,false)),
                 (id,crystals)=>data.GetExcelSheet<Recipe>().GetRowOrDefault(id) is {} row?Formula.Read(row,crystals):null);
+        if(settings.CraftEngine==CraftExecutor.Vulcan)throw new InvalidOperationException("指定的 Vulcan 制作接口未就绪。");
         if(orders.Length!=1 || orders[0].Recipe.Id>ushort.MaxValue ||
            !pi.GetIpcSubscriber<ushort,int,object>("Artisan.CraftItem").HasAction || PartnerFlag("Artisan.IsBusy")!=false)
             throw new InvalidOperationException("多配方需要 Vulcan，单配方也可用空闲的 Artisan。");

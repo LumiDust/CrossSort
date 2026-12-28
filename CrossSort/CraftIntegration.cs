@@ -81,7 +81,7 @@ public sealed partial class Plugin
             try
             {
                 if(noteFormula?.Id!=recipe || Partners(true).Block!="") {Notice("请先确认制作和采集插件空闲。");return;}
-                proposal=Propose(new(noteFormula,next.Count));
+                proposal=Propose(new(noteFormula,next.Count),next.Partner==CraftPartner.Prepare);
             }
             catch(Exception e){Notice("无法试算。"+e.Message);return;}
         }
@@ -148,16 +148,18 @@ public sealed partial class Plugin
                 $"{task.Name}   预计缺 {task.Count} 个");
             string label=task.Partner switch
             {
-                CraftPartner.FullRun=>"确认补货、采集并制作",
-                CraftPartner.Prepare=>"确认补货并采集",
+                CraftPartner.FullRun=>settings.GatherMissing?"确认补货、采集并制作":"确认补货并制作",
+                CraftPartner.Prepare=>settings.GatherMissing?"确认补货并采集":"确认取料",
                 CraftPartner.Artisan=>"交给 Artisan 制作",
                 CraftPartner.Vulcan=>"交给 Vulcan 执行",
                 _=>"启动 GatherBuddy 寻路"
             };
             ImGui.TextWrapped(task.Partner switch
             {
-                CraftPartner.FullRun or CraftPartner.Prepare=>proposal?.Summary+"\n从所选雇员和鸟包取料，再由 GatherBuddy 补采缺口。可能传送、消耗金币、换装，临时暂停其他采集清单。不会购买。"+
-                    (task.Partner==CraftPartner.Prepare?"只备原料，不制作。":"材料齐全后自动交给 Artisan，涉及半成品或切换职业时交给 Vulcan。消耗材料和水晶。"),
+                CraftPartner.FullRun or CraftPartner.Prepare=>proposal?.Summary+"\n从所选雇员和鸟包取料。"+
+                    (settings.GatherMissing?"由 GatherBuddy 补采缺口，可能临时暂停其他采集清单。":"自动补采已关闭。")+
+                    "可能传送、消耗金币和换装，不会购买。"+
+                    (task.Partner==CraftPartner.Prepare?"只备原料，不制作。":"材料齐全后按执行器设置制作，消耗材料和水晶。"),
                 CraftPartner.Artisan=>"按当前配方和次数启动制作，消耗背包中的材料和水晶。使用 Artisan 的制作设置。",
                 CraftPartner.Vulcan=>"将整个配方交给 Vulcan，可能触发采集、传送、换装和制作。Vulcan 会按自身设置核算库存，跨仓整理不会同步补货。",
                 _=>"GatherBuddy 会按物品名执行你的采集宏，可能传送、消耗金币或换装。缺口仅作提示，未启用自动采集清单。"
@@ -263,7 +265,7 @@ public sealed partial class Plugin
         ImGui.EndDisabled();
         if(ImGui.BeginPopup("##gather"))
         {
-            if(status.Vulcan && ImGui.MenuItem("按配方取料并批量补采…"))
+            if(status.Vulcan && ImGui.MenuItem(settings.GatherMissing?"按配方取料并批量补采…":"按配方取料…"))
                 RequestOrder(task with{Partner=CraftPartner.Prepare},f.Id);
             ImGui.TextColored(Gold,"可采集的缺料");
             int n=0;

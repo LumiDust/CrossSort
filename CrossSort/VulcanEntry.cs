@@ -1,11 +1,10 @@
 using System.Reflection;
-using System.Runtime.Loader;
 using HarmonyLib;
 
 namespace CrossSort;
 
 // Vulcan v1 IPC can start its own lists, but has no before-start event for native lists.
-// Only the UI's managed entry point is wrapped. Never change GBR files, game methods or IPC runs.
+// Only UI-created plans are held. Never change GBR files, game methods or IPC runs.
 internal sealed class VulcanEntry : IDisposable
 {
     internal const string PluginName="GatherBuddyReborn";
@@ -18,12 +17,15 @@ internal sealed class VulcanEntry : IDisposable
     private readonly Action<object> receive;
     private readonly Action<Exception> failed;
     private object? passing;
+    private readonly VulcanBrowser? browser;
+    internal string BrowserIssue { get; }="";
+    internal bool BrowserReady=>browser!=null;
     internal Assembly Assembly=>start.Module.Assembly;
     internal VulcanEntry(Assembly assembly,Action<object> receive,Action<Exception> failed)
     {
         var identity=assembly.GetName();
-        if(identity.Name!=PluginName || identity.Version!=Supported || current!=null)
-            throw new InvalidOperationException("Vulcan 版本不匹配或已接入。");
+        if(identity.Name!=PluginName || current!=null)
+            throw new InvalidOperationException("Vulcan 插件标识不匹配或已接入。");
         var list=assembly.GetType("GatherBuddy.Crafting.CraftingListDefinition",true)!;
         var window=assembly.GetType("GatherBuddy.Gui.VulcanWindow",true)!;
         start=window.GetMethod("StartCraftingList",BindingFlags.Public|BindingFlags.Static,[list])
@@ -32,9 +34,23 @@ internal sealed class VulcanEntry : IDisposable
             list.GetMethod("CreatePlan",[typeof(bool)])==null || list.GetProperty("ID")?.PropertyType!=typeof(int) ||
             list.GetProperty("RetainerRestock")?.CanWrite!=true || Harmony.GetPatchInfo(start)?.Owners.Contains(Owner)==true)
             throw new InvalidOperationException("Vulcan 清单接口不可用。");
+        var plan=list.GetMethod("CreatePlan",[typeof(bool)])!.ReturnType;
+        var item=assembly.GetType("GatherBuddy.Crafting.CraftingListItem",true)!;
+        var demand=assembly.GetType("GatherBuddy.Crafting.IngredientQualityDemand",true)!;
+        if(list.GetProperty("SkipIfEnough")?.PropertyType!=typeof(bool) ||
+           list.GetProperty("RetainerRestock")?.PropertyType!=typeof(bool) ||
+           plan.GetProperty("Recipes")?.PropertyType!=typeof(List<>).MakeGenericType(item) ||
+           item.GetProperty("RecipeId")?.PropertyType!=typeof(uint) || item.GetProperty("IsOriginalRecipe")?.PropertyType!=typeof(bool) ||
+           plan.GetProperty("Materials")?.PropertyType!=typeof(Dictionary<uint,int>) ||
+           plan.GetProperty("Precrafts")?.PropertyType!=typeof(Dictionary<uint,int>) ||
+           plan.GetProperty("IngredientDemands")?.PropertyType!=typeof(Dictionary<,>).MakeGenericType(typeof(uint),demand) ||
+           new[]{"RequiredHQ","RequiredNQ","PreferHQ","PreferNQ"}.Any(n=>demand.GetProperty(n)?.PropertyType!=typeof(int)))
+            throw new InvalidOperationException("Vulcan 配方、材料或品质字段已变化。");
         this.receive=receive;this.failed=failed;
         harmony.Patch(start,prefix:new HarmonyMethod(prefix));
         current=this;
+        try{browser=new(window,list,harmony,receive,failed);}
+        catch(Exception e){BrowserIssue=e.GetBaseException().Message;}
     }
 
     private static bool Before(object __0)
@@ -44,18 +60,28 @@ internal sealed class VulcanEntry : IDisposable
         try
         {
             if(Value<int>(__0,"ID")<=0)return true; // /vulcan craft uses an ephemeral ID of -1
-            var copy=__0.GetType().GetMethod("CreateRetainerPlanningSnapshot")!.Invoke(__0,null)!;
-            if(ReferenceEquals(copy,__0))throw new InvalidOperationException("无法独立保存本次制作清单。");
-            copy.GetType().GetProperty("RetainerRestock")!.SetValue(copy,false);
-            entry.receive(copy);
+            entry.receive(Copy(__0));
         }
         catch(Exception e){entry.failed(e.GetBaseException());}
         return false;
     }
 
+    internal static object Copy(object source)
+    {
+        var copy=source.GetType().GetMethod("CreateRetainerPlanningSnapshot")!.Invoke(source,null)!;
+        if(ReferenceEquals(copy,source))throw new InvalidOperationException("无法独立保存本次制作清单。");
+        copy.GetType().GetProperty("RetainerRestock")!.SetValue(copy,false);
+        return copy;
+    }
     internal void Continue(object snapshot)
     {
         if(current!=this || passing!=null)throw new InvalidOperationException("原 Vulcan 实例已失效。");
+        if(snapshot is VulcanBrowser.Order order)
+        {
+            if(browser==null)throw new InvalidOperationException("配方页连接已断开。");
+            browser.Continue(order);
+            return;
+        }
         passing=snapshot;
         try { start.Invoke(null,[snapshot]); }
         finally { passing=null; }
@@ -67,6 +93,7 @@ internal sealed class VulcanEntry : IDisposable
     {
         if(current!=this)return;
         current=null;
-        harmony.Unpatch(start,prefix);
+        try{browser?.Dispose();}
+        finally{harmony.Unpatch(start,prefix);}
     }
 }

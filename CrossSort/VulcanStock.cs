@@ -2,8 +2,15 @@ using System.Collections;
 
 namespace CrossSort;
 
+public enum CraftExecutor { Auto, Artisan, Vulcan }
+
 public sealed partial class Options
 {
+    public bool LinkVulcan {get;set;}=true;
+    public bool LinkArtisan {get;set;}=true;
+    public bool PickupPrecrafts {get;set;}=true;
+    public bool GatherMissing {get;set;}=true;
+    public CraftExecutor CraftEngine {get;set;}
     public bool ReviewProcurement {get;set;}
 }
 
@@ -44,7 +51,7 @@ internal sealed record NativeStock(Formula? First,Dictionary<uint,int> Raw,Dicti
         return new(first,raw,parts,mix,formulas);
     }
 
-    internal bool NeedsInventory(StockIndex bag,Options settings)=>Parts.Concat(Raw)
+    internal bool NeedsInventory(StockIndex bag,Options settings)=>(settings.PickupPrecrafts?Parts.Concat(Raw):Raw)
         .Any(p=>p.Key>19 && settings.CanRefill(p.Key) &&
             Restock.Count(bag,settings,p.Key,p.Value,Mix?[p.Key]).Short>0);
 
@@ -57,12 +64,24 @@ internal sealed record NativeStock(Formula? First,Dictionary<uint,int> Raw,Dicti
         return tree;
     }
 
+    internal Dictionary<uint,int> MissingRaw(StockIndex bag,Options settings)
+    {
+        Dictionary<uint,int> result=new();
+        foreach(var (id,n) in Raw)
+        {
+            if(id<=19)continue;
+            var need=Restock.Count(bag,settings,id,n,Mix?.GetValueOrDefault(id));
+            if(need.Short+need.Take>0)result[id]=need.Short+need.Take;
+        }
+        return result;
+    }
+
     internal RecipeBatch? Next(StockIndex stock,Options settings)
     {
         if(First==null)return null;
         Dictionary<uint,int> Available(Dictionary<uint,int> input)=>input.Where(p=>p.Key>19 &&
             Restock.Count(stock,settings,p.Key,p.Value,Mix?[p.Key]).Take>0).ToDictionary();
-        var needs=Available(Parts);
+        var needs=settings.PickupPrecrafts?Available(Parts):new();
         if(needs.Count>0)
         {
             // If we can take a finished intermediate, wait for the caller to recalculate

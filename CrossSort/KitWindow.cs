@@ -165,8 +165,8 @@ public sealed partial class Plugin
         if(ImGui.IsItemHovered())ImGui.SetTooltip("仅限启用清单中的物品。与常用数量、库存上限、当前备料需求取较高值，雇员铃快捷操作同步生效。");
         bool craft=settings.KitAutoCraft;
         Flow("不足时自动采集制作");
-        if(ImGui.Checkbox("不足时自动采集制作",ref craft)){settings.KitAutoCraft=craft;SavePreferences();}
-        if(ImGui.IsItemHovered())ImGui.SetTooltip("先取成品，再取原料。GatherBuddy 补采，Vulcan 执行清单，当前职业单配方优先 Artisan。\n可能传送、切换职业并消耗材料和水晶。品质以实际产出为准。雇员铃快捷操作同步生效。");
+        if(ImGui.Checkbox(settings.GatherMissing?"不足时自动采集制作":"不足时自动制作",ref craft)){settings.KitAutoCraft=craft;SavePreferences();}
+        if(ImGui.IsItemHovered())ImGui.SetTooltip($"先取成品，再取原料。制作 · {ExecutorLabel}，补采 · {(settings.GatherMissing?"GatherBuddy":"关闭")}。\n可在设置的「制作备料」修改。可能传送、切换职业并消耗材料和水晶，品质以实收为准。");
         kitIndex=Math.Clamp(kitIndex,-1,kits.Count-1);
         var panes=Panes(175,245,520,0.24f);
         if(Panel("##kits",panes.Width,panes.Height))

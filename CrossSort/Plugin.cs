@@ -240,7 +240,7 @@ public sealed partial class Plugin : IDalamudPlugin
         ResetMergeSelection();
         gearSelected=0;gearRows=[];gearSnapshot=null;
         ResetNotebook();
-        native=null;production=null;proposal=null;productionResult="";probeLinks=!example;
+        native=null;production=null;proposal=null;productionResult="";probeLinks=!example;nextNativeProbe=0;
         demo=example; stores.Clear(); roster.Clear(); rosterVerified=false; manual.Clear();ClearDeposits();bagList=BagList.Favorites;onlyHandy=false;favoriteFilter="";manualStatus="";previewStores.Clear(); displayOrders.Clear();orderState.Clear();
         movingGroup=0;search=favoriteFilter=groupFilter="";changesOnly=false;sortDialog=false;
         selected.Clear();bagSelection.Clear();dropItems=[];editingDeposits=[];editRequested=false;collapseSlot=-1;

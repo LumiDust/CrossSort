@@ -19,7 +19,7 @@ internal sealed record ArtisanStock(Dictionary<uint,int> Required,Dictionary<uin
                 throw new InvalidOperationException($"材料 #{id} 含保护或限定品质，无法按 Artisan 总量补货。");
             required[id]=checked(held+n);
         }
-        if(skip && !rawOnly && gaps.Count>0)
+        if(settings.PickupPrecrafts && skip && !rawOnly && gaps.Count>0)
         {
             var list=rows.ToArray();
             Dictionary<uint,int> used=new();
@@ -48,7 +48,7 @@ internal sealed record ArtisanStock(Dictionary<uint,int> Required,Dictionary<uin
         Dictionary<uint,int> targets=new();
         foreach(var (id,n) in gaps)
         {
-            if(id<=19 || n<=0 || settings.Rules.GetValueOrDefault(id)?.Quality==Quality.HqOnly || !gatherable(id))continue;
+            if(!settings.GatherMissing || !settings.CanRefill(id) || id<=19 || n<=0 || settings.Rules.GetValueOrDefault(id)?.Quality==Quality.HqOnly || !gatherable(id))continue;
             var held=stock.Find(id).Where(x=>x.Store.Key=="bag").Sum(x=>x.Item.Count);
             targets.Add(id,checked(held+n));
         }

@@ -150,7 +150,8 @@ internal sealed class SupplyTree
                 }
                 var rule=options.Rules.GetValueOrDefault(id);
                 int available=stock.Stock(id,rule);
-                int take=Math.Min(need,!options.CanRefill(id)?stock.Stock(id,rule,true):available);
+                bool bagOnly=!options.CanRefill(id) || forcedCrafts!=null && !options.PickupPrecrafts;
+                int take=Math.Min(need,bagOnly?stock.Stock(id,rule,true):available);
                 if(take>0)tree.Needs[id]=take;
                 int goal=targets.GetValueOrDefault(id)?.Amount??0;
                 int missing=checked(need-take+Math.Max(0,goal-(available-take)));

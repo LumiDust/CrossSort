@@ -22,8 +22,8 @@ internal sealed class ArtisanEntry : IDisposable
     internal Assembly Assembly=>start.Module.Assembly;
     internal ArtisanEntry(Assembly assembly,Action<object> receive,Action<Exception> failed)
     {
-        if(assembly.GetName().Name!=PluginName || assembly.GetName().Version!=Supported || current!=null)
-            throw new InvalidOperationException("Artisan 版本不匹配或已接入。");
+        if(assembly.GetName().Name!=PluginName || current!=null)
+            throw new InvalidOperationException("Artisan 插件标识不匹配或已接入。");
         var list=assembly.GetType("Artisan.CraftingLists.NewCraftingList",true)!;
         start=assembly.GetType("Artisan.UI.ListPreflightWindow",true)!.GetMethod("Start",Static,[list,typeof(bool)])
             ??throw new MissingMethodException("Artisan.ListPreflightWindow.Start");
@@ -35,6 +35,18 @@ internal sealed class ArtisanEntry : IDisposable
             throw new InvalidOperationException("Artisan 清单启动接口的返回类型已改变。");
         if(examine.ReturnType.GetProperty("Gaps")==null)
             throw new InvalidOperationException("Artisan 清单预检结果缺少材料缺口字段 Gaps。");
+        var row=assembly.GetType("Artisan.CraftingLists.ListItem",true)!;
+        var opt=row.GetProperty("ListItemOptions")?.PropertyType;
+        var gap=examine.ReturnType.GetProperty("Gaps")!.PropertyType.GetGenericArguments().SingleOrDefault();
+        if(list.GetProperty("ID")?.PropertyType!=typeof(int) || list.GetProperty("SkipIfEnough")?.PropertyType!=typeof(bool) ||
+           list.GetField("SkipLiteral")?.FieldType!=typeof(bool) || list.GetField("OnlyRestockNonCrafted")?.FieldType!=typeof(bool) ||
+           !typeof(IEnumerable<uint>).IsAssignableFrom(list.GetProperty("SuppliedItems")?.PropertyType) ||
+           list.GetProperty("Recipes")?.PropertyType!=typeof(List<>).MakeGenericType(row) ||
+           row.GetProperty("ID")?.PropertyType!=typeof(uint) || row.GetProperty("Quantity")?.PropertyType!=typeof(int) ||
+           opt?.GetProperty("Skipping")?.PropertyType!=typeof(bool) || opt.GetProperty("NQOnly")?.PropertyType!=typeof(bool) ||
+           gap?.GetProperty("Short")?.PropertyType!=typeof(int) ||
+           gap.GetProperty("Item")?.PropertyType.GetProperty("RowId")?.PropertyType!=typeof(uint))
+            throw new InvalidOperationException("Artisan 清单选项或缺料数据结构已变化。");
         if(Harmony.GetPatchInfo(start)?.Owners.Contains(Owner)==true)
             throw new InvalidOperationException("已有 CrossSort 接入 Artisan 清单。请检查是否同时加载了正式版和开发版。");
         this.receive=receive;this.failed=failed;

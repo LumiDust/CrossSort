@@ -367,6 +367,8 @@ if(args.Length==1)
     var repairAction=sheets.GetExcelSheet<Lumina.Excel.Sheets.GeneralAction>()!.Single(a=>a.Name.ToString()=="修理");
     Test(repairAction.RowId==6,"CN repair window action "+repairAction.RowId);
     var recipes=Formula.Index(sheets.GetExcelSheet<Lumina.Excel.Sheets.Recipe>()!);
+    SupplyTests.BrowserPickup(recipes.Values.SelectMany(x=>x).Single(f=>f.Id==5616),
+        id=>items.GetRow(id).Name.ToString(),Test);
     var pepper=recipes.Values.SelectMany(x=>x).First(x=>items.GetRow(x.Product).Name.ToString()=="酿柿子椒");
     var gatherable=sheets.GetExcelSheet<Lumina.Excel.Sheets.GatheringItem>()!.Select(x=>x.Item.RowId).ToHashSet();
     var fishable=sheets.GetExcelSheet<Lumina.Excel.Sheets.FishParameter>()!.Select(x=>x.Item.RowId).ToHashSet();

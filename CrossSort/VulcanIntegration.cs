@@ -13,7 +13,8 @@ public sealed partial class Plugin
     {
         internal readonly IDisposable Entry=entry;
         internal bool Artisan=>Entry is ArtisanEntry;
-        internal string Partner=>Artisan?"Artisan":"Vulcan";
+        internal string Partner=>Artisan?"Artisan":Snapshot is VulcanBrowser.Order b?
+            $"Vulcan 配方页 {(b.Quick?"简易":"普通")} #{b.Recipe} ×{b.Times}":"Vulcan";
         internal RemoteRun? Gathering;
         internal bool Gathered;
         internal Dictionary<uint,int> Gaps=new();
@@ -37,7 +38,12 @@ public sealed partial class Plugin
     private VulcanEntry? vulcanEntry;
     private NativeList? native;
     private long nextNativeProbe;
-    private bool vulcanFailed;
+    private bool vulcanFailed,gatherApiReady;
+    private string vulcanIssue="";
+    private WeakReference<Assembly>? vulcanFailure,artisanFailure;
+    private static bool FailedInstancePresent(WeakReference<Assembly>? reference)=>
+        reference!=null && reference.TryGetTarget(out var instance) &&
+        AssemblyLoadContext.GetLoadContext(instance) is {} context && AssemblyLoadContext.All.Contains(context);
     private static Assembly? ResolveHarmony(AssemblyLoadContext _,AssemblyName name)
     {
         if(name.Name!="0Harmony")return null;
@@ -66,11 +72,12 @@ public sealed partial class Plugin
     }
     private void CheckVulcan()
     {
-        if(!CommandAvailable("/vulcan"))
+        if(!settings.LinkVulcan || !CommandAvailable("/vulcan"))
         {
-            DetachVulcan();vulcanFailed=false;return;
+            DetachVulcan();vulcanFailed=false;vulcanIssue="";return;
         }
-        if(vulcanFailed)return;
+        if(vulcanFailed && FailedInstancePresent(vulcanFailure))return;
+        vulcanFailed=false;
         if(vulcanEntry!=null)
         {
             var context=AssemblyLoadContext.GetLoadContext(vulcanEntry.Assembly);
@@ -78,20 +85,13 @@ public sealed partial class Plugin
             DetachVulcan();
         }
         var active=AssemblyLoadContext.All.SelectMany(c=>c.Assemblies).Where(a=>!a.IsDynamic &&
-            a.GetName().Name==VulcanEntry.PluginName && a.GetName().Version==VulcanEntry.Supported).ToArray();
-        if(active.Length!=1)
-        {
-            DetachVulcan();
-            if(active.Length==0 && pi.InstalledPlugins.Any(p=>p.InternalName==VulcanEntry.PluginName && p.IsLoaded &&
-                p.Version!=VulcanEntry.Supported))
-            {
-                vulcanFailed=true;log.Warning("CrossSort 当前 Vulcan 版本未经验证，保留原生行为。");
-            }
-            return;
-        }
-        if(!GbrIdle())return;
+            a.GetName().Name==VulcanEntry.PluginName).ToArray();
+        if(active.Length!=1 || !GbrIdle())return;
+        vulcanFailure=new(active[0]);
         vulcanEntry=new(active[0],o=>QueueNative(vulcanEntry,o),e=>FailNative(e,"Vulcan"));
-        log.Information($"CrossSort 已接入 Vulcan 原生清单开始事件 {VulcanEntry.Supported}。");
+        vulcanIssue=vulcanEntry.BrowserIssue;
+        log.Information($"CrossSort 已接入 Vulcan 原生清单开始事件 {active[0].GetName().Version}，配方页={vulcanEntry.BrowserReady}。");
+        if(!vulcanEntry.BrowserReady)log.Warning("CrossSort 配方页保留原生行为。"+vulcanIssue);
     }
     private void QueueNative(IDisposable? entry,object snapshot)
     {
@@ -125,10 +125,12 @@ public sealed partial class Plugin
         if(now>=nextNativeProbe)
         {
             nextNativeProbe=now+2000;
+            try{gatherApiReady=CommandAvailable("/gatherbuddy") && AutoGatherReady();}
+            catch{gatherApiReady=false;} // The partner can reload between IPC probes.
             try { CheckVulcan(); }
             catch(Exception e)
             {
-                vulcanFailed=true;DetachVulcan();
+                vulcanFailed=true;vulcanIssue=e.GetBaseException().Message;DetachVulcan();
                 log.Warning(e,"CrossSort 未接入 Vulcan。保留原生清单行为。");
             }
             try { CheckArtisan(); }
@@ -179,7 +181,7 @@ public sealed partial class Plugin
             Remember("bag","背包",slots);
             var stock=new StockIndex(LookupStores(),Included);
             Formula? ReadRow(uint id)=>data.GetExcelSheet<Recipe>().GetRowOrDefault(id) is {} r?Formula.Read(r):null;
-            var plan=t.Artisan?ResolveArtisan(t,stock,ReadRow):NativeStock.ResolveVulcan(t.Snapshot,ReadRow);
+            var plan=t.Artisan?ResolveArtisan(t,stock,ReadRow):NativeStock.ResolveVulcan(t.Snapshot is VulcanBrowser.Order b?b.Snapshot:t.Snapshot,ReadRow);
             if(plan==null){HandBack(t);return;}
             if(plan.First==null){StopNative("当前清单没有需要制作的配方。");return;}
             if(!t.Gathered && !t.CheckedScope && (MissingScope || requiresRead) &&
@@ -206,6 +208,18 @@ public sealed partial class Plugin
                     t.Shopping=(raw,stock);
                     t.Deadline=now+120000;
                     return;
+                }
+            }
+            if(!t.Artisan)
+            {
+                var missing=plan.MissingRaw(new([stores["bag"]],_=>true),settings);
+                if(missing.Count!=0 && !settings.GatherMissing){StopNative("已关闭自动补采，仍缺 "+Describe(missing));return;}
+                if(t.Snapshot is VulcanBrowser.Order && t.Passes==0)
+                {
+                    string note=missing.Count==0?"背包材料已齐，无需取料。":
+                        $"所选仓库没有可取的材料，仍缺 {missing.Count} 种，交回 Vulcan。";
+                    log.Information($"CrossSort {t.Partner} {note}");
+                    toasts.ShowNormal(note);
                 }
             }
             if(t.Artisan && !t.Gathered && GatherForArtisan(t,stock))return;

@@ -145,11 +145,19 @@ internal sealed record ProductionPlan(RecipeBatch Batch,Dictionary<uint,List<For
             if(held!=d.Bag)
                 throw new InvalidOperationException($"材料 #{id} 有保护或品质限制，外部插件无法区分。");
             if(d.Short<=0)continue;
-            if(settings.CanRefill(id) && settings.Rules.GetValueOrDefault(id)?.Quality!=Quality.HqOnly && canGather(id))
+            if(settings.GatherMissing && settings.CanRefill(id) && settings.Rules.GetValueOrDefault(id)?.Quality!=Quality.HqOnly && canGather(id))
                 gather[id]=checked(held+d.Short);
             else missing[id]=d.Short;
         }
         return (gather,missing);
+    }
+
+    internal static CraftExecutor Choose(CraftExecutor mode,bool artisan,bool vulcan)
+    {
+        if(mode!=CraftExecutor.Vulcan && artisan)return CraftExecutor.Artisan;
+        if(mode!=CraftExecutor.Artisan && vulcan)return CraftExecutor.Vulcan;
+        throw new InvalidOperationException(mode==CraftExecutor.Vulcan?"指定的 Vulcan 制作接口未就绪。":
+            "需要空闲的 Artisan、当前职业且只执行一个配方。多配方请改用自动或 Vulcan。");
     }
 
     internal static bool MayGather(bool prepareOnly,bool alreadyGathered,int targets,int blocked)=>

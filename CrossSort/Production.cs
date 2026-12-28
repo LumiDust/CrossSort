@@ -44,30 +44,44 @@ public sealed partial class Plugin
     private string GbrCall(string channel,string arg)=>pi.GetIpcSubscriber<string,string>(Gbr+channel).InvokeFunc(arg);
     private bool Gatherable(uint id)=>pi.GetIpcSubscriber<uint,bool>(Gbr+"AutoGather.CanGather").InvokeFunc(id);
     private bool GbrIdle()=>PartnerFlag(Gbr+"Automation.IsBusy")==false;
-    private bool ApiReady()=>AutoGatherReady() &&
+    private bool AutomationV1()
+    {
+        var version=pi.GetIpcSubscriber<int>(Gbr+"Automation.ApiVersion");
+        return version.HasFunction && version.InvokeFunc()==1;
+    }
+    private bool ApiReady()=>AutomationV1() && pi.GetIpcSubscriber<string>(Gbr+"Vulcan.GetStatus").HasFunction &&
         new[]{"Vulcan.GetPlan","Vulcan.StartList","Vulcan.GetResult"}.All(key=>pi.GetIpcSubscriber<string,string>(Gbr+key).HasFunction);
     private bool AutoGatherReady()
     {
-        var version=pi.GetIpcSubscriber<int>(Gbr+"Automation.ApiVersion");
-        return version.HasFunction && version.InvokeFunc()==1 &&
+        return AutomationV1() &&
             pi.GetIpcSubscriber<string>(Gbr+"AutoGather.GetRunStatus").HasFunction &&
             new[]{"AutoGather.StartList","AutoGather.GetResult"}
                 .All(key=>pi.GetIpcSubscriber<string,string>(Gbr+key).HasFunction) &&
             pi.GetIpcSubscriber<uint,bool>(Gbr+"AutoGather.CanGather").HasFunction;
     }
-    private Proposal Propose(RecipeBatch batch)
+    private CraftExecutor Executor(ProductionPlan plan,SupplyTree tree,bool vulcan)
+    {
+        var f=plan.Batch.Recipe;
+        bool artisan=plan.Finals.Length==1 && tree.Crafts.Count(p=>p.Value>0)==1 && f.Id<=ushort.MaxValue &&
+            player.ClassJob.RowId==data.GetExcelSheet<Recipe>().GetRow(f.Id).CraftType.RowId+8 &&
+            pi.GetIpcSubscriber<ushort,int,object>("Artisan.CraftItem").HasAction && PartnerFlag("Artisan.IsBusy")==false;
+        return ProductionPlan.Choose(settings.CraftEngine,artisan,vulcan);
+    }
+    private Proposal Propose(RecipeBatch batch,bool prepare)
     {
         if(!ApiReady() || !GbrIdle())throw new InvalidOperationException("GatherBuddy 自动化接口未就绪。");
         CurrentNeeds(batch.Recipe,true);
         var plan=ProductionPlan.Parse(batch,GbrCall("Vulcan.GetPlan",ProductionPlan.Request(batch,false)),
             (id,crystals)=>data.GetExcelSheet<Recipe>().GetRowOrDefault(id) is {} row?Formula.Read(row,crystals):null);
         var tree=plan.Calculate(noteIndex,settings);
-        var (gather,missing)=ProductionPlan.Split(tree,noteIndex,settings,Gatherable);
+        bool ready=settings.GatherMissing && AutoGatherReady();
+        var (gather,missing)=ProductionPlan.Split(tree,noteIndex,settings,id=>ready && Gatherable(id));
         foreach(var (id,n) in plan.CrystalCost(tree))
             if(crystalBag.GetValueOrDefault(id)<n)missing[id]=n-crystalBag.GetValueOrDefault(id);
         int take=tree.Needs.Count(p=>Restock.Count(noteIndex,settings,p.Key,p.Value).Take>0);
         string summary=$"预计取料 {take} 种，补采 {gather.Count} 种，制作半成品 {tree.Crafts.Values.Count(n=>n>0)-1} 种。";
         if(MissingScope || requiresRead)summary+=" 库存未读全。";
+        if(!prepare)summary+=" 制作执行器 · "+Executor(plan,tree,true)+"。";
         if(missing.Count!=0)summary+=" 预计还缺 "+Describe(missing)+"。仅备料时可补采部分原料，完整制作会先检查缺口。";
         return new(plan,summary);
     }
@@ -78,6 +92,7 @@ public sealed partial class Plugin
         var batch=choice.Plan.Batch;
         CurrentNeeds(batch.Recipe,true);
         var tree=choice.Plan.Calculate(noteIndex,settings);
+        if(!prepare)Executor(choice.Plan,tree,true);
         var task=production=new(choice.Plan,prepare,character,client.TerritoryType);
         productionResult="";proposal=null;
         var needs=tree.Needs;
@@ -220,7 +235,7 @@ public sealed partial class Plugin
         }
         string request=ProductionPlan.ListRequest(plan.Finals,true);
         if(!task.DirectArtisan)plan.CheckExecutionPlan(tree,GbrCall("Vulcan.GetPlan",request));
-        bool canGather=!task.DirectArtisan || AutoGatherReady() && GbrIdle();
+        bool canGather=settings.GatherMissing && AutoGatherReady() && GbrIdle();
         var (gather,missing)=ProductionPlan.Split(tree,stock,settings,id=>canGather && Gatherable(id));
         if(!task.PrepareOnly)
         {
@@ -230,6 +245,7 @@ public sealed partial class Plugin
             foreach(var (id,n) in crystals.Where(x=>x.Value>0))missing[id]=n;
         }
         task.Kit?.Approval?.Check(tree,gather,stock);
+        var executor=task.PrepareOnly?CraftExecutor.Auto:Executor(plan,tree,!task.DirectArtisan);
         if(ProductionPlan.MayGather(task.PrepareOnly,task.Gathered,gather.Count,missing.Count))
         {
             StartRemote(task,true,ProductionPlan.GatherRequest(gather));
@@ -241,9 +257,7 @@ public sealed partial class Plugin
         if(missing.Count>0){EndProduction("仍缺 "+Describe(missing)+"，未启动制作。");return;}
         if(task.PrepareOnly){EndProduction("已核对背包，原料已齐。");return;}
         var craft=pi.GetIpcSubscriber<ushort,int,object>("Artisan.CraftItem");
-        var job=data.GetExcelSheet<Recipe>().GetRow(f.Id).CraftType.RowId+8;
-        if(tree.Crafts.Count(p=>p.Value>0)==1 && f.Id<=ushort.MaxValue && player.ClassJob.RowId==job &&
-            craft.HasAction && PartnerFlag("Artisan.IsBusy")==false)
+        if(executor==CraftExecutor.Artisan)
         {
             task.Baseline=ProductCount(slots,f.Product);
             task.Phase=Stage.Artisan;task.Deadline=now+20000;task.Status="已交给 Artisan，等待制作结果。";
@@ -276,6 +290,7 @@ public sealed partial class Plugin
     }
     private void StartRemote(RemoteRun task,bool gather,string request)
     {
+        if(gather && !settings.GatherMissing)throw new InvalidOperationException("自动补采已关闭。");
         string channel=gather?"AutoGather":"Vulcan";
         var reply=ProductionPlan.Reply(GbrCall(channel+".StartList",request));
         string? id=reply.GetProperty("runId").GetString();

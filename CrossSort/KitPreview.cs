@@ -92,12 +92,13 @@ public sealed partial class Plugin
             if(skipped.Count!=0)preview.Block=string.Join("、",skipped.Take(4).Select(p=>Name(p.Key)+" · "+p.Value));
             if(orders.Length==0)return preview;
             ProductionPlan recipePlan;
+            bool linked=false,resolved=false;
             try
             {
                 if(Partners(true).Block is {Length:>0} reason)throw new InvalidOperationException(reason);
-                bool linked=ApiReady();
+                linked=ApiReady();
                 recipePlan=ResolveKitPlan(orders,linked);
-                preview.Engine=linked?"Vulcan / Artisan":"Artisan";
+                resolved=true;
             }
             catch(Exception e)
             {
@@ -116,13 +117,18 @@ public sealed partial class Plugin
             var all=new StockIndex(scope,_=>true);
             var materials=recipePlan.Calculate(all,settings);
             CheckKitIngredients(batch,materials);
+            if(resolved)
+            {
+                try{preview.Engine=Executor(recipePlan,materials,linked).ToString();}
+                catch(InvalidOperationException e){preview.Engine="无可用执行器";preview.Block=e.Message;}
+            }
             foreach(var (id,times) in materials.Crafts.Where(p=>p.Value>0))
                 approval.Crafts[materials.Formulas[id].Id]=times;
             preview.Cost=MaterialEstimate.Read(materials,all,settings,Price).Summary(true);
             scope=StageStock(materials,true);
             preview.MaterialsFree=scope[0].Slots.Count(x=>x==null);
             var remaining=new StockIndex([scope[0]],_=>true);
-            bool gatherReady=AutoGatherReady() && GbrIdle();
+            bool gatherReady=settings.GatherMissing && AutoGatherReady() && GbrIdle();
             var (gather,missing)=ProductionPlan.Split(materials,remaining,settings,id=>gatherReady && Gatherable(id));
             foreach(var (id,count) in gather)
             {
@@ -189,7 +195,7 @@ public sealed partial class Plugin
         Same();ImGui.BeginDisabled(!settings.KitAutoCraft || !p.CanCraft);
         bool craft=Primary("补齐并制作");ImGui.EndDisabled();
         if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            ImGui.SetTooltip(!settings.KitAutoCraft?"返回清单勾选「不足时自动采集制作」。":"可能消耗材料、水晶及传送费用。");
+            ImGui.SetTooltip(!settings.KitAutoCraft?"返回清单启用不足时自动制作。":"可能消耗材料、水晶及传送费用。");
         if(!pickup && !craft)return;
         if(Running || sortDialog || demo || native!=null || production!=null || order!=null ||
            ipcRequest?.Active==true || character!=p.Owner || client.TerritoryType!=p.Zone ||
