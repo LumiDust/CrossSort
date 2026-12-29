@@ -222,6 +222,14 @@ internal static class KitTests
             test(Visible(both)=="\n\n[跨仓整理]（未读全）\n　已读 5　NQ 2　HQ 3\n　背包 2　鸟包 3" &&
                 StockHints.Section([],0,true,StockHintMode.Owned).Length==0,
                 "Inline hint distinguishes partial totals and mixed quality");
+            var collection=new StockHints.Collection(2,true,true);
+            test(Visible(StockHints.Section([],0,false,StockHintMode.Owned,collection))==
+                "\n\n[跨仓整理]（含缓存）\n　投影台 2　收藏柜已收录" &&
+                StockHints.Section([],0,false,StockHintMode.Off,collection).Length==0,
+                "Gallery inline hints respect display modes and omit fake zero stock");
+            test(Visible(StockHints.Section([new("背包",2),new("鸟包",3)],3,false,StockHintMode.Always,collection))==
+                "\n\n[跨仓整理]（含缓存）\n　合计 5　NQ 2　HQ 3\n　背包 2　鸟包 3\n　投影台 2　收藏柜已收录",
+                "Gallery inline collection line remains outside warehouse totals");
             var many=StockHints.Section([new("第一名雇员",999),new("第二名雇员",999),new("第三名雇员",999)],0,false,StockHintMode.Always);
             test(Visible(many).Contains("\n　第三名雇员 999"),"Inline hint wraps between locations");
             byte[] tail="\n[其他插件] 交易记录"u8.ToArray();

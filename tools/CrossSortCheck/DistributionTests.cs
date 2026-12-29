@@ -513,6 +513,7 @@ internal static class DistributionTests
                 return x with{Group=rules.Classify(f,x.Hq),Limit=f.Limit};
             })).ToList();
             scope.Insert(0,new("bag","bag",new Stack?[140],default));
+            GalleryTests.Profile(test,Path.Combine(Path.GetDirectoryName(file)!,"CrossSort"),owner,scope);
             StockAdviceTests.Profile(test,Path.Combine(Path.GetDirectoryName(file)!,"CrossSort","History",owner+".json"),owner,rules,scope,facts);
             var relics=scope.SelectMany(s=>s.Slots.OfType<Stack>()).Where(x=>RelicWeapons.Branch(facts(x.Id).Sub)!=null).ToArray();
             Console.WriteLine($"Cached relic slots {relics.Length}, locked {relics.Count(x=>x.Locked)}: "+

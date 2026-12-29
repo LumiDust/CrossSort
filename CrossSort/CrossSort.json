@@ -3,8 +3,8 @@
   "Name": "跨仓整理",
   "InternalName": "CrossSort",
   "Punchline": "整理背包、雇员、鸟包和兵装库，按清单补货，查看库存估值与制作成本。",
-  "Description": "输入 /crosssort 打开，/crosssort stop 停止。支持背包整理、跨仓分配、按需合堆和快捷取货。兵装库需单独确认，默认只排内部顺序。可查看库存估值、制作备料和装备箱用途，按清单补货。基础整理无需额外插件，库存与规则按角色保存在本机。请在执行前核对物品、目标仓库和费用。已执行的操作不会自动撤回。",
-  "AssemblyVersion": "1.7.0.0",
+  "Description": "输入 /crosssort 打开，/crosssort stop 停止。支持背包整理、跨仓分配、按需合堆和快捷取货。兵装库需单独确认，默认只排内部顺序。可在收藏图鉴查看武器进度、投影台与收藏柜记录。可查看库存估值、制作备料和装备箱用途，按清单补货。基础整理无需额外插件，库存与规则按角色保存在本机。请在执行前核对物品、目标仓库和费用。已执行的操作不会自动撤回。",
+  "AssemblyVersion": "1.8.0.0",
   "ApplicableVersion": "any",
   "DalamudApiLevel": 15,
   "Tags": [
@@ -14,7 +14,7 @@
   ],
   "RepoUrl": "https://github.com/LumiDust/CrossSort",
   "IconUrl": "https://raw.githubusercontent.com/LumiDust/CrossSort/main/CrossSort/images/icon.png?v=4",
-  "Changelog": "1.7.0 本地测试版\n• 物资清单新增组合、出发试算和按本次取货余量归还。\n• 兵装库中断后可核对待存装备。",
+  "Changelog": "1.8.0 本地测试版\n• 收藏图鉴按系列与职业统计战斗肝武、零式武器、绝武和生产采集工具。\n• 记录投影台与收藏柜，查找时区分装备位置、缓存与可取库存。",
   "IsHide": false,
   "IsTestingExclusive": false
 }

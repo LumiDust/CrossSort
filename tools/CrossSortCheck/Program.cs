@@ -29,6 +29,8 @@ KitTests.Run(Test);
 TripTests.Run(Test);
 MarketTests.Run(Test);
 JournalTests.Run(Test);
+DresserTests.Run(Test);
+GalleryTests.Run(Test);
 StockAdviceTests.Run(Test);
 CapacityTests.Run(Test);
 StockIpcTests.Run(Test);
@@ -435,6 +437,7 @@ if(args.Length==1)
         ()=>sheets.GetExcelSheet<Lumina.Excel.Sheets.Recipe>()!,()=>sheets.GetExcelSheet<Lumina.Excel.Sheets.SpecialShop>()!,
         e=>throw e);
     ItemFacts Facts(uint id)=>liveRules.Read(items.GetRow(id),masks);
+    WeaponCatalogTests.Run(items,Facts,Test);
     {
         ItemFacts New(uint id)=>liveRules.Read(items.GetRow(id),[]);
         PresetTests.ClassTree(Test,Facts,New);

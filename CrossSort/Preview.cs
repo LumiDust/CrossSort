@@ -108,7 +108,7 @@ public sealed partial class Plugin
         ImGui.GetWindowDrawList().AddLine(line-new Vector2(3*Scale,0),line+new Vector2(-3*Scale,ImGui.GetContentRegionAvail().Y),ImGui.GetColorU32(Rgb(colors.Edge)));
         ImGui.SetCursorPosX(ImGui.GetCursorPosX()+5*Scale);
         int active=section;
-        bool footer=section!=SettingsPage && section!=3 && section!=ArmoryPage && !(EquipmentPage && ReviewingGear);
+        bool footer=section!=SettingsPage && section!=3 && section!=ArmoryPage && section!=GalleryPage && !(EquipmentPage && ReviewingGear);
         float body=footer?Math.Max(100*Scale,ImGui.GetContentRegionAvail().Y-ImGui.GetFrameHeight()-18*Scale):0;
         ImGui.BeginGroup();
         ImGui.PushStyleColor(ImGuiCol.ChildBg,Rgb(colors.Base));
@@ -235,6 +235,8 @@ public sealed partial class Plugin
             if(Button("解除临时保护")){sessionLocks.Clear();InvalidateSnapshots();return;}
             Same();ImGui.TextWrapped("临时保护    "+string.Join("、",sessionLocks.Select(Name)));
         }
+        if(section is GalleryPage or 6 && !demo && !GalleryReady){Hint("正在切换区域，稍后重新核对库存。");return;}
+        if(section==GalleryPage){DrawGallery();return;}
         if(section==ArmoryPage){DrawArmory();return;}
         if(EquipmentPage || section==SpacePage)
         {

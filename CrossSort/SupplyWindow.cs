@@ -106,6 +106,7 @@ public sealed partial class Plugin
     }
     private void SupplyWindow()
     {
+        var collection=GalleryInventory();
         ImGui.SetNextItemWidth(246*Scale);
         if(ImGui.InputTextWithHint("##stock","搜全部已读库存和配方 · 物品名或 ID",ref stockQuery,80))
         {
@@ -126,17 +127,17 @@ public sealed partial class Plugin
         if(ImGui.IsItemHovered())ImGui.SetTooltip("前往存放偏好，管理背包常用和清单。");
         SupplyStatus();
         var panes=Panes(265,450,490,0.34f);
-        if(Panel("##supplyItems",panes.Width,panes.Height))StockResults();
+        if(Panel("##supplyItems",panes.Width,panes.Height))StockResults(collection);
         EndPanel();if(!panes.Stacked)Same();
         if(Panel("##supplyDetail",0,panes.Detail))
         {
             if(showAllSupplies && settings.Targets.Count>0)SupplySummary();
-            else if(stockItem!=0)SupplyDetail(stockItem);
+            else if(stockItem!=0)SupplyDetail(stockItem,collection);
             else ImGui.TextWrapped("选择左侧物品查看库存。也可以直接搜索成品名称，在没有库存时查看制作配方。");
         }
         EndPanel();
     }
-    private void StockResults()
+    private void StockResults(CollectionIndex collection)
     {
         const int perPage=25;
         string query=stockQuery.Trim();
@@ -156,12 +157,12 @@ public sealed partial class Plugin
         }
         if(refreshResults)
         {
-            var known=stockIndex.ById.Keys.Concat(settings.Rules.Keys).Concat(settings.Targets.Keys).Concat(settings.Handy);
+            var known=collection.Ids.Concat(settings.Rules.Keys).Concat(settings.Targets.Keys).Concat(settings.Handy);
             IEnumerable<uint> candidates=query!=""?known.Concat((productNames??[]).Take(numeric?int.MaxValue:indexedNames))
                 .Where(i=>numeric?i==number:Name(i).Contains(query,StringComparison.OrdinalIgnoreCase)):
                 stockFilter switch
                 {
-                    2=>settings.Targets.Keys,_=>stockIndex.ById.Keys
+                    2=>settings.Targets.Keys,_=>collection.Ids
                 };
             stockMatches=candidates.Distinct().OrderByDescending(i=>LowStock(i))
                 .ThenByDescending(stockIndex.ById.ContainsKey).ThenBy(Name).ToArray();
@@ -187,19 +188,20 @@ public sealed partial class Plugin
             string suffix=LowStock(id) && !MissingScope && !requiresRead?
                 settings.Targets.ContainsKey(id)?"  · 成品不足":"  · 常用不足":"";
             int total=stockIndex.Find(id).Sum(x=>x.Item.Count);
-            if(ImGui.Selectable($"{Name(id)}   ×{total}{suffix}###result",!showAllSupplies && stockItem==id,ImGuiSelectableFlags.None,
+            string count=total==0 && collection.Find(id) is [var found,..]?found.Label:$"×{total}";
+            if(ImGui.Selectable($"{Name(id)}   {count}{suffix}###result",!showAllSupplies && stockItem==id,ImGuiSelectableFlags.None,
                 new Vector2(0,ImGui.GetFrameHeight())))
             {backProduct=0;PickProduct(id);}
             if(ImGui.IsItemHovered())
             {
                 string goal=settings.Targets.TryGetValue(id,out var t)?$"\n备料成品目标 {t.Amount}，不改变背包保留量":"";
-                ImGui.SetTooltip($"{Name(id)}  #{id}    已读共 {total} 个{goal}\n右键加入物资清单或自定义分组");
+                ImGui.SetTooltip($"{Name(id)}  #{id}    普通仓库 {total} 个{goal}\n右键加入物资清单或自定义分组");
             }
             ItemGroupPopup(id,"stock");
             ImGui.PopID();
         }
     }
-    private void SupplyDetail(uint id)
+    private void SupplyDetail(uint id,CollectionIndex collection)
     {
         if(backProduct!=0 && Button("返回  "+Name(backProduct))){PickProduct(backProduct);backProduct=0;return;}
         StockIcon(id,"detail");ImGui.TextColored(Gold,$"{Name(id)}   #{id}");
@@ -236,7 +238,14 @@ public sealed partial class Plugin
             Same();ImGui.TextDisabled((first.Store.Cached?$"缓存 {first.Store.Time:MM-dd HH:mm}":$"{stores[g.Key].Time:HH:mm:ss}")+(first.Included?"":"   未参与"));
             ImGui.PopID();
         }
-        if(!stockIndex.ById.ContainsKey(id))ImGui.TextDisabled("已读库存未找到该物品");
+        var locations=collection.Find(id);
+        if(locations.Count==0)ImGui.TextDisabled("已读库存未找到该物品");
+        if(locations.Any(x=>x.Source!=ExhibitSource.Storage))
+        {
+            ImGui.TextDisabled("装备与收藏位置 · 不计入可取库存和备料");
+            DrawCollectionPlaces(id,locations,true);
+            if(section!=6)return;
+        }
         if(!MissingLive && !requiresRead && settings.Targets.Count>0 && plan.Result.Count!=0)
         {
             var destinations=plan.Result.Select(p=>(p.Key,Qty:p.Value.Where(x=>x?.Id==id).Sum(x=>x!.Count))).Where(x=>x.Qty>0);

@@ -41,6 +41,9 @@ public sealed partial class Plugin
                 if(x?.Id==id){amount+=x.Count;if(x.Hq)high+=x.Count;}
             if(amount>0)counts.Add(new(store.Name,amount,store.Cached));
         }
-        return StockHints.Section(counts,high,requiresRead || MissingStock(freshBag:true).Any(),settings.StockHints);
+        int dresser=DresserData?.Count(id)??0;
+        bool cabinet=cabinetCache?.Contains(id)==true;
+        return StockHints.Section(counts,high,requiresRead || MissingStock(freshBag:true).Any(),settings.StockHints,
+            new(dresser,cabinet,dresser>0 && !DresserLive || cabinet && !cabinetReady));
     }
 }

@@ -103,7 +103,11 @@ public sealed partial class Plugin
         ImGui.AlignTextToFramePadding();
         ImGui.TextColored(Gold,leve?"制作理符":cabinet?"收藏柜":"装备用途");
         Same();
-        if(cabinet && !demo)ImGui.TextDisabled(CabinetSummary());
+        if(cabinet && !demo)
+        {
+            ImGui.TextDisabled(CabinetSummary());Flow("查看收录");
+            if(Button("查看收录")){OpenGalleryStore(true);return;}
+        }
         else if(leve && !demo)LeveToolbar();
         else
         {
@@ -237,6 +241,7 @@ public sealed partial class Plugin
         {
             if(locked)settings.ProtectedGear.Add(id);
             else settings.ProtectedGear.Remove(id);
+            galleryMatches=null;roomMatches=null;
             inspectedGear=null;SavePreferences();
         }
         if(ImGui.IsItemHovered())ImGui.SetTooltip("按角色保存，阻止兵装库整理、自动开箱、交理符或收纳时移动此物品。");

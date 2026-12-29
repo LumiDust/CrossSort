@@ -51,6 +51,7 @@ public sealed partial class Plugin
     {
         bool changed=Interlocked.Exchange(ref inventoryPulse,0)!=0;
         ObserveCabinet(changed);
+        ObserveDresser();
         if(!demo && character!=0 && character==player.ContentId && client.IsLoggedIn &&
            !condition.Any(ConditionFlag.BetweenAreas,ConditionFlag.BetweenAreas51,ConditionFlag.LoggingOut))
             UpdateBirdCapacity();
@@ -63,6 +64,7 @@ public sealed partial class Plugin
         long now=Environment.TickCount64;
         if(now<manualRetry)return;
         JournalPulse(changed,now);
+        CollectionPulse(now);
         try {ObserveWarehouse(now,changed);}
         catch(Exception ex)
         {

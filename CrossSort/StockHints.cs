@@ -17,17 +17,20 @@ internal static class StockHints
 
     internal readonly record struct Location(string Name,int Count,bool Cached=false);
 
-    internal static byte[] Section(IReadOnlyList<Location> stores,int high,bool incomplete,StockHintMode mode)
+    internal readonly record struct Collection(int Dresser,bool Cabinet,bool Cached);
+    internal static byte[] Section(IReadOnlyList<Location> stores,int high,bool incomplete,StockHintMode mode,
+        Collection collection=default)
     {
         int total=stores.Sum(x=>x.Count);
-        if(!Show(mode,total))return [];
+        bool stored=collection.Dresser>0 || collection.Cabinet;
+        if(!Show(mode,stored?1:total))return [];
         // Use the game's theme-aware UI colors. Always close each span before
         // any other text, including sections appended by other plugins.
         const uint green=45,muted=3,amber=32;
         var text=new SeStringBuilder();
         text.Append("\n\n").Append(Heading);
         if(incomplete)text.PushColorType(amber).Append("（未读全）").PopColorType();
-        else if(stores.Any(x=>x.Cached))text.PushColorType(muted).Append("（含缓存）").PopColorType();
+        else if(stores.Any(x=>x.Cached) || stored && collection.Cached)text.PushColorType(muted).Append("（含缓存）").PopColorType();
 
         int width=0;
         void Add(string label,int number)
@@ -47,7 +50,7 @@ internal static class StockHints
         }
         void Place(Location store)=>Add(new string(store.Name.Where(c=>!char.IsControl(c)).ToArray()),store.Count);
         if(stores.Count==1)Place(stores[0]);
-        else Add(incomplete?"已读":"合计",total);
+        else if(stores.Count!=0 || !stored)Add(incomplete?"已读":"合计",total);
         if(high>0 && high<total)
         {
             Add("NQ",total-high);
@@ -56,6 +59,13 @@ internal static class StockHints
         }
         if(stores.Count>1)
             foreach(var store in stores)Place(store);
+        if(stored)
+        {
+            text.Append("\n　").PushColorType(green);
+            if(collection.Dresser>0)text.Append("投影台 ").Append(collection.Dresser.ToString());
+            if(collection.Cabinet)text.Append(collection.Dresser>0?"　收藏柜已收录":"收藏柜已收录");
+            text.PopColorType();
+        }
         return text.ToArray();
     }
 

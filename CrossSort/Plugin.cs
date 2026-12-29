@@ -128,6 +128,7 @@ public sealed partial class Plugin : IDalamudPlugin
         ResetAdvisor();advisorHttp.Dispose();
         UnregisterStockIpc();
         shelfItemReader?.Dispose();
+        galleryReader?.Dispose();SaveCollection();
         StopBell();
         EndGear("插件已卸载。");
         UnregisterNative();
@@ -252,6 +253,8 @@ public sealed partial class Plugin : IDalamudPlugin
         sortChoice.Reset();LoadSpeedDefaults();showWarnings=false;
         CollapseClasses();ResetDepotTree();
         LoadCabinetCache();
+        ResetDresser(example);
+        ResetCollection(example);
         retainerCache=null;cacheIssue="";cacheRetry.Clear();
         birdCapacity=birdSlotsRead=0;diagnosisCopiedUntil=0;UpdateBirdCapacity();
         if(!example && character!=0)

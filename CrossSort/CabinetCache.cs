@@ -30,7 +30,8 @@ internal sealed class CabinetCache(string directory,ulong owner)
     private long observedAt;
     private bool first=true;
     internal DateTimeOffset? ReadAt=>saved?.ReadAt;
-    internal int Count=>saved?.Stored.Length??0;
+    internal IReadOnlyList<uint> Stored=>saved?.Stored??[];
+    internal int Count=>Stored.Count;
     internal bool? Contains(uint id)=>saved==null || Array.BinarySearch(saved.Known,id)<0
         ?null:Array.BinarySearch(saved.Stored,id)>=0;
 

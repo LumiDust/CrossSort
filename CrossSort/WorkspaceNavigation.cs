@@ -5,7 +5,7 @@ namespace CrossSort;
 
 public sealed partial class Plugin
 {
-    private const int SpacePage=7,GearPage=8,LevePage=9,CabinetPage=10,SettingsPage=11,ArmoryPage=12;
+    private const int SpacePage=7,GearPage=8,LevePage=9,CabinetPage=10,SettingsPage=11,ArmoryPage=12,GalleryPage=13;
     private bool EquipmentPage=>section is GearPage or LevePage or CabinetPage;
     private bool ReviewingGear=>repairReview!=null || gearPending!=null || cabinetReview!=null || levePreview!=null;
     private bool showWarnings;
@@ -88,7 +88,7 @@ public sealed partial class Plugin
         Link(0,"整理预览");Link(1,"存放偏好");Link(SpacePage,"空间分析");Link(6,"查找与备料");
         ImGui.Dummy(new Vector2(0,6*Scale));
         Group("装备");
-        Link(ArmoryPage,"兵装库");
+        Link(GalleryPage,"收藏图鉴");Link(ArmoryPage,"兵装库");
         Link(GearPage,"装备用途");Link(LevePage,"制作理符",leveChoices.Count);Link(CabinetPage,"收藏柜",cabinetChoices.Count);
         ImGui.SetCursorPosY(ImGui.GetCursorPosY()+Math.Max(0,ImGui.GetContentRegionAvail().Y-row-9*Scale));
         ImGui.Separator();
