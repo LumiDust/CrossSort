@@ -155,6 +155,14 @@ public sealed partial class Plugin
         {
             if(!show)return;
             if(job.Approval is {Approved:false} review){DrawGearApproval(job,review);return;}
+            if(job.Dresser is {} dresser && dresser.Phase!=DresserPhase.Deposit)
+            {
+                ImGui.TextColored(Aqua,$"投影台转存    已核实取出 {dresser.Transfer.Index}/{dresser.Transfer.Count} 件");
+                ImGui.TextWrapped(job.Message);
+                Hint("取出后统一收纳，停止不会撤回已发出的请求。");
+                if(Primary("停止处理"))EndGear("用户停止。");
+                return;
+            }
             if(job.Storage is {} batch)
             {
                 int line=batch.Depositing?batch.Index+1:Math.Min(batch.Plan.Lines.Length,batch.OpenIndex+(job.Opened?0:1));

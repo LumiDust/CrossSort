@@ -27,7 +27,18 @@ public sealed partial class Plugin
             Flow("可用 800 格");Hint($"可用 {free} 格");
         }
         ImGui.TextDisabled(cabinet?"手动打开「放入道具」或「取出道具」列表同步。收纳仍需确认。":
-            "手动打开投影台同步。套装按已存部位列出，格数按整套计算。取出请在游戏内操作。");
+            "打开投影台同步。套装按实际收纳的部位展示，只允许转存未染色、未受保护的独立装备。");
+        if(!cabinet && transferReview is {} review){DrawDresserReview(review);return;}
+        if(!cabinet && dresserNotice!="")
+        {
+            ImGui.TextWrapped(dresserNotice);
+            Flow("收起提示");if(ImGui.SmallButton("收起提示"))dresserNotice="";
+        }
+        if(!cabinet && galleryFilter!=6 && index.Dresser!=null)
+        {
+            if(Button("可转收藏柜")){galleryFilter=6;roomPage=0;galleryId=0;resetGalleryScroll=true;}
+            Flow(220*Scale);
+        }
         GallerySearchBox(220,cabinet?"装备名或 ID":"装备名、套装名或 ID");
         GalleryFilter(cabinet?["全部可收录","已收录","未收录","持有待收纳","多处或多件","状态未知"]:
             ["已存装备","独立装备","套装部件","多处或多件","收藏柜已收录","已保护","可转收藏柜"]);
@@ -56,7 +67,7 @@ public sealed partial class Plugin
             {
                 1=>rows.Any(x=>x.Source==ExhibitSource.Dresser && x.Outfit==0),
                 2=>rows.Any(x=>x.Outfit!=0),3=>index.Multiple(id),4=>stored==true,
-                5=>settings.ProtectedGear.Contains(id),6=>stored==false,_=>true
+                5=>settings.ProtectedGear.Contains(id),6=>stored!=true && ArmoireItems.Contains(id),_=>true
             };
         }
         if(roomMatches?.Index!=index || roomMatches.Cabinet!=cabinet || roomMatches.Query!=term || roomMatches.Filter!=galleryFilter)
@@ -72,12 +83,16 @@ public sealed partial class Plugin
         if(roomPage+1<pages){Flow("下一页");if(Button("下一页")){roomPage++;resetGalleryScroll=true;}}
         if(!cabinet && galleryFilter is 4 or 6)
         {
-            if(cabinetCache?.ReadAt==null)
+            if(galleryFilter==4 && cabinetCache?.ReadAt==null)
             {
                 ImGui.TextWrapped("请先打开收藏柜同步收录状态，再核对投影台。");return;
             }
             ImGui.TextDisabled(CabinetSummary());
-            if(galleryFilter==6)ImGui.TextWrapped("仅列出符合收藏柜目录且上次未收录的单件。请在游戏内核对套装、染色和耐久，手动取出后再规划收纳。");
+            if(galleryFilter==6)
+            {
+                DresserToolbar(index.Dresser!,ids);
+                if(transferReview!=null)return;
+            }
         }
         if(ids.Length==0)
         {
@@ -107,7 +122,15 @@ public sealed partial class Plugin
                     state=single && outfit?"独立及套装":outfit?"套装部件":"独立装备";
                 }
                 if(index.Multiple(id))state+=" · 多件";
-                ExhibitRow(id,"",state,cabinet?cabinetCache?.Contains(id)==true:index.Multiple(id));
+                bool highlight=cabinet?cabinetCache?.Contains(id)==true:index.Multiple(id);
+                if(!cabinet && galleryFilter==6)
+                {
+                    string why=DresserCheckbox(id,index.Dresser!);
+                    highlight=why=="";
+                    state=why==""?(cabinetCache?.Contains(id)==false?"可转存":"需开柜核实"):
+                        FitDepotLabel(why,Math.Max(88*Scale,ImGui.GetContentRegionAvail().X*0.43f));
+                }
+                ExhibitRow(id,"",state,highlight);
             }
         }
         EndPanel();if(!panes.Stacked)Same();
@@ -139,6 +162,8 @@ public sealed partial class Plugin
         if(ImGui.IsItemHovered())ImGui.SetTooltip(Name(id));
         ItemGroupPopup(id,"exhibitDetail");
         GearProtection(id);
+        if(galleryTab==4 && galleryFilter==6 && transferBlocks.GetValueOrDefault(id) is {Length:>0} why)
+            ImGui.TextWrapped(why);
         ImGui.TextDisabled($"#{id}    装等 {Info(id).ItemLevel}    {GalleryState(index,id)}");
         ImGui.Separator();
         var rows=index.Find(id);

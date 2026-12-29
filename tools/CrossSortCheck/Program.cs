@@ -30,6 +30,7 @@ TripTests.Run(Test);
 MarketTests.Run(Test);
 JournalTests.Run(Test);
 DresserTests.Run(Test);
+DresserTransferTests.Run(Test);
 GalleryTests.Run(Test);
 StockAdviceTests.Run(Test);
 CapacityTests.Run(Test);

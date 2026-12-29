@@ -241,7 +241,7 @@ public sealed partial class Plugin
         {
             if(locked)settings.ProtectedGear.Add(id);
             else settings.ProtectedGear.Remove(id);
-            galleryMatches=null;roomMatches=null;
+            galleryMatches=null;roomMatches=null;refreshDresserBlocks=0;
             inspectedGear=null;SavePreferences();
         }
         if(ImGui.IsItemHovered())ImGui.SetTooltip("按角色保存，阻止兵装库整理、自动开箱、交理符或收纳时移动此物品。");

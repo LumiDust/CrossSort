@@ -18,7 +18,8 @@ public sealed partial class Plugin
     private string DresserStatus=>demo?"示例模式不读取投影台":
         dresserWarning!=""?dresserWarning:
         watchingDresser && !DresserLive?"正在核对投影台…":
-        DresserData is {} s?$"投影台{(DresserLive?"实读":"缓存")} · {s.Items.Count} 件 · {s.UsedSlots}/{DresserCache.Capacity} 格 · {s.Seen.ToLocalTime():yyyy-MM-dd HH:mm}":
+        DresserData is {} s?$"投影台{(DresserLive?"实读":"缓存")} · {s.Items.Count} 件 · {s.UsedSlots}/{DresserCache.Capacity} 格 · {s.Seen.ToLocalTime():yyyy-MM-dd HH:mm}"+
+            (dresserCache?.Legacy==true?" · 旧缓存，取出前请重新打开投影台":""):
         "暂无投影台缓存 · 手动打开一次即可同步";
 
     private void ResetDresser(bool example)
@@ -35,6 +36,23 @@ public sealed partial class Plugin
             dresserWarning="投影台缓存读取失败，请打开投影台重新同步。";
             log.Warning(ex,"CrossSort 忽略无效投影台缓存");
         }
+    }
+
+    private unsafe HashSet<uint>? DresserPlates(MirageManager* manager)
+    {
+        // The manager holds the saved plates. While editing, there can also
+        // be unsaved references which are not reflected in that array.
+        if(!manager->GlamourPlatesLoaded || manager->IsApplyingGlamourPlate ||
+           Visible("MiragePrismMiragePlate") || Visible("MiragePrismMiragePlateConfirm") ||
+           manager->GlamourPlates.Length!=20)return null;
+        Span<uint> ids=stackalloc uint[20*12];
+        int i=0;
+        foreach(ref var plate in manager->GlamourPlates)
+        {
+            if(plate.ItemIds.Length!=12)return null;
+            plate.ItemIds.CopyTo(ids[i..]);i+=12;
+        }
+        return manager->GlamourPlatesLoaded?DresserCache.PlateIds(ids):null;
     }
 
     // The native list is filtered and can show multiple entries per slot.
@@ -55,7 +73,8 @@ public sealed partial class Plugin
                 row.Legs.RowId,row.Feet.RowId,row.Earrings.RowId,row.Necklace.RowId,row.Bracelets.RowId,row.Ring.RowId];
         }
         var slots=DresserCache.Capture(manager->PrismBoxItemIds,used,Outfit,
-            (slot,part)=>manager->IsSetSlotUnlocked(slot,part));
+            (slot,part)=>manager->IsSetSlotUnlocked(slot,part),manager->PrismBoxStain0Ids,
+            manager->PrismBoxStain1Ids,DresserPlates(manager));
         return manager->PrismBoxLoaded && agent->IsDataLoaded && agent->Data!=null && agent->Data->UsedSlots==used &&
             DresserOwner && Ready("MiragePrismPrismBox")!=null?slots:null;
     }

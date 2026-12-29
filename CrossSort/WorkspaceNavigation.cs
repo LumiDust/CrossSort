@@ -14,6 +14,7 @@ public sealed partial class Plugin
     {
         if(Running || sortDialog)return;
         if(section!=id){ClearDepotSelection();specialDraft=null;routeTrial=null;kitCopy=null;kitPreview=null;tripEditor=null;ResetArmory();}
+        if(section==GalleryPage && id!=section)ResetDresserReview();
         if(section==SettingsPage && id!=section){presetReview=null;presetFiles=null;LeaveAdvisorSettings();}
         if(id!=section && bellSession.Searching)StopBell();
         if(id!=CabinetPage && repairUntil!=0){repairUntil=0;repairNotice="已取消打开修理。";}

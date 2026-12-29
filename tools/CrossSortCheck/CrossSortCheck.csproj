@@ -21,6 +21,7 @@
     <Compile Include="../../CrossSort/SortChoice.cs" Link="SortChoice.cs"/>
     <Compile Include="../../CrossSort/WorkspaceLayout.cs" Link="WorkspaceLayout.cs"/>
     <Compile Include="../../CrossSort/WeaponCatalog.cs" Link="WeaponCatalog.cs"/>
+    <Compile Include="../../CrossSort/DresserTransfer.cs" Link="DresserTransfer.cs"/>
     <Compile Include="../../CrossSort/DresserCache.cs" Link="DresserCache.cs"/>
     <Compile Include="../../CrossSort/CollectionIndex.cs" Link="CollectionIndex.cs"/>
     <Compile Include="../../CrossSort/CabinetCache.cs" Link="CabinetCache.cs"/>

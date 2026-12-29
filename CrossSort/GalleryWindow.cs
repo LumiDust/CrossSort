@@ -14,6 +14,7 @@ public sealed partial class Plugin
     private WeaponPage? galleryMatches;
     private void SelectGalleryTab(int tab)
     {
+        ResetDresserReview();
         galleryTab=tab;galleryId=lastGalleryDetail=0;gallerySearch=gallerySeries="";
         galleryFilter=roomPage=0;resetGalleryScroll=true;
     }

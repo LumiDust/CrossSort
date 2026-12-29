@@ -14,7 +14,7 @@ namespace CrossSort;
 
 public sealed partial class Plugin
 {
-    private enum GearStep { Locate,NextPickup,Travel,Inn,Issue,LoadCabinet,Prepare,Opening,Reopen,Deliver,Enable,HandIn,Store,Verify }
+    private enum GearStep { Locate,NextPickup,Travel,Inn,Issue,LoadCabinet,Prepare,Opening,Reopen,Deliver,Enable,HandIn,Store,Verify,Dresser }
     private sealed class GearJob(GearOrder order,ulong owner):NavigationRun
     {
         public readonly GearOrder Order=order;
@@ -22,6 +22,7 @@ public sealed partial class Plugin
         public CabinetRun? Storage;
         public InnVisit? Inn;
         public RepairTask? Repair;
+        public DresserTask? Dresser;
         public bool CabinetChecked,WalkingToMarker,AllowCachedBox;
         public bool CacheOpening=>!Opened && !CabinetChecked && (Storage?.CachedWave??AllowCachedBox);
         public readonly CabinetDialog CabinetPrompt=new();
@@ -118,6 +119,17 @@ public sealed partial class Plugin
         if(job.Order.Leve==null && cabinetRepairs.Count>0)
             tourNotice+=$" 待修清单 {cabinetRepairs.Count} 件。";
         if(job.InTransit!=null)tourNotice+=" 已发出的传送可能继续，未再次请求。";
+        if(job.Dresser is {} task)
+        {
+            var transfer=task.Transfer;
+            tourNotice=$"投影台已核实取出 {transfer.Index}/{transfer.Count} 件。"+
+                (transfer.Pending?$"请核对「{Name(transfer.Current.Id)}」是否已经取出。":"")+tourNotice;
+            var remaining=transfer.Received.Where(p=>!task.Deposited.Contains(p.Id)).Select(p=>Name(p.Id)).ToArray();
+            if(remaining.Length>0)
+                tourNotice+=$" 请核对背包和兵装库中尚未核实收纳的 {remaining.Length} 件装备 · "+
+                    string.Join("、",remaining.Take(4))+(remaining.Length>4?"等。":"。");
+            dresserNotice=tourFailed?"":tourNotice;
+        }
         log.Information("CrossSort "+tourNotice);
         dirty=true;previewRead=null;nextRead=0;
     }
@@ -137,7 +149,7 @@ public sealed partial class Plugin
             return;
         }
         if(queue.Depositing){StartQueuedDeposit(job,queue);return;}
-        gearJob=new(queue.Current,job.Owner){Storage=queue,Trip=job.Trip,Inn=job.Inn,Zone=job.Zone,Actor=job.Actor,
+        gearJob=new(queue.Current,job.Owner){Storage=queue,Dresser=job.Dresser,Trip=job.Trip,Inn=job.Inn,Zone=job.Zone,Actor=job.Actor,
             Message="核对下一件收藏品",Next=Environment.TickCount64+500};
     }
 
@@ -229,7 +241,8 @@ public sealed partial class Plugin
         var dest=job.Destination;
         return objects.Where(x=>x.IsTargetable && x.Address!=0 && (job.Actor==0 || x.GameObjectId==job.Actor) &&
             (dest!=null?x.ObjectKind==ObjectKind.EventNpc && x.BaseId==dest.Actor:
-                x.ObjectKind is ObjectKind.EventObj or ObjectKind.HousingEventObject && x.Name.TextValue=="收藏柜"))
+                x.ObjectKind is ObjectKind.EventObj or ObjectKind.HousingEventObject &&
+                x.Name.TextValue==(job.Dresser?.Phase==DresserPhase.Approach?"投影台":"收藏柜")))
             .MinBy(x=>Vector3.DistanceSquared(self.Position,x.Position));
     }
 
@@ -301,6 +314,7 @@ public sealed partial class Plugin
             return;
         }
         if(changingArea || objects.LocalPlayer==null)return;
+        if(job.Dresser is {} dresser && PollDresser(job,dresser,now))return;
         if(job.Step==GearStep.NextPickup){PollNextPickup(job,now);return;}
         if(job.Repair is {} repair && job.Step!=GearStep.Travel){PollRepairs(job,repair,now);return;}
         if(job.Step==GearStep.Inn){PollInn(job,now);return;}
@@ -349,6 +363,7 @@ public sealed partial class Plugin
             }
             cabinetRepairs.Remove(expected.Id);
             RememberStored(expected.Id);
+            job.Dresser?.Deposited.Add(expected.Id);
             if(++job.Stored==order.Outputs.Length){NextCabinet(job,false);return;}
             job.Enter(GearStep.Store,"继续收纳");return;
         }
@@ -412,6 +427,7 @@ public sealed partial class Plugin
             job.CabinetPrompt.Disarm();
             if(cabinetCache!=null && (!watchingCabinet || !cabinetReady) && cabinetWarning=="")
             {job.Message="等待收藏柜收录状态连续两次读取一致";return;}
+            if(job.Dresser is {WaitingForCabinet:true} check){FinishDresserInspection(job,check,now);return;}
             if(job.Opened && job.Storage is {Depositing:false,PendingCount:>0} stagedBoxes)
             {
                 CheckCofferBatch(stagedBoxes);
@@ -502,7 +518,7 @@ public sealed partial class Plugin
                     if(row==storage.Current)job.BatchSource=piece;
                 }
             }
-            if(order.Leve==null && !order.Source.Box)
+            if(job.Dresser?.WaitingForCabinet!=true && order.Leve==null && !order.Source.Box)
             {
                 var direct=SingleGear(order.Item.Id,true);
                 if(direct!=null && CabinetDurability.NeedsRepair(direct->GetCondition()))

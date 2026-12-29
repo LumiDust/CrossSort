@@ -2,9 +2,21 @@ using System.Text.Json;
 
 namespace CrossSort;
 
-// A partially stored outfit occupies one physical slot, but contributes only
-// the pieces confirmed in that slot. No dresser item is a movable stack.
-internal readonly record struct DresserSlot(int Slot,uint Id,uint OutfitId=0);
+// An outfit occupies one physical slot. Its stain bytes are not evidence
+// about an individual piece. Old archives have no quality or safety metadata.
+internal readonly record struct DresserSlot(int Slot,uint Id,uint OutfitId=0,byte? Stain0=null,byte? Stain1=null,
+    bool? Referenced=null,bool? Hq=null)
+{
+    internal bool Restorable=>RestoreBlock=="";
+    internal string RestoreBlock=>
+        Slot is <0 or >=DresserCache.Capacity || Id is 0 or >=500_000?"投影台格位或物品编号无效":
+        OutfitId!=0?"套装部件需在游戏内手动取出":
+        Hq==null?"品质未知，请重新打开投影台":
+        Stain0 is >0 || Stain1 is >0?"已染色，跳过取出":
+        Stain0==null || Stain1==null?"染色状态未知，请重新打开投影台":
+        Referenced==true?"同款装备被投影模板引用":
+        Referenced==null?"投影模板未核实，请查看模板后返回投影台":"";
+}
 internal sealed record DresserSnapshot(DateTime Seen,IReadOnlyList<DresserSlot> Items)
 {
     internal int UsedSlots {get;}=Items.Select(x=>x.Slot).Distinct().Count();
@@ -23,11 +35,32 @@ internal sealed class DresserCache(string directory,ulong owner)
     internal ulong Owner=>owner;
     internal DresserSnapshot? Snapshot {get;private set;}
     internal bool Live {get;private set;}
+    internal bool Legacy {get;private set;}
+
+    // Plates store item IDs rather than box slots. Protect every copy of a
+    // referenced base ID, including when the plate and box disagree on HQ.
+    internal static HashSet<uint>? PlateIds(ReadOnlySpan<uint> ids)
+    {
+        if(ids.Length!=20*12)return null;
+        HashSet<uint> referenced=[];
+        foreach(uint raw in ids)
+        {
+            if(raw==0)continue;
+            uint id=raw>=1_000_000?raw-1_000_000:raw;
+            if(id is 0 or >=500_000)return null;
+            referenced.Add(id);
+        }
+        return referenced;
+    }
+
+    internal bool CanRestore(DresserSlot expected,DresserSlot[] current)=>
+        Live && Snapshot!=null && expected.Restorable && Snapshot.Items.SequenceEqual(current) && current.Contains(expected);
 
     // Read the full (unfiltered) physical array. A set row alone cannot prove
     // ownership of all its members. Query only the populated sheet columns.
     internal static DresserSlot[]? Capture(ReadOnlySpan<uint> ids,int used,
-        Func<uint,uint[]?> outfit,Func<uint,int,bool> unlocked)
+        Func<uint,uint[]?> outfit,Func<uint,int,bool> unlocked,
+        ReadOnlySpan<byte> stain0=default,ReadOnlySpan<byte> stain1=default,IReadOnlySet<uint>? plates=null)
     {
         if(ids.Length!=Capacity || used is <0 or >Capacity)return null;
         var items=new List<DresserSlot>(used);
@@ -38,7 +71,12 @@ internal sealed class DresserCache(string directory,ulong owner)
             if(id==0)continue;
             if(id>=1_000_000)id-=1_000_000; // HQ
             if(id is 0 or >=500_000 || ++occupied>used)return null;
-            if(outfit(id) is not {} parts){items.Add(new(i,id));continue;}
+            if(outfit(id) is not {} parts)
+            {
+                items.Add(new(i,id,0,stain0.Length==Capacity?stain0[i]:null,
+                    stain1.Length==Capacity?stain1[i]:null,plates?.Contains(id),ids[i]>=1_000_000));
+                continue;
+            }
             if(parts.Length!=Parts)return null;
             int before=items.Count;
             for(int p=0;p<parts.Length;p++)
@@ -67,16 +105,18 @@ internal sealed class DresserCache(string directory,ulong owner)
 
     internal void Load()
     {
-        ResetObservation();Snapshot=null;
+        ResetObservation();Snapshot=null;Legacy=false;
         if(owner==0 || !File.Exists(FileName))return;
-        if(new FileInfo(FileName).Length>524288)throw new InvalidDataException();
+        if(new FileInfo(FileName).Length>1048576)throw new InvalidDataException();
         var s=JsonSerializer.Deserialize<Archive>(File.ReadAllBytes(FileName));
-        if(s==null || s.Version!=1 || s.Owner!=owner || s.Seen.Kind!=DateTimeKind.Utc ||
+        if(s==null || s.Version is not (1 or 2) || s.Owner!=owner || s.Seen.Kind!=DateTimeKind.Utc ||
            s.Seen==default || s.Seen>DateTime.UtcNow.AddMinutes(5) || s.Items==null || !Valid(s.Items))
             throw new InvalidDataException("投影台缓存无效。");
+        if(s.Version==1)
+            foreach(ref var item in s.Items.AsSpan())item=new(item.Slot,item.Id,item.OutfitId);
         var snapshot=new DresserSnapshot(s.Seen,s.Items);
         if(s.UsedSlots!=snapshot.UsedSlots)throw new InvalidDataException("投影台格数不符。");
-        Snapshot=snapshot;
+        Snapshot=snapshot;Legacy=s.Version==1;
     }
 
     internal void ResetObservation(){candidate=null;Live=false;}
@@ -93,8 +133,8 @@ internal sealed class DresserCache(string directory,ulong owner)
         }
         if(Live)return true;
         if(now-candidateSince<(items.Length==0?750:100))return false;
-        Snapshot=new(DateTime.UtcNow,items);
-        var s=new Archive(1,owner,Snapshot.Seen,Snapshot.UsedSlots,items);
+        Snapshot=new(DateTime.UtcNow,items);Legacy=false;
+        var s=new Archive(2,owner,Snapshot.Seen,Snapshot.UsedSlots,items);
         Directory.CreateDirectory(Path.GetDirectoryName(FileName)!);
         File.WriteAllBytes(FileName+".tmp",JsonSerializer.SerializeToUtf8Bytes(s));
         File.Move(FileName+".tmp",FileName,true);

@@ -11,8 +11,33 @@ internal static class DresserTests
         static bool Unlocked(uint slot,int part)=>slot==456 && part is 2 or 4;
         var read=DresserCache.Capture(box,3,Outfit,Unlocked)!;
         var changed=DresserCache.Capture(box,3,Outfit,(_,p)=>p is 3 or 4)!;
-        test(read.SequenceEqual([new(1,12345),new(456,210,45555),new(456,212,45555),new(799,12345)]),
+        test(read.SequenceEqual([new(1,12345,Hq:true),new(456,210,45555),new(456,212,45555),new(799,12345,Hq:false)]),
             "Dresser normalizes HQ and expands only unlocked outfit pieces, preserving duplicate copies");
+        uint[] plates=new uint[20*12];
+        byte[] dye0=new byte[800],dye1=new byte[800];
+        DresserSlot[] Scan()=>DresserCache.Capture(box,3,Outfit,Unlocked,dye0,dye1,DresserCache.PlateIds(plates))!;
+        var clean=Scan();
+        test(clean[0].Restorable && clean[^1].Restorable && !clean[1].Restorable && !clean[2].Restorable &&
+             !(clean[1] with{Stain0=0,Stain1=0,Referenced=false,Hq=false}).Restorable,
+            "Dresser only allows verified standalone items, never partial or complete outfit members");
+        test(!(clean[0] with{Hq=null}).Restorable && !(clean[0] with{Stain0=null}).Restorable &&
+             !(clean[0] with{Stain1=null}).Restorable && !(clean[0] with{Referenced=null}).Restorable &&
+             !(clean[0] with{Slot=800}).Restorable && !(clean[0] with{Id=0}).Restorable,
+            "Dresser restore refuses missing quality, either dye channel, plate state, slot or item id");
+        dye0[1]=33;dye1[799]=21;
+        var dyed=Scan();
+        test(dyed[0].Stain0==33 && dyed[^1].Stain1==21 && !dyed[0].Restorable && !dyed[^1].Restorable,
+            "Dresser protects independent first and second dye channels");
+        dye0[1]=dye1[799]=0;
+        plates[^1]=1_012_345;
+        var linked=Scan();
+        test(linked[0].Referenced==true && linked[^1].Referenced==true && !linked[0].Restorable &&
+             !linked[^1].Restorable,"Dresser protects all copies referenced by the last plate, regardless of quality");
+        plates[^1]=uint.MaxValue;
+        test(Scan() is {Length:4} unknown && unknown[0].Referenced==null && !unknown[0].Restorable &&
+             DresserCache.PlateIds(plates.AsSpan(0,239))==null && DresserCache.Capture(box,3,Outfit,Unlocked,
+                 dye0,dye1.AsSpan(0,799),new HashSet<uint>()) is {Length:4} partial && !partial[0].Restorable,
+            "Dresser shows the entire collection despite unreadable plates or partial dye data");
         test(DresserCache.Capture(box,3,Outfit,(_,_)=>false)==null &&
              DresserCache.Capture(box,4,Outfit,Unlocked)==null && DresserCache.Capture(box,2,Outfit,Unlocked)==null &&
              DresserCache.Capture(box.AsSpan(0,799),3,Outfit,Unlocked)==null,
@@ -69,11 +94,34 @@ internal static class DresserTests
             Invalid(s=>s["Items"]![0]!["Slot"]=800,"out-of-range slots");
             Invalid(s=>s["Items"]![2]!["Id"]=210,"duplicate outfit members");
             Invalid(s=>s["Items"]![1]!["OutfitId"]=0,"overlapping standalone items");
+            saved["Version"]=1;
+            foreach(var item in saved["Items"]!.AsArray())
+                foreach(string field in new[]{"Stain0","Stain1","Referenced","Hq"})item!.AsObject().Remove(field);
+            File.WriteAllText(file,saved.ToJsonString());
+            cache.Load();
+            test(cache.Legacy && cache.Snapshot is {Items.Count:4} legacy && legacy.Items.All(x=>!x.Restorable) &&
+                 !cache.CanRestore(clean[0],clean),"Dresser old archives remain visible but cannot authorize retrieval");
             test(!cache.Observe(empty,2000) && !cache.Observe(empty,2600) && cache.Observe(empty,2800),
                 "Dresser accepts a genuinely empty loaded box after an extended stable read");
             cache.Load();
             test(!cache.Live && cache.Snapshot is {Items.Count:0,UsedSlots:0},
                 "Dresser differentiates a confirmed empty cache from missing data");
+            test(!cache.Observe(clean,3000) && !cache.CanRestore(clean[0],clean) && cache.Observe(clean,3200) &&
+                 cache.CanRestore(clean[0],clean) && !cache.Legacy && !cache.CanRestore(clean[0],dyed) &&
+                 !cache.CanRestore(clean[0],linked) && !cache.CanRestore(clean[0] with{Slot=799},clean) &&
+                 !cache.CanRestore(clean[0] with{Hq=false},clean) && !cache.CanRestore(clean[1],clean),
+                "Dresser restore requires a stable exact slot, quality, piece, dye and plate match");
+            cache.ResetObservation();
+            test(!cache.CanRestore(clean[0],clean),"Dresser invalidation prevents another immediate request");
+            cache.Load();
+            test(!cache.Live && cache.Snapshot!.Items.SequenceEqual(clean) && !cache.CanRestore(clean[0],clean),
+                "Dresser persists safety metadata for preview only");
+            var downgraded=JsonNode.Parse(File.ReadAllBytes(file))!;
+            downgraded["Version"]=1;
+            File.WriteAllText(file,downgraded.ToJsonString());
+            cache.Load();
+            test(cache.Legacy && cache.Snapshot!.Items.All(x=>x.Hq==null && x.Referenced==null &&
+                x.Stain0==null && x.Stain1==null),"Dresser ignores safety metadata from the legacy format");
         }
         finally{if(Directory.Exists(root))Directory.Delete(root,true);}
     }
