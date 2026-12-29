@@ -40,7 +40,9 @@ public sealed partial class Plugin
     {
         metrics??=new();
         metrics.OnVerified=JournalConfirmed;
-        if((batch?.FromKit==true || path.Target is {Refill:true,Returns:null}) && metrics.TripLists==null)
+        // A selective top-up is not a new departure. Keep existing trip receipts
+        // for unrelated items and let normal observations fence mixed quantities.
+        if((batch is {FromKit:true,FromAdvice:false} || path.Target is {Refill:true,Returns:null}) && metrics.TripLists==null)
         {
             metrics.TripLists=settings.TripMembers();
             // Persist IDs assigned to pre-1.7 lists before recording the first receipt.

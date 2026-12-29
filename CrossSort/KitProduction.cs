@@ -62,8 +62,8 @@ public sealed partial class Plugin
     private void CheckKitIngredients(RecipeBatch kit,SupplyTree tree)
     {
         foreach(var (id,amount) in tree.Required)
-            if(amount>0 && kit.Pickup!.ContainsKey(id))
-                throw new InvalidOperationException($"「{Name(id)}」同时是清单目标与配方用料，为避免消耗留存物品，已停止制作。");
+            if(amount>0 && StockAdvice.ReservedIngredient(kit,id,settings))
+                throw new InvalidOperationException($"「{Name(id)}」受留存规则保护，同时也是配方用料，已停止制作。");
     }
 
     private void CompleteCraft(Production task,long now,string result)

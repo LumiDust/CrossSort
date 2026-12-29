@@ -54,6 +54,7 @@ internal sealed record RecipeBatch(Formula Recipe,int Times)
     internal bool External {get;init;}
     internal QuickQuote? Withdrawal {get;init;}
     internal bool FromKit {get;init;}
+    internal bool FromAdvice {get;init;}
     internal KitApproval? Approval {get;init;}
     internal IReadOnlyDictionary<uint,MaterialMix>? Mix {get;init;}
     public const int Limit=999;

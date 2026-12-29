@@ -336,8 +336,9 @@ public sealed partial class Plugin
         ShowKits();noteMessage="";kitNotice="";
         if(Read(Bag,140) is not {} slots || !Ordered("bag")){kitNotice="背包格位未就绪，请刷新库存。";return;}
         Remember("bag","背包",slots);
-        var preview=PlanDeparture(batch);
-        if(review || settings.KitAutoCraft || preview.Block!="" || preview.FinalShort>0 || preview.Uncertain)
+        var preview=PrepareDeparture(batch);
+        if(preview==null)return;
+        if(batch.FromAdvice || review || settings.KitAutoCraft || preview.Block!="" || preview.FinalShort>0 || preview.Uncertain)
         {kitPreview=preview;return;}
         LaunchDeparture(preview,false);
     }

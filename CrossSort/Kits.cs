@@ -164,7 +164,7 @@ public sealed partial class Options
         }
         return result;
     }
-    internal RecipeBatch KitBatch(SupplyTree? supplies=null,Func<uint,ItemFacts>? facts=null)
+    internal Dictionary<uint,KitAmount> KitQuantities(SupplyTree? supplies=null,Func<uint,ItemFacts>? facts=null)
     {
         var goals=KitGoals();
         if(UseFood)
@@ -182,6 +182,11 @@ public sealed partial class Options
                     Math.Max(supplies?.Needs.GetValueOrDefault(id)??0,StockBands.GetValueOrDefault(id)?.High??0));
                 if(total>0)goals[id]=goals[id].Union(new(total));
             }
+        return goals;
+    }
+    internal RecipeBatch KitBatch(SupplyTree? supplies=null,Func<uint,ItemFacts>? facts=null)
+    {
+        var goals=KitQuantities(supplies,facts);
         return new(new(0,0,1,[]),1)
         {
             External=true,FromKit=true,Pickup=goals.ToDictionary(p=>p.Key,p=>p.Value.Total),

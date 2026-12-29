@@ -8,8 +8,9 @@ public sealed partial class Plugin
 {
     private string activityNotice="",activityFilter="";
     private (InventoryJournal Journal,int Version,string Search,int Mode,int Limit)? activitySource;
-    private (InventoryJournal Journal,int Version,DateTime Day)? usageSource;
-    private UsageTip[] usageTips=[];
+    private (InventoryJournal Journal,int Version,StockIndex Stock,DateTime Day,bool TopUp)? usageSource;
+    private Dictionary<uint,StockTrend> trends=[];
+    private readonly HashSet<StockChoice> pendingAdvice=[];
     private StockEvent[] recentEvents=[];
     private int eventMode,eventLimit=100,bandLow,bandHigh;
     private uint bandEditing;
@@ -120,103 +121,35 @@ public sealed partial class Plugin
 
     private void DrawInventoryAdvice(List<Store> scope,InventoryJournal book)
     {
-        var token=(book,book.Revision,DateTime.UtcNow.Date);
-        if(usageSource!=token){usageTips=book.Learn(DateTime.UtcNow);usageSource=token;}
-        string[] tabs=["补货与超储","存放习惯","清理建议"];
+        var now=DateTime.UtcNow;
+        var token=(book,book.Revision,stockIndex,now.ToLocalTime().Date,settings.KitTopUp);
+        if(usageSource!=token)
+        {
+            trends=StockTrends.Read(book,now,scope.Select(s=>s.Key).ToHashSet());
+            usageSource=token;
+            adviceRows=null;stockNeeds=null;
+        }
+        string[] tabs=["补货与超储","消耗预测","仓库优化","闲置与清理"];
         for(int i=0;i<tabs.Length;i++)
         {
             if(i!=0)Flow(tabs[i]);
-            if(ViewTab(tabs[i],adviceTab==i)){adviceTab=i;activityNotice="";}
+            if(ViewTab(tabs[i],adviceTab==i) && adviceTab!=i)
+            {
+                adviceTab=i;activityNotice="";pendingAdvice.Clear();suggestedPicks.Clear();cleanupPicks.Clear();
+            }
         }
-        Flow(210*Scale);ImGui.SetNextItemWidth(200*Scale);
+        Flow(194*Scale);ImGui.SetNextItemWidth(188*Scale);
         ImGui.InputTextWithHint("##adviceFilter","物品名或 ID",ref activityFilter,60);
         if(activityNotice!="")ImGui.TextWrapped(activityNotice);
-        if(adviceTab==2){DrawCleanup(scope,book);return;}
-        if(adviceTab==1)
+        if(MissingScope || requiresRead || scope.Any(s=>s.Cached))
+            ImGui.TextColored(Amber,MissingScope || requiresRead?"部分仓库未核实，补货和容量按已读库存估算。":"含缓存库存，执行前会核对实物。");
+        switch(adviceTab)
         {
-            ImGui.TextWrapped("近 30 天观察到同仓增加至少 3 次且占比达到 75% 才推荐。按小时合并，排除已核实的插件移动，观察差值可能包含其他操作。");
-            int count=0;
-            foreach(var tip in usageTips.Where(t=>t.Destination!=null && AdviceMatch(t.Id)))
-            {
-                var target=tip.Destination!;
-                if(!scope.Any(s=>s.Key==target) || settings.HomeFor(tip.Id)!=null || settings.ItemGroups.ContainsKey(tip.Id) ||
-                   settings.Rules.ContainsKey(tip.Id) || settings.NoBag.Contains(tip.Id) ||
-                   settings.Destinations(settings.Classify(Info(tip.Id),false)).Any() ||
-                   stockIndex.Find(tip.Id).Any(x=>!settings.Accepts(x.Item,target,Info(tip.Id))))continue;
-                count++;ImGui.PushID((int)tip.Id);StockIcon(tip.Id);
-                if(Button(Name(tip.Id)))LookUp(tip.Id);
-                Flow(250*Scale);Text($"近 {tip.Samples} 次有 {tip.Deposits} 次存入 {SpaceLabel(target)}");
-                Flow("设为首选");if(Button("设为首选")){SaveHome([tip.Id],target);activityNotice="已保存单品偏好，可在存放偏好中撤销。";}
-                ImGui.PopID();
-            }
-            if(count==0)Hint("暂无满足条件的建议。已有手动去向或常用规则会保留。");
-            return;
+            case 0: DrawBandAdvice();break;
+            case 1: case 2: DrawLearnedAdvice(scope,book);break;
+            case 3: DrawCleanup(scope,book);break;
         }
-        DrawBandAdvice();
     }
     private bool AdviceMatch(uint id)=>activityFilter=="" || id.ToString().Contains(activityFilter) ||
         Name(id).Contains(activityFilter,StringComparison.OrdinalIgnoreCase);
-
-    private void DrawBandAdvice()
-    {
-        var goals=new List<StockIpc.Goal>();
-        var rows=new List<(uint Id,int Bag,StockBand Band,string Action)>();
-        var kits=settings.KitGoals();
-        foreach(var (id,band) in settings.StockBands.Where(x=>AdviceMatch(x.Key)))
-        {
-            var rule=settings.Rules.GetValueOrDefault(id);
-            int n=stockIndex.Stock(id,rule,true);
-            bool blocked=!settings.CanRefill(id);
-            int floor=Math.Max(band.High,Math.Max(rule?.Amount??0,supplyTree.Needs.GetValueOrDefault(id)));
-            var goal=kits.TryGetValue(id,out var kit)?kit.BandGoal(id,floor):new StockIpc.Goal(id,floor);
-            int high=goal.Target;
-            string action=blocked?"禁止补货":n<band.Low?$"补至 {high}":n>high?"可归还":"正常";
-            if(!blocked && n<band.Low)goals.Add(goal);
-            rows.Add((id,n,band,action));
-        }
-        suggestedPicks.IntersectWith(goals.Select(g=>g.ItemId));
-        if(Button("全选不足项"))suggestedPicks.UnionWith(goals.Select(g=>g.ItemId));
-        Same();ImGui.BeginDisabled(suggestedPicks.Count==0);
-        if(Primary($"核对补货 {suggestedPicks.Count}"))ReviewLocal(goals.Where(g=>suggestedPicks.Contains(g.ItemId)).ToArray());
-        ImGui.EndDisabled();
-        Flow(310*Scale);ImGui.TextDisabled("在查找与备料的物品页设置背包上下限。");
-        if(rows.Count>0 && ImGui.BeginTable("##bandRows",5,ImGuiTableFlags.RowBg|ImGuiTableFlags.BordersInnerV))
-        {
-            ImGui.TableSetupColumn("物品");ImGui.TableSetupColumn("背包可用");ImGui.TableSetupColumn("下限");ImGui.TableSetupColumn("上限");ImGui.TableSetupColumn("建议");
-            LedgerHeaders(5,1,2,3);
-            foreach(var (id,bag,band,action) in rows)
-            {
-                ImGui.PushID((int)id);ImGui.TableNextRow();ImGui.TableNextColumn();
-                if(goals.Any(g=>g.ItemId==id))
-                {
-                    bool picked=suggestedPicks.Contains(id);
-                    if(ImGui.Checkbox("##refill",ref picked)){if(picked)suggestedPicks.Add(id);else suggestedPicks.Remove(id);}
-                    Same();
-                }
-                if(ImGui.Selectable(Name(id)))LookUp(id);
-                ImGui.TableNextColumn();NumericCell(bag.ToString());
-                ImGui.TableNextColumn();NumericCell(band.Low.ToString());ImGui.TableNextColumn();NumericCell(band.High.ToString());
-                ImGui.TableNextColumn();
-                if(action=="可归还" && !settings.TransitOnly && settings.Rules.GetValueOrDefault(id)?.Amount!=0)
-                {
-                    if(ImGui.SmallButton("预览归还"))
-                    {sortChoice.SelectGoal(new(Returns:new Dictionary<uint,KitAmount>{{id,new(bag)}}));StartReview();}
-                }
-                else Text(action);
-                ImGui.PopID();
-            }
-            ImGui.EndTable();
-        }
-        ImGui.Separator();
-        ImGui.TextWrapped("近 14 天至少 3 天有出库记录时，按有记录日期的出库量中位数建议上限。可用天数按出库速度估算，不能代表实际消耗。");
-        foreach(var t in usageTips.Where(x=>x.Suggested>0 && AdviceMatch(x.Id) &&
-            !settings.StockBands.ContainsKey(x.Id) && settings.CanRefill(x.Id) && !settings.Rules.ContainsKey(x.Id)))
-        {
-            double days=stockIndex.Stock(t.Id,null,true)*14d/t.Picked;
-            ImGui.PushID((int)t.Id);StockIcon(t.Id);Text($"{Name(t.Id)}    {t.Picks} 天取出 {t.Picked}    背包约 {days:N1} 天    建议保留 {t.Suggested}");
-            Flow("采用上下限");if(Button("采用上下限"))
-            {settings.StockBands[t.Id]=new(Math.Max(1,t.Suggested/2),t.Suggested);bandEditing=0;Change();}
-            ImGui.PopID();
-        }
-    }
 }

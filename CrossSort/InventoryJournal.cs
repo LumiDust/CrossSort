@@ -42,18 +42,22 @@ public sealed partial class Options
 internal sealed record StockEvent(DateTime At,uint Id,bool Hq,string From,string To,int Count,
     int Before,int After,string Activity,bool Verified)
 {
+    internal const string StorageChange="仓库交互中";
     internal bool Deposit=>Verified?From=="bag":From=="";
     internal string Warehouse=>Deposit?To:From;
 }
-internal sealed record StockObservation(uint Id,bool Hq,int Count,DateTime Since);
+internal sealed record StockObservation(uint Id,bool Hq,int Count,DateTime Since)
+{
+    public DateTime? FirstSeen {get;init;}
+}
 internal sealed record StockSnapshot(DateTime Seen,int Capacity,StockObservation[] Items);
-internal sealed record UsageTip(uint Id,string? Destination,int Deposits,int Samples,int Picks,int Suggested,long Picked);
 
 internal sealed partial class InventoryJournal
 {
     public ulong Owner {get;set;}
     public Dictionary<string,StockSnapshot> Latest {get;set;}=[];
     public List<StockEvent> Events {get;set;}=[];
+    public DateTime? TrimmedThrough {get;set;}
     private readonly Dictionary<string,Dictionary<(uint,bool),StockObservation>> index=[];
     internal int Revision {get;private set;}
     internal bool Dirty {get;private set;}
@@ -84,12 +88,17 @@ internal sealed partial class InventoryJournal
     private void Append(StockEvent row)
     {
         Events.Add(row);
-        if(Events.Count>6000)Events.RemoveRange(0,Events.Count-5800);
+        if(Events.Count>6000)
+        {
+            int remove=Events.Count-5800;
+            TrimmedThrough=Events[remove-1].At;
+            Events.RemoveRange(0,remove);
+        }
         Revision++;Dirty=true;
     }
     // Snapshots never infer a transfer between two windows. Reordering a
     // page is a no-op. A capacity change establishes a fresh baseline.
-    internal void Observe(string key,Stack?[] slots,DateTime now,bool changes=true)
+    internal void Observe(string key,Stack?[] slots,DateTime now,bool changes=true,bool storageOpen=false)
     {
         if(!Latest.TryGetValue(key,out var last) || last.Capacity!=slots.Length)changes=false;
         if(last!=null && now<last.Seen)return;
@@ -100,13 +109,14 @@ internal sealed partial class InventoryJournal
             var (id,hq)=group.Key;
             int count=group.Sum(x=>x.Count);
             var prior=old.GetValueOrDefault(group.Key);
-            next[group.Key]=new(id,hq,count,prior?.Count==count?prior.Since:now);
+            next[group.Key]=new(id,hq,count,prior?.Count==count?prior.Since:now)
+                {FirstSeen=prior?.FirstSeen??prior?.Since??now};
             if(changes && prior?.Count!=count)Diff(id,hq,prior?.Count??0,count);
         }
         if(changes)foreach(var (item,row) in old)
             if(!next.ContainsKey(item))Diff(row.Id,row.Hq,row.Count,0);
         void Diff(uint id,bool hq,int before,int after)=>Append(new(now,id,hq,before>after?key:"",
-            before>after?"":key,Math.Abs(after-before),before,after,"观察变化",false));
+            before>after?"":key,Math.Abs(after-before),before,after,storageOpen?StockEvent.StorageChange:"观察变化",false));
         if(key=="bag")ObserveReceipts(next);
         Latest[key]=new(now,slots.Length,next.Values.ToArray());index[key]=next;
         Revision++;Dirty=true;
@@ -146,26 +156,12 @@ internal sealed partial class InventoryJournal
         return Math.Max(0,(store.Seen-row.Since).Days);
     }
 
-    internal UsageTip[] Learn(DateTime now)
+    internal int HeldDays(string key,uint id,bool hq,int count,DateTime now)
     {
-        var tips=new List<UsageTip>();
-        foreach(var group in Events.Where(e=>e.At>=now.AddDays(-30) && e.At<=now &&
-                    e.Warehouse!="bag" && e.Warehouse!="").GroupBy(x=>x.Id))
-        {
-            // Count sessions, not the number of slots in a single operation.
-            var deposits=group.Where(x=>x.Deposit && !x.Verified).GroupBy(x=>(x.Warehouse,x.At.Ticks/TimeSpan.TicksPerHour))
-                .Select(g=>g.Last()).TakeLast(10).ToList();
-            var best=deposits.GroupBy(x=>x.Warehouse).OrderByDescending(g=>g.Count()).FirstOrDefault();
-            int n=best?.Count()??0;
-            var picks=group.Where(x=>!x.Deposit && (!x.Verified || x.Activity is "清单补货" or "备料") &&
-                    x.At>=now.AddDays(-14)).GroupBy(x=>x.At.ToLocalTime().Date)
-                .Select(g=>g.Sum(x=>(long)x.Count)).Order().ToArray();
-            string? preferred=n>=3 && n*4>=deposits.Count*3?best!.Key:null;
-            if(preferred!=null || picks.Length>=3)
-                tips.Add(new(group.Key,preferred,n,deposits.Count,picks.Length,
-                    picks.Length>=3?(int)Math.Clamp((picks[(picks.Length-1)/2]+picks[picks.Length/2]+1)/2,1,99999):0,
-                    picks.Sum()));
-        }
-        return tips.ToArray();
+        if(!Latest.TryGetValue(key,out var store) || index[key].GetValueOrDefault((id,hq)) is not {} row ||
+           row.Count!=count || store.Seen>now || now-store.Seen>TimeSpan.FromDays(1))return 0;
+        var first=row.FirstSeen??row.Since;
+        if(TrimmedThrough is {} cut && cut>first)first=cut;
+        return Math.Max(0,(store.Seen-first).Days);
     }
 }

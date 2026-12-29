@@ -32,7 +32,7 @@ internal static class JournalTests
             journal.Observe("A",[M(100,2),M(123,2)],now.AddDays(-7+i*2).AddHours(2));
             journal.Events.Add(new(now.AddDays(-3+i),456,false,"bag","A",1,0,1,"整理",true));
         }
-        test(journal.Learn(now) is [{Destination:"A",Id:123,Suggested:4,Picks:3}],"Journal history learns independent sessions and ignores automatic sorting");
+        test(StockTrends.Read(journal,now,new HashSet<string>{"A"}).GetValueOrDefault(123u) is {Destination:"A",Id:123,Median:4,Picks:3},"Journal history learns independent sessions and ignores automatic sorting");
         var path=Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".json");
         try
         {

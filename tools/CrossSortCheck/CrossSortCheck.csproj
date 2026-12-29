@@ -34,6 +34,8 @@
     <Compile Include="../../CrossSort/Kits.cs" Link="Kits.cs"/>
     <Compile Include="../../CrossSort/Market.cs" Link="Market.cs"/>
     <Compile Include="../../CrossSort/InventoryJournal.cs" Link="InventoryJournal.cs"/>
+    <Compile Include="../../CrossSort/StockTrends.cs" Link="StockTrends.cs"/>
+    <Compile Include="../../CrossSort/StockAdvice.cs" Link="StockAdvice.cs"/>
     <Compile Include="../../CrossSort/CapacityBlock.cs" Link="CapacityBlock.cs"/>
     <Compile Include="../../CrossSort/StockHints.cs" Link="StockHints.cs"/>
     <Compile Include="../../CrossSort/Planner.cs" Link="Planner.cs"/>

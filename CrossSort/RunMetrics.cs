@@ -30,7 +30,7 @@ internal sealed class RunMetrics
     }
 
     internal long WaitMs(long now)=>waited+(waitingSince is {} start?Math.Max(0,now-start):0);
-    internal static string Kind(TransferRun job)=>job.Path.Armory!=null?"兵装库":job.Path.GearIds!=null?"装备取件":job.Notebook?.FromKit==true?"清单补货":
+    internal static string Kind(TransferRun job)=>job.Path.Armory!=null?"兵装库":job.Path.GearIds!=null?"装备取件":job.Notebook?.FromAdvice==true?"库存补货":job.Notebook?.FromKit==true?"清单补货":
             job.RestockIds!=null?"备料":job.Path.Merge!=null?"合堆":job.Path.Target?.Label??
             (job.Path.Quick?"背包整理":job.Path.Transit!=null?"仅中转":"整理");
     internal RunSummary Snapshot(long now,bool completed,TransferRun job)

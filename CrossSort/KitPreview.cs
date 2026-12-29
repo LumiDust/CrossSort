@@ -19,6 +19,8 @@ public sealed partial class Plugin
         internal bool HasStock=>Rows.Any(r=>r.Kind!="原料" && r.Take>0);
         internal bool CanCraft=>!NoRoom && Block=="" && Limits.Crafts.Count!=0;
         internal bool SamePlan(KitPreview next)=>Owner==next.Owner && Zone==next.Zone &&
+            Batch.FromAdvice==next.Batch.FromAdvice && (Batch.Mix?.Count??0)==(next.Batch.Mix?.Count??0) &&
+            (Batch.Mix==null || Batch.Mix.All(p=>next.Batch.Mix?.GetValueOrDefault(p.Key)==p.Value)) &&
             Limits.Scope.SetEquals(next.Limits.Scope) && Limits.Reserve==next.Limits.Reserve &&
             Rows.SequenceEqual(next.Rows) && Block==next.Block && Engine==next.Engine &&
             NoRoom==next.NoRoom && StockBlocked==next.StockBlocked && Free==next.Free && After==next.After && MaterialsFree==next.MaterialsFree &&
@@ -28,6 +30,22 @@ public sealed partial class Plugin
             Limits.Crafts.All(p=>next.Limits.Crafts.GetValueOrDefault(p.Key)==p.Value);
     }
     private KitPreview? kitPreview;
+
+    // Advice is a temporary subset, not another enabled kit. Recompute the
+    // same IDs on every rehearsal and confirmation, never expand to all lists.
+    private KitPreview? PrepareDeparture(RecipeBatch batch)
+    {
+        if(!batch.FromAdvice)return PlanDeparture(settings.KitBatch(supplyTree,Info));
+        var current=new StockIndex(LookupStores().Where(s=>s.Key!="bag").Prepend(stores["bag"]),Included);
+        var supplies=settings.Targets.Count==0?new SupplyTree():SupplyTree.Calculate(current,settings,Recipes);
+        var needs=StockAdvice.Needs(settings,current,supplies,Info);
+        if(StockAdvice.Refill(needs,batch.Pickup!.Keys.ToHashSet()) is not {} selected)
+        {
+            kitPreview=null;kitNotice="所选物品已满足目标或不允许补货。";
+            return null;
+        }
+        return PlanDeparture(selected);
+    }
 
     private KitPreview PlanDeparture(RecipeBatch batch)
     {
@@ -155,7 +173,7 @@ public sealed partial class Plugin
 
     private void DrawKitPreview(KitPreview p)
     {
-        ImGui.TextColored(Gold,"出发试算 · "+(settings.Trip?.Name??"已启用清单"));
+        ImGui.TextColored(Gold,p.Batch.FromAdvice?"库存建议 · 仅核对所选物品":"出发试算 · "+(settings.Trip?.Name??"已启用清单"));
         Flow(310*Scale);Hint($"背包空格 {p.Free} → 取货后 {p.After} → 取料后 {p.MaterialsFree} · 预留 {p.Limits.Reserve}");
         if(p.Uncertain)ImGui.TextColored(Amber,"含缓存或未读仓库。执行前核对，超出确认范围时停止。");
         if(p.Cost!="")ImGui.TextWrapped($"{p.Engine} · 补采 {p.Limits.Gather.Count} 种 · 材料缺口参考 {p.Cost} 金币，未计水晶和传送费。空格仅估算取件阶段，品质以实际产出为准。");
@@ -186,9 +204,14 @@ public sealed partial class Plugin
 
     private void KitPreviewActions(KitPreview p)
     {
-        if(Button("返回修改")){kitPreview=null;return;}
+        if(Button(p.Batch.FromAdvice?"返回库存建议":"返回修改"))
+        {
+            kitPreview=null;
+            if(p.Batch.FromAdvice){Navigate(SpacePage);activityPage=2;adviceTab=0;}
+            return;
+        }
         Same();if(Button("刷新库存")){kitPreview=null;StartTour();return;}
-        Same();if(Button("重新试算")){RefillKits(settings.KitBatch(supplyTree,Info),true);return;}
+        Same();if(Button("重新试算")){RefillKits(p.Batch,true);return;}
         RightButtons("只取现货","补齐并制作");
         ImGui.BeginDisabled(!p.HasStock || p.StockBlocked);
         bool pickup=Button("只取现货");ImGui.EndDisabled();
@@ -202,7 +225,8 @@ public sealed partial class Plugin
            player.ContentId!=p.Owner || Read(Bag,140) is not {} slots || !Ordered("bag"))
         {kitPreview=null;kitNotice="环境变化，请重新试算。";return;}
         Remember("bag","背包",slots);
-        var next=PlanDeparture(settings.KitBatch(supplyTree,Info));
+        var next=PrepareDeparture(p.Batch);
+        if(next==null)return;
         if(!p.SamePlan(next)){kitPreview=next;kitNotice="库存或计划已变化，请核对更新后的试算。";return;}
         LaunchDeparture(next,craft);
     }

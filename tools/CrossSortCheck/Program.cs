@@ -29,6 +29,7 @@ KitTests.Run(Test);
 TripTests.Run(Test);
 MarketTests.Run(Test);
 JournalTests.Run(Test);
+StockAdviceTests.Run(Test);
 CapacityTests.Run(Test);
 StockIpcTests.Run(Test);
 AdvisorTests.Run(Test);
