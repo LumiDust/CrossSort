@@ -23,20 +23,7 @@ internal static class QuickStorage
             SupplyTree.Calculate(new StockIndex(scope,_=>true),rules,recipes??new());
         if(supplies.Error!="")return new(scope.ToDictionary(s=>s.Key,s=>s.Slots),["预览未应用，"+supplies.Error]);
         if(goal is {Returns:null} && held.Count==0)MergeBag(state,moves,rules,goal.FreeSlots>0?goal.FreeSlots:bag.Length);
-        if(goal?.Returns!=null)
-            for(int i=0;i<bag.Length;i++)
-                if(bag[i] is {} item && !goal.Allows(item))held.Add(new("bag",i));
-        var amounts=Movable(bag,rules,held,supplies);
-        var active=rules.BagGoals(bag);
-        var keeps=bag.Select((x,i)=>(x,i)).Where(p=>p.x is {Locked:false} item && amounts[p.i]<item.Count &&
-            (rules.Rules.ContainsKey(item.Id) || supplies.Needs.ContainsKey(item.Id) || active.ContainsKey(item.Id)))
-            .Select(p=>(p.x!.Id,p.x.Hq)).ToHashSet();
-        if(goal!=null)
-            for(int i=0;i<bag.Length;i++)
-                if(bag[i] is {} x && (!goal.Allows(x) ||
-                    rules.Rules.GetValueOrDefault(x.Id)?.Pin==i || goal.FreeSlots>0 && amounts[i]!=x.Count))
-                    amounts[i]=0;
-        if(goal?.Limits is {} caps)ReturnLimit.Apply(caps,bag,amounts);
+        var amounts=ProtectedAmounts(bag,rules,held,supplies,goal,out var keeps);
         var plan=DepositAll(scope,rules,name,state,moves,held,facts,notes,supplies,amounts,goal);
         if(goal is {FreeSlots:>0} && bag.Count(x=>x==null)<goal.FreeSlots)
             notes.Insert(0,$"目标 {goal.FreeSlots} 格，预计可留 {bag.Count(x=>x==null)} 格。其余物品受保护或没有合适的仓位。");
@@ -87,7 +74,26 @@ internal static class QuickStorage
         }
     }
 
-    internal static int[] Movable(Stack?[] bag,Options rules,HashSet<Cell> held,SupplyTree supplies)
+    internal static int[] ProtectedAmounts(Stack?[] bag,Options rules,HashSet<Cell> held,SupplyTree supplies,QuickGoal? goal,out HashSet<(uint Id,bool Hq)> keeps)
+    {
+        if(goal?.Returns!=null)
+            for(int i=0;i<bag.Length;i++)
+                if(bag[i] is {} item && !goal.Allows(item))held.Add(new("bag",i));
+        var amounts=Movable(bag,rules,held,supplies,goal?.Limits);
+        var active=rules.BagGoals(bag);
+        keeps=bag.Select((x,i)=>(x,i)).Where(p=>p.x is {Locked:false} item && amounts[p.i]<item.Count &&
+            (rules.Rules.ContainsKey(item.Id) || supplies.Needs.ContainsKey(item.Id) || active.ContainsKey(item.Id)))
+            .Select(p=>(p.x!.Id,p.x.Hq)).ToHashSet();
+        if(goal!=null)
+            for(int i=0;i<bag.Length;i++)
+                if(bag[i] is {} x && (!goal.Allows(x) ||
+                    rules.Rules.GetValueOrDefault(x.Id)?.Pin==i || goal.FreeSlots>0 && amounts[i]!=x.Count))
+                    amounts[i]=0;
+        return amounts;
+    }
+
+    internal static int[] Movable(Stack?[] bag,Options rules,HashSet<Cell> held,SupplyTree supplies,
+        IReadOnlyDictionary<(uint,bool),ReturnLimit>? limits=null)
     {
         var amounts=new int[bag.Length];
         var active=rules.BagGoals(bag);
@@ -99,6 +105,14 @@ internal static class QuickStorage
             if(!away && keep?.Amount==0)continue;
             var quality=keep?.Quality??Quality.Any;
             int need=away?0:Math.Max(keep?.Amount??0,supplies.Needs.GetValueOrDefault(id));
+            // In a receipt-scoped return, count existing stock towards any-grade
+            // demand before reserving additional items of the other grade.
+            if(limits!=null && quality==Quality.Any && need>0)
+            {
+                var floor=new KitAmount(need);
+                active[id]=active.TryGetValue(id,out var other)?other.Union(floor):floor;
+                need=0;
+            }
             bool hqFirst=quality==Quality.HqFirst || quality==Quality.Any && bag[group.First()]!.Hq;
             // Protecting a slot must not consume the quota ahead of the requested grade.
             bool preferGrade=quality is Quality.HqFirst or Quality.NqFirst;
@@ -113,12 +127,13 @@ internal static class QuickStorage
                 if(keep?.Pin==i && retained==0)continue;
                 amounts[i]=item.Count-retained;
             }
+            if(limits!=null)ReturnLimit.Apply(limits,bag,amounts,group);
             if(!active.TryGetValue(id,out var goal))continue;
             int Total(bool hq)=>group.Where(i=>bag[i]!.Hq==hq).Sum(i=>bag[i]!.Count);
             int Free(bool hq)=>group.Where(i=>bag[i]!.Hq==hq).Sum(i=>amounts[i]);
             int ah=Total(true),an=Total(false),h=ah-Free(true),n=an-Free(false);
             var desired=goal.Reserve((ah,an),(h,n),
-                quality==Quality.Any && keep is not {Pin:>=0} && !group.Any(i=>held.Contains(new("bag",i))));
+                limits==null && quality==Quality.Any && keep is not {Pin:>=0} && !group.Any(i=>held.Contains(new("bag",i))));
             foreach(bool hq in new[]{true,false})
             {
                 int extra=hq?desired.Hq-h:desired.Nq-n;

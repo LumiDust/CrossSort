@@ -70,6 +70,8 @@ public sealed partial class Plugin
     // still has to pass TickBatch's live comparison before the first call.
     private unsafe void BeginTransfers(Stack?[] bag,TransferRun job,bool continueInPlace=false)
     {
+        if(job.Path.Target is {Limits:not null} receipt && journal?.CanReturn(receipt,bag)!=true)
+        {EndTour("归还记录或背包数量已变化，请重新核对本次余量。");return;}
         if(!SaddleLayout.PlanFits(job.Expected,CurrentBirdCapacity()))
         {EndTour("鸟包可用格数与预览不符，未开始本轮移动。请刷新库存。");return;}
         if(job.Owner!=player.ContentId || job.Owner!=character || job.Zone!=client.TerritoryType ||

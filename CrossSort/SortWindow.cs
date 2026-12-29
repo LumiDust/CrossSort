@@ -136,11 +136,13 @@ public sealed partial class Plugin
                 if(plan.PartialSort)ImGui.TextWrapped(plan.Warnings[0]);
                 else ImGui.TextColored(Gold,restockIds!=null?"只补材料 · 按全部已启用目标取缺口，拆堆余量放回原仓。":
                     path.Transit!=null?"只整理所选仓库 · 按分类分配并排好仓内顺序。":
+                    path.Target is {Limits:not null}?"仅归还本次勾选的取货余量 · 保留出发前库存，按品质分别核对。":
                     path.Target is {Returns:not null}?"归还清单余量 · 其他物品不动，保留常用、备料与仍启用的清单。":
                     path.Quick?$"背包整理 · {(path.Target?.Arrange==true?"按规则排列背包":"保留原格位")} · {(path.Target?.Refill==true?"只补启用清单":"只存不取")} · 不重排其他仓库":
                     BagOnlyPreview?"只移动背包内的整堆物品，不访问雇员或鸟包。":
                     RetainerOnlyPreview?$"只在「{Label(view)}」仓内换位，背包只读。":"全面整理 · 按规则跨仓存取并排列各仓格位。");
                 var steps=path.Visits.SelectMany(x=>x.Moves).ToArray();
+                if(path.Target is {Returns:not null})DrawReturnDestinations(path,steps);
                 if(path.Target is {Returns:null} goal)
                 {
                     int added=path.Goal["bag"].OfType<Stack>().GroupBy(x=>(x.Id,x.Hq))
@@ -275,6 +277,23 @@ public sealed partial class Plugin
             }
         }
         finally {ImGui.EndPopup();}
+    }
+
+    private void DrawReturnDestinations(Schedule path,Transfer[] steps)
+    {
+        // Split steps stay in the bag. Only the final outbound transfer counts.
+        var sent=steps.Where(x=>x.From.Key=="bag" && x.To.Key!="bag").ToLookup(x=>(x.Item.Id,x.Item.Hq));
+        var keys=path.Target?.Limits?.Keys??sent.Select(g=>g.Key);
+        var height=Math.Min(5,keys.Count())*ImGui.GetTextLineHeightWithSpacing();
+        if(ImGui.BeginChild("##returnDestinations",new Vector2(0,height),false))
+            foreach(var key in keys)
+            {
+                var stores=sent[key].GroupBy(m=>m.To.Key)
+                    .Select(g=>$"{Label(g.Key)} ×{g.Sum(m=>m.Item.Count):N0}");
+                var destination=sent.Contains(key)?string.Join("、",stores):"留在背包";
+                ImGui.TextWrapped($"{Name(key.Item1)} {(key.Item2?"HQ":"NQ")}    →    {destination}");
+            }
+        ImGui.EndChild();
     }
 
     private void DrawExecution(TransferRun job)

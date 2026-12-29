@@ -28,6 +28,8 @@ public sealed partial class Plugin
         if(goal!=null && (goal.Returns!=null || deposits.Count==0 && delivered.Count==0))
         {
             var before=source.ToDictionary(s=>s.Key,s=>s.Slots);
+            if(goal.Limits!=null && (!before.TryGetValue("bag",out var pack) || journal?.CanReturn(goal,pack)!=true))
+                return new(before,["预览未应用，取货记录或同品质库存已变化，请重新选择归还余量。"]);
             if(deposits.Count!=0 || delivered.Count!=0)
                 return new(before,["预览未应用，请先完成或清除「本次入库」，再腾空或归还清单。"]);
             return QuickStorage.Build(source,settings,Name,Schedule.Copy(before),[],[],
@@ -44,7 +46,7 @@ public sealed partial class Plugin
 
     private void ResetSupplyWindow()
     {
-        kitIndex=0;kitNotice="";kitCopy=null;kitPreview=null;tripEditor=null;tripIdsSaved=false;
+        kitIndex=0;kitNotice="";kitCopy=null;kitPreview=null;tripEditor=null;returnDraft=null;tripIdsSaved=false;
         stockQuery="";stockPage=stockFilter=0;treeKey=null;showAllSupplies=false;
         supplyTree=new();draft=new();folded.Clear();stockItem=backProduct=0;
         stockMatches=[];refreshResults=true;stockIndex=new([], _=>false);

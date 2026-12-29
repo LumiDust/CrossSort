@@ -192,6 +192,7 @@ public sealed partial class Options
 
 internal sealed record QuickGoal(int FreeSlots=0,IReadOnlyDictionary<uint,KitAmount>? Returns=null)
 {
+    internal Guid ReceiptRun {get;init;}
     internal IReadOnlyDictionary<(uint,bool),ReturnLimit>? Limits {get;init;}
     internal bool Arrange {get;init;}
     internal bool Refill {get;init;}

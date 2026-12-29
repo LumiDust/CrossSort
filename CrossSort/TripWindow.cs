@@ -122,42 +122,117 @@ public sealed partial class Plugin
             ImGui.EndPopup();
         }
     }
+    private TripReturnDraft? returnDraft;
+    private bool returnTogether,returnWhole;
+    private void DrawReturnRows(TripReturnDraft draft)
+    {
+        var when=draft.Rows.Max(x=>x.Receipt.At).ToLocalTime();
+        Text($"取货时间 {when:MM-dd HH:mm}  ·  已选 {draft.Selected.Count} / {draft.Rows.Count} 项");
+        Flow("全选可还");
+        if(ImGui.SmallButton("全选可还"))draft.Selected.UnionWith(draft.Rows.Where(r=>r.Amount>0).Select(r=>r.Key));
+        Same();if(ImGui.SmallButton("清空"))draft.Selected.Clear();
+        var height=(Math.Min(8,draft.Rows.Count)+1.4f)*ImGui.GetFrameHeightWithSpacing();
+        if(!ImGui.BeginTable("##tripItems",7,ImGuiTableFlags.ScrollY|ImGuiTableFlags.ScrollX|ImGuiTableFlags.RowBg|
+            ImGuiTableFlags.BordersInnerH,new System.Numerics.Vector2(0,height)))return;
+        try
+        {
+            ImGui.TableSetupScrollFreeze(1,1);
+            ImGui.TableSetupColumn("选",ImGuiTableColumnFlags.WidthFixed,32*Scale);
+            ImGui.TableSetupColumn("物品及品质",ImGuiTableColumnFlags.WidthFixed,200*Scale);
+            foreach(var label in new[]{"出发前","实取","现有","可还"})
+                ImGui.TableSetupColumn(label,ImGuiTableColumnFlags.WidthFixed,65*Scale);
+            ImGui.TableSetupColumn("说明",ImGuiTableColumnFlags.WidthFixed,100*Scale);
+            ImGui.TableHeadersRow();
+            foreach(var row in draft.Rows)
+            {
+                var r=row.Receipt;
+                ImGui.TableNextRow();ImGui.TableNextColumn();
+                bool selected=draft.Selected.Contains(row.Key);
+                ImGui.BeginDisabled(row.Amount==0);
+                if(ImGui.Checkbox($"##return{r.Id}-{r.Hq}",ref selected))
+                {
+                    if(selected)draft.Selected.Add(row.Key);else draft.Selected.Remove(row.Key);
+                }
+                ImGui.EndDisabled();
+                ImGui.TableNextColumn();StockIcon(r.Id);Text($"{(r.Hq?"HQ":"NQ")}  {Name(r.Id)}");
+                ImGui.TableNextColumn();NumericCell($"{r.Before:N0}");
+                ImGui.TableNextColumn();NumericCell(r.Taken>0?$"{r.Taken:N0}":"—");
+                ImGui.TableNextColumn();NumericCell($"{row.Current:N0}");
+                ImGui.TableNextColumn();NumericCell($"{row.Amount:N0}",row.Amount>0?Aqua:Amber);
+                ImGui.TableNextColumn();ImGui.TextDisabled(row.Reason);
+            }
+        }
+        finally{ImGui.EndTable();}
+    }
+
     private void TripReturn(SupplyKit kit)
     {
         Flow("归还余量…");
         bool enabled=settings.Enabled(kit);
         ImGui.BeginDisabled(enabled || kit.Items.Count==0 || settings.TransitOnly || demo);
-        if(Button("归还余量…"))ImGui.OpenPopup("##tripReturn");
+        if(Button("归还余量…")){returnDraft=null;returnTogether=returnWhole=false;ImGui.OpenPopup("##tripReturn");}
         ImGui.EndDisabled();
         if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
             ImGui.SetTooltip("先停用该清单和引用它的组合，并勾选背包。仍保留常用、备料和其他清单所需数量。");
         ImGui.SetNextWindowSizeConstraints(default,ImGui.GetIO().DisplaySize*0.85f);
+        ImGui.SetNextWindowSize(new System.Numerics.Vector2(Math.Min(690*Scale,ImGui.GetIO().DisplaySize.X*0.85f),0),ImGuiCond.Always);
         if(!ImGui.BeginPopup("##tripReturn"))return;
         try
         {
             if(enabled || settings.TransitOnly || demo)return;
             var bag=Read(Bag,140);
             if(bag==null || !Ordered("bag")){Text("等待背包就绪");return;}
-            var recent=journal?.ReturnGoal(kit,bag);
-            ImGui.BeginDisabled(recent==null);
-            bool limited=Primary("只归还本次取回剩余");
-            ImGui.EndDisabled();
-            if(recent==null)ImGui.TextDisabled("没有可核实的剩余量，或同品质库存已混入。");
-            else
-            {
-                ImGui.TextDisabled("以下为取回余量上限，预览时还会扣除常用和备料等保留量。");
-                if(ImGui.BeginChild("##receiptItems",new System.Numerics.Vector2(380*Scale,
-                    Math.Min(8,recent.Limits!.Count)*ImGui.GetTextLineHeightWithSpacing()),false))
-                    foreach(var (pair,limit) in recent.Limits)
-                        Text($"{Name(pair.Item1)} {(pair.Item2?"HQ":"NQ")} · 最多 {limit.Ceiling-limit.Keep}");
-                ImGui.EndChild();
-            }
+            if(ImGui.RadioButton("本次取回剩余",!returnWhole))returnWhole=false;
+            Same();
+            if(ImGui.RadioButton("本单全部余量",returnWhole))returnWhole=true;
             ImGui.Separator();
-            bool all=Button("全部可归还余量…");
-            ImGui.TextDisabled("包括出发前已有的物品。两种范围都会先预览。");
-            if(!limited && !all)return;
+            if(returnWhole)
+            {
+                ImGui.TextWrapped("包括出发前已有的物品。只处理当前清单，仍保留常用、备料和其他已启用清单所需的数量。");
+                if(Primary("预览整单归还"))
+                {
+                    ImGui.CloseCurrentPopup();
+                    sortChoice.SelectGoal(new(Returns:new Dictionary<uint,KitAmount>(kit.Items)));
+                    StartReview();
+                }
+                return;
+            }
+            if(journal!=null && journal.Owner==character && character==player.ContentId)
+            {
+                if(returnDraft==null || returnDraft.Revision!=journal.Revision || !returnDraft.Bag.SequenceEqual(bag))
+                {
+                    var previous=returnDraft;
+                    returnDraft=new(journal,kit,settings,bag,supplyTree,returnTogether);
+                    if(previous!=null)
+                    {
+                        if(previous.Run==returnDraft.Run)returnDraft.Selected.IntersectWith(previous.Selected);
+                        else returnDraft.Selected.Clear();
+                    }
+                }
+                if(returnDraft.HasOthers && ImGui.Checkbox("包含同次取货的其他已停用清单",ref returnTogether))
+                {
+                    var previous=returnDraft;
+                    returnDraft=new(journal,kit,settings,bag,supplyTree,returnTogether);
+                    foreach(var row in previous.Rows)
+                        if(!previous.Selected.Contains(row.Key))returnDraft.Selected.Remove(row.Key);
+                }
+            }
+            else returnDraft=null;
+            if(returnDraft is {Rows.Count:>0} draft)
+            {
+                DrawReturnRows(draft);
+                ImGui.TextWrapped("可还数量已扣除原有库存、常用、备料和其他清单保留量。实际去向与仓位在下一步核对。");
+            }
+            else ImGui.TextDisabled("该清单没有匹配的近期取货记录。");
+            if(supplyTree.Error!="")ImGui.TextWrapped(supplyTree.Error);
+            ImGui.Separator();
+            ImGui.BeginDisabled(returnDraft==null || returnDraft.Selected.Count==0);
+            bool limited=Primary("预览归还所选");
+            ImGui.EndDisabled();
+            var recent=limited?returnDraft?.SelectedGoal():null;
+            if(recent==null)return;
             ImGui.CloseCurrentPopup();
-            sortChoice.SelectGoal(all?new(Returns:new Dictionary<uint,KitAmount>(kit.Items)):recent!);
+            sortChoice.SelectGoal(recent);
             StartReview();
         }
         finally{ImGui.EndPopup();}

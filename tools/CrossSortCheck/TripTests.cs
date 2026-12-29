@@ -82,6 +82,47 @@ internal static class TripTests
             test(loaded.ReturnGoal(trip,result.Result["bag"])==null,"Trip repeated return has no surplus");
         }
         finally{File.Delete(file);}
+        var draft=new TripReturnDraft(journal,trip,rules,live,new(),false);
+        test(draft.Rows.Single() is {Amount:8,Current:38,Receipt.Taken:30} &&
+            draft.SelectedGoal()?.Limits?[(200,false)].Keep==30,"Trip receipt compares actual take and current rule-adjusted return");
+        var oldId=Guid.NewGuid();
+        var latestId=Guid.NewGuid();
+        var older=new InventoryJournal{Owner=1,Receipts=[
+            new(oldId,200,false,20,18,38,now,[trip.Id]),
+            new(latestId,201,false,0,2,2,now.AddMinutes(1),[trip.Id])]};
+        test(older.ReturnGoal(trip,live)==null,"Trip removing latest item cannot reactivate older pickup");
+        var companion=new SupplyKit{Items=new(){{200,new(60)},{202,new(8)}}};
+        var common=new SupplyKit{Items=new(){{200,new(20)}},Active=true};
+        var grouped=new Options{Kits=[trip,companion,common]};
+        var groupJournal=new InventoryJournal{Owner=1,Receipts=[
+            new(latestId,200,false,0,15,15,now,[trip.Id,companion.Id]){Taken=15},
+            new(latestId,200,true,20,5,25,now,[companion.Id]){Taken=5},
+            new(latestId,202,false,0,8,8,now,[companion.Id]){Taken=8}]};
+        var pack=new Stack?[]{P(15),P(25,true),new Stack(202,false,8,99,6),null};
+        var one=new TripReturnDraft(groupJournal,trip,grouped,pack,new(),false);
+        test(one.HasOthers && one.Rows.Single().Amount==15,"Trip default stays on one list even for shared receipts");
+        var combined=new TripReturnDraft(groupJournal,trip,grouped,pack,new(),true);
+        test(combined.Rows.Count==3 && combined.Rows.Sum(x=>x.Amount)==28,
+            "Trip combined return counts shared items once and credits the original 20 HQ toward the active goal");
+        combined.Selected.Remove((200,true));
+        var partialGoal=combined.SelectedGoal()!;
+        test(!partialGoal.Allows(P(1,true)) && partialGoal.Allows(P(1)) &&
+            groupJournal.CanReturn(partialGoal,pack),"Trip keeps unchecked grades out of the final goal");
+        List<Store> pickup=[S("bag",pack),S("bird",null,null,null,null)];
+        var prior=pickup.ToDictionary(s=>s.Key,s=>s.Slots);
+        var planned=QuickStorage.Build(pickup,grouped,_=>"p",Schedule.Copy(prior),[],[],null,null,partialGoal);
+        var scheduled=QuickStorage.ScheduleInbound(prior,planned);
+        test(scheduled.Target?.ReceiptRun==latestId && scheduled.Goal["bag"][1]?.Count==25 &&
+            scheduled.Goal["bird"].OfType<Stack>().Sum(x=>x.Count)==23,
+            "Trip selected return survives scheduling and credits protected holdings");
+        combined.Selected.Clear();
+        test(combined.SelectedGoal()==null,"Trip empty selection cannot expand to a full return");
+        companion.Active=true;
+        test(!new TripReturnDraft(groupJournal,trip,grouped,pack,new(),true).HasOthers,
+            "Trip active companion never joins the selected list");
+        groupJournal.Observe("bag",[P(19),pack[1],pack[2],null],now);
+        groupJournal.Observe("bag",pack,now);
+        test(!groupJournal.CanReturn(partialGoal,pack),"Trip rejects mixed stock even after count falls back to preview");
         journal.Observe("bag",[P(39),null,null,null],now.AddMinutes(2));
         test(journal.ReturnGoal(trip,live)==null,"Trip unrelated increase invalidates prior receipt");
     }
