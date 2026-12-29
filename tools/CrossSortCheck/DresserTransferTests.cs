@@ -28,17 +28,200 @@ internal static class DresserTransferTests
             a with{Hq=true},a with{Hq=null},a with{Referenced=null},a with{Stain0=null},a with{Stain1=null}];
         bool Invalid(DresserReview r)=>!Valid(r) && Refused(()=>new DresserTransfer(r));
         test(unsafeSlots.All(s=>DresserReview.Block(s,1,0,false,false,false)!="" && Invalid(review with{Slots=[s]})) &&
-            Invalid(review with{Slots=[]}) && Invalid(review with{Free=1}) &&
+            Invalid(review with{Slots=[]}) && Invalid(review with{Free=0}) &&
             Invalid(review with{Slots=[a,b with{Id=a.Id}]}) && Invalid(review with{Slots=[a,b with{Slot=a.Slot}]}),
             "Dresser rejects unsafe dyes, outfits, plates, quality, unknown metadata, duplicate IDs or slots and insufficient room");
+        var one=review with{Free=1};
+        test(Valid(one) && one.EstimatedWaves==2 && review.EstimatedWaves==1,
+            "Dresser can approve more items than free slots and estimates the number of cabinet visits");
         test(DresserReview.Block(a,1,0,false,false,false)=="" && DresserReview.Block(a,2,0,false,false,false)!="" &&
             DresserReview.Block(a,1,1,false,false,false)!="" && DresserReview.Block(a,1,0,true,false,false)!="" &&
             DresserReview.Block(a,1,0,false,true,false)!="" && DresserReview.Block(a,1,0,false,false,true)!="",
             "Dresser blocks duplicate, carried, stored, gearset and protected items");
     }
 
+    // Simulate a bag in which only a few slots are available. A confirmed
+    // deposit frees its exact cell. Skips and deferred repairs keep that cell.
+    private sealed class Scenario
+    {
+        internal readonly DresserSlot[] Slots;
+        internal readonly GearOrder[] Orders;
+        internal readonly DresserReview Review;
+        internal readonly DresserTransfer Batch;
+        internal readonly HashSet<uint> Deposited=[];
+        internal readonly Dictionary<uint,int> Carried=[];
+        internal readonly Dictionary<uint,GearPiece> Bag=[];
+        internal int Free=>Review.Free-Bag.Count;
+        internal DresserSlot[] Live=>Slots[Batch.Index..];
+
+        internal Scenario(int total,int capacity)
+        {
+            Slots=Enumerable.Range(0,total).Select(i=>new DresserSlot(40+i,(uint)(100+i),0,0,0,false,false)).ToArray();
+            Orders=Slots.Select(Order).ToArray();
+            Review=new(123,179,5000,GearNavigation.Auto,Slots,capacity,true);
+            Batch=new(Review);
+        }
+
+        internal void Restore(bool worn=false)
+        {
+            int index=Batch.Index;
+            var item=Slots[index];
+            if(Batch.Current!=item || !Batch.CanRequest(Live,Carried,Free))
+                throw new Exception($"Dresser blocked expected restore {index} in wave {Batch.Wave}");
+            Batch.BeginRequest(item);
+            int slot=Enumerable.Range(0,Review.Free).First(i=>Bag.Values.All(p=>p.Slot!=i));
+            var piece=new GearPiece(item.Id,0,slot,false,0,(ushort)(worn?29999:30000),0);
+            Bag.Add(item.Id,piece);Carried.Add(item.Id,1);
+            Batch.Accept(Slots[(index+1)..],1,piece);
+        }
+
+        internal CabinetRun Bind()
+        {
+            Batch.CheckRestored(Live,Carried);
+            return Batch.BindStorage(Orders,id=>Bag[id]);
+        }
+
+        internal void Store(CabinetRun queue)
+        {
+            var order=queue.Current;
+            uint id=order.Item.Id;
+            if(!queue.Allows(order,GearAction.Store,0,[Bag[id]],77) || !Deposited.Add(id))
+                throw new Exception($"Dresser unauthorized or repeated deposit of {id}");
+            Bag.Remove(id);Carried.Remove(id);
+            queue.Advance(false);
+        }
+    }
+
+    private static void Waves(Action<bool,string> test)
+    {
+        var s=new Scenario(12,5);
+        var batch=s.Batch;
+        test(s.Review.EstimatedWaves==3 && batch.Count==12 && batch.Index==0 && batch.Wave==1 &&
+            batch.WaveStart==0 && batch.WaveEnd==5 && !batch.WaveFull && !batch.Complete,
+            "Dresser starts a twelve-item transfer with five available cells");
+        foreach(int start in new[]{0,5,10})
+        {
+            int end=Math.Min(start+5,12);
+            test(batch.Wave==start/5+1 && batch.Index==start && batch.WaveStart==start && batch.WaveEnd==end,
+                $"Dresser wave {batch.Wave} uses the next {end-start} approved slots");
+            for(int i=start;i<end;i++)s.Restore();
+            test(batch.WaveFull && batch.Complete==(end==12) && batch.Index==end &&
+                s.Bag[s.Slots[start].Id].Slot==0 && !batch.CanRequest(s.Live,s.Carried,s.Free) &&
+                (batch.Complete || Refused(()=>batch.BeginRequest(s.Slots[end]))),
+                $"Dresser wave {batch.Wave} reuses freed cells but cannot overrun the wave");
+            var queue=s.Bind();
+            test(queue.Plan.Lines.SequenceEqual(s.Orders[start..end]) && Refused(()=>batch.FitWave(1)) &&
+                Refused(()=>batch.BindStorage(s.Orders,id=>s.Bag[id])),
+                $"Dresser binds only wave {batch.Wave} and refuses a second handoff");
+            for(int i=start;i<end;i++)s.Store(queue);
+            if(end==12)
+            {
+                test(Refused(()=>batch.AdvanceWave(queue,s.Deposited,s.Carried,s.Free)) &&
+                    batch.Complete && batch.Index==12 && s.Deposited.Count==12 && s.Bag.Count==0,
+                    "Dresser completes 5+5+2 without another wave or repeated deposit");
+                break;
+            }
+            if(start!=0)
+            {
+                var lostHistory=new HashSet<uint>(s.Deposited);
+                lostHistory.Remove(s.Slots[0].Id);
+                lostHistory.Add(s.Slots[end].Id);
+                test(Refused(()=>batch.AdvanceWave(queue,lostHistory,s.Carried,s.Free)),
+                    "Dresser cannot substitute a future item for an earlier deposit even when totals match");
+            }
+            batch.AdvanceWave(queue,s.Deposited,s.Carried,s.Free);
+            test(Refused(()=>batch.AdvanceWave(queue,s.Deposited,s.Carried,s.Free)) &&
+                !batch.CanRequest([s.Slots[0],..s.Live],s.Carried,s.Free) &&
+                !batch.CanRequest(s.Live,new Dictionary<uint,int>{{s.Slots[0].Id,1}},s.Free),
+                "Dresser rejects stale cabinet completion and reappearance of a deposited piece");
+        }
+    }
+
+    private static void OneCell(Action<bool,string> test)
+    {
+        var s=new Scenario(4,1);
+        var batch=s.Batch;
+        for(int i=0;i<s.Slots.Length;i++)
+        {
+            batch.FitWave(s.Free);
+            if(batch.Wave!=i+1 || batch.WaveStart!=i || batch.WaveEnd!=i+1)
+                throw new Exception("Unexpected one-cell wave");
+            s.Restore();
+            batch.FitWave(s.Free);
+            batch.CheckReceipts(id=>s.Bag[id]);
+            var queue=s.Bind();
+            if(!ReferenceEquals(queue.Current,s.Orders[i]) || queue.Plan.Lines.Length!=1)
+                throw new Exception("Unexpected one-cell handoff");
+            s.Store(queue);
+            if(!batch.Complete)batch.AdvanceWave(queue,s.Deposited,s.Carried,s.Free);
+        }
+        test(s.Review.EstimatedWaves==4 && batch.Wave==4 && batch.Complete && s.Free==1 &&
+            s.Deposited.SetEquals(s.Slots.Select(slot=>slot.Id)) && batch.Received.All(p=>p.Slot==0) &&
+            Refused(()=>batch.BeginRequest(s.Slots[0])),
+            "Dresser makes four single-slot trips under one approval without replaying a receipt");
+
+        var growth=new Scenario(6,5);
+        growth.Batch.FitWave(1);
+        growth.Restore();
+        var first=growth.Bind();
+        growth.Store(first);
+        growth.Batch.AdvanceWave(first,growth.Deposited,growth.Carried,growth.Free);
+        test(growth.Batch.WaveStart==1 && growth.Batch.WaveEnd==6 &&
+            !growth.Batch.CanRequest([growth.Slots[1] with{Stain1=2},..growth.Slots[2..]],growth.Carried,5) &&
+            !growth.Batch.CanRequest([growth.Slots[1] with{Referenced=true},..growth.Slots[2..]],growth.Carried,5),
+            "Dresser resizes after a trip but rejects changed dye or plate references on return");
+    }
+
+    private static void CapacityChanges(Action<bool,string> test)
+    {
+        var s=new Scenario(6,3);
+        var batch=s.Batch;
+        test(Refused(()=>batch.FitWave(0)),"Dresser needs at least one free slot at the start of a wave");
+        batch.FitWave(1);
+        test(batch.WaveEnd==1,"Dresser reduces capacity before the first request");
+        batch.FitWave(3);
+        test(batch.WaveEnd==3,"Dresser recalculates capacity before any receipt");
+        s.Restore(worn:true);s.Restore();s.Restore();
+        var queue=s.Bind();
+        queue.Advance(false,deferred:1);
+        queue.Advance(true);
+        test(Refused(()=>batch.AdvanceWave(queue,s.Deposited,s.Carried,1)) && batch.Wave==1,
+            "Dresser cannot advance an unfinished cabinet queue");
+        s.Store(queue);
+        uint worn=s.Slots[0].Id,skipped=s.Slots[1].Id,stored=s.Slots[2].Id;
+        test(queue.Deferred==1 && queue.Skipped==1 && queue.Stored==1 && s.Free==1 &&
+            Refused(()=>batch.AdvanceWave(queue,s.Deposited,new Dictionary<uint,int>{{worn,1}},1)) &&
+            Refused(()=>batch.AdvanceWave(queue,s.Deposited,new Dictionary<uint,int>{{skipped,1}},1)) &&
+            Refused(()=>batch.AdvanceWave(queue,s.Deposited,new Dictionary<uint,int>(s.Carried){{stored,1}},1)) &&
+            Refused(()=>batch.AdvanceWave(queue,new HashSet<uint>(),s.Carried,1)) && batch.Wave==1,
+            "Dresser checks retained, deferred and actually deposited IDs against live inventory before advancing");
+        batch.AdvanceWave(queue,s.Deposited,s.Carried,s.Free);
+        test(batch.Wave==2 && batch.WaveStart==3 && batch.WaveEnd==4 && batch.Index==3 &&
+            !batch.CanRequest(s.Live,new Dictionary<uint,int>{{skipped,1}},1),
+            "Dresser shrinks the next wave when a skipped piece and worn gear still occupy two cells");
+        s.Restore(worn:true);
+        var next=s.Bind();
+        next.Advance(false,deferred:1);
+        test(s.Free==0 && Refused(()=>batch.AdvanceWave(next,s.Deposited,s.Carried,0)) &&
+            batch.Wave==2 && batch.Index==4 && !batch.Complete && !batch.CanRequest(s.Live,s.Carried,0),
+            "Dresser stops with two unrequested items when all available cells hold retained gear");
+
+        var partial=new Scenario(4,3);
+        partial.Restore();
+        partial.Batch.FitWave(1);
+        partial.Batch.FitWave(3);
+        test(partial.Batch.WaveEnd==2 && !partial.Batch.WaveFull,
+            "Dresser shrinks an active wave without expanding it again mid-transfer");
+        partial.Batch.FitWave(0);
+        test(partial.Batch.WaveFull && partial.Bind().Plan.Lines.SequenceEqual(partial.Orders[..1]),
+            "Dresser can hand over an already received piece after losing all remaining space");
+    }
+
     internal static void Run(Action<bool,string> test)
     {
+        Waves(test);
+        OneCell(test);
+        CapacityChanges(test);
         // The user chose the last slot first. The live list is in physical order.
         var a=new DresserSlot(799,101,0,0,0,false,false);
         var b=new DresserSlot(0,202,0,0,0,false,false);
@@ -57,7 +240,8 @@ internal static class DresserTransferTests
             Refused(()=>batch.BeginRequest(b)) && batch.Check([b],1)==RestoreResult.Mismatch,
             "Dresser freezes selected order independently of display order, checks every slot and refuses unsolicited results");
         batch.BeginRequest(a);
-        test(batch.Pending && !batch.CanRequest([b,a],carried,2) && Refused(()=>batch.BeginRequest(a)) &&
+        test(batch.Pending && !batch.CanRequest([b,a],carried,2) && Refused(()=>batch.FitWave(1)) &&
+            Refused(()=>batch.BeginRequest(a)) &&
             Refused(()=>batch.BeginRequest(b)) && batch.Check([a,b],0)==RestoreResult.Waiting &&
             batch.Check([b],0)==RestoreResult.Waiting && batch.Check([a,b],1)==RestoreResult.Waiting &&
             Refused(()=>batch.Accept([b],0,first)) && Refused(()=>batch.Accept([a,b],1,first)) && batch.Index==0,

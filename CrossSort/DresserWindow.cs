@@ -116,8 +116,10 @@ public sealed partial class Plugin
     {
         if(Button("返回修改")){transferReview=null;transferConsent=false;return;}
         Flow(310*Scale);Hint($"投影台 → 收藏柜    {review.Slots.Length} 件    背包空位 {review.Free} 格");
+        ImGui.TextColored(Aqua,$"预计 {review.EstimatedWaves} 批 · 首批 {Math.Min(review.Slots.Length,review.Free)} 件    整单只确认一次");
         ImGui.TextWrapped((review.CheckCabinet?"先开柜核实收录，再前往投影台。":"本次登录已核对收藏柜。")+
-            $"逐件取出后统一收纳。移动方式 · {GearNavNames[(int)review.Path]}，仅限当前区域。");
+            "每批收纳后按实际空位取下一批。"+
+            $"移动方式 · {GearNavNames[(int)review.Path]}，仅限当前区域。");
         if(Panel("##dresserReview",0,Math.Max(115*Scale,ImGui.GetContentRegionAvail().Y-145*Scale)))
         {
             foreach(var s in review.Slots)
@@ -128,7 +130,7 @@ public sealed partial class Plugin
         }
         EndPanel();
         ImGui.TextWrapped((review.Path==GearNavigation.Manual?"请自行靠近目标。":"将按需移动角色。")+
-            "会关闭投影台。收纳会重置精炼度并移除队徽，耐久不足会跳过。已取出的装备不会自动放回，重新存入投影台可能消耗幻象棱晶。");
+            "往返时会关闭投影台或收藏柜。耐久不足会跳过，收纳后仍无空位才停止取件。收纳会重置精炼度并移除队徽。已取出的装备不会自动放回，重新存入投影台可能消耗幻象棱晶。");
         ImGui.Checkbox("我已核对以上装备，同意取出并收纳",ref transferConsent);
         long now=Environment.TickCount64;
         bool expired=now-review.Started>=90000;

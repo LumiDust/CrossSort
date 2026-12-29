@@ -5,9 +5,11 @@ namespace CrossSort;
 internal sealed record DresserReview(ulong Owner,uint Zone,long Started,GearNavigation Path,
     DresserSlot[] Slots,int Free,bool CheckCabinet)
 {
+    internal int EstimatedWaves=>Free>0 && Slots.Length>0?1+(Slots.Length-1)/Free:0;
+
     internal bool Valid(ulong owner,uint zone,GearNavigation path,long now,bool acknowledged)=>
         acknowledged && Owner!=0 && Owner==owner && Zone!=0 && Zone==zone && Path==path &&
-        now-Started is >=1000 and <90000 && Slots.Length>0 && Slots.Length<=Free &&
+        now-Started is >=1000 and <90000 && Slots.Length>0 && Free>0 &&
         Slots.All(s=>s.Restorable && s.Hq==false) &&
         Slots.DistinctBy(s=>s.Id).Count()==Slots.Length && Slots.DistinctBy(s=>s.Slot).Count()==Slots.Length;
 
@@ -31,7 +33,14 @@ internal sealed class DresserTransfer
 {
     private readonly DresserSlot[] slots;
     private readonly List<GearPiece> received=[];
+    private readonly HashSet<uint> stored=[];
+    private CabinetRun? storage;
     internal IReadOnlyList<GearPiece> Received=>received;
+    internal IEnumerable<GearPiece> WaveReceipts=>received.Skip(WaveStart);
+    internal int Wave {get;private set;}=1;
+    internal int WaveStart {get;private set;}
+    internal int WaveEnd {get;private set;}
+    internal bool WaveFull=>Index==WaveEnd;
     internal int Count=>slots.Length;
     internal int Index=>received.Count;
     internal bool Pending {get;private set;}
@@ -41,14 +50,44 @@ internal sealed class DresserTransfer
     internal DresserTransfer(DresserReview review)
     {
         slots=review.Slots.ToArray();
-        if(slots.Length==0 || slots.Length>review.Free || slots.Any(s=>!s.Restorable || s.Hq!=false) ||
+        if(slots.Length==0 || review.Free<=0 || slots.Any(s=>!s.Restorable || s.Hq!=false) ||
            slots.DistinctBy(s=>s.Id).Count()!=Count || slots.DistinctBy(s=>s.Slot).Count()!=Count)
             throw new InvalidOperationException("转存清单含重复、受保护或无法确认的物品。");
+        FitWave(review.Free);
+    }
+
+    // Re-read the budget at the dresser, then only shrink an active wave.
+    // An armory delivery must not let us start the next wave before deposit.
+    internal void FitWave(int free)
+    {
+        if(Pending || storage!=null || free<0)
+            throw new InvalidOperationException("当前批次尚未核实，不能调整空位。");
+        if(Index==WaveStart && free==0)
+            throw new InvalidOperationException("背包已满，剩余装备未取出。请先腾出至少 1 格。");
+        int end=Index+Math.Min(free,Count-Index);
+        WaveEnd=Index==WaveStart?end:Math.Min(WaveEnd,end);
+    }
+
+    internal void AdvanceWave(CabinetRun completed,IReadOnlySet<uint> deposited,IReadOnlyDictionary<uint,int> counts,int free)
+    {
+        if(!ReferenceEquals(storage,completed) || !WaveFull || Complete || Pending ||
+           completed.Index!=WaveEnd-WaveStart || completed.PendingCount!=0 ||
+           completed.Stored+completed.Skipped+completed.Deferred!=completed.Index ||
+           !stored.IsSubsetOf(deposited) || deposited.Count!=stored.Count+completed.Stored ||
+           WaveReceipts.Count(p=>deposited.Contains(p.Id))!=completed.Stored ||
+           received.Any(p=>counts.GetValueOrDefault(p.Id)!=(deposited.Contains(p.Id)?0:1)))
+            throw new InvalidOperationException("本批收纳结果或身上装备与确认清单不符，未继续取出。");
+        if(free<=0)throw new InvalidOperationException("本批收纳后背包已满，剩余装备未取出。请先腾出至少 1 格。");
+        stored.UnionWith(deposited);
+        storage=null;
+        WaveStart=Index;
+        Wave++;
+        FitWave(free);
     }
 
     internal bool CanRequest(IReadOnlyList<DresserSlot> live,IReadOnlyDictionary<uint,int> counts,int free)
     {
-        if(Pending || Complete || free<Count-Index)return false;
+        if(Pending || WaveFull || free<WaveEnd-Index)return false;
         var bySlot=live.ToLookup(s=>s.Slot);
         var byId=live.ToLookup(s=>s.Id);
         for(int i=0;i<Count;i++)
@@ -56,7 +95,7 @@ internal sealed class DresserTransfer
             var s=slots[i];
             if(i<Index)
             {
-                if(bySlot.Contains(s.Slot) || byId.Contains(s.Id) || counts.GetValueOrDefault(s.Id)!=1)return false;
+                if(bySlot.Contains(s.Slot) || byId.Contains(s.Id) || counts.GetValueOrDefault(s.Id)!=(stored.Contains(s.Id)?0:1))return false;
             }
             else if(counts.GetValueOrDefault(s.Id)!=0 || bySlot[s.Slot].Count()!=1 ||
                 byId[s.Id].Count()!=1 || bySlot[s.Slot].First()!=s)return false;
@@ -66,7 +105,7 @@ internal sealed class DresserTransfer
 
     internal void BeginRequest(DresserSlot item)
     {
-        if(Pending || Complete || item!=Current)throw new InvalidOperationException("取出请求不在确认范围内。");
+        if(Pending || WaveFull || item!=Current)throw new InvalidOperationException("取出请求不在确认范围内。");
         Pending=true;
     }
 
@@ -82,32 +121,32 @@ internal sealed class DresserTransfer
     internal void Accept(IReadOnlyList<DresserSlot> live,int carried,GearPiece piece)
     {
         if(Check(live,carried)!=RestoreResult.Received || piece.Id!=Current.Id || piece.Hq ||
-           piece.Slot<0 || received.Any(r=>r.Container==piece.Container && r.Slot==piece.Slot))
+           piece.Slot<0 || WaveReceipts.Any(r=>r.Container==piece.Container && r.Slot==piece.Slot))
             throw new InvalidOperationException("取出结果与确认清单不符。");
         received.Add(piece);Pending=false;
     }
 
     internal void CheckReceipts(Func<uint,GearPiece> read)
     {
-        foreach(var piece in received)
+        foreach(var piece in WaveReceipts)
             if(read(piece.Id)!=piece)
                 throw new InvalidOperationException("已取出的装备、格位或属性发生变化。");
     }
 
     internal void CheckRestored(IReadOnlyList<DresserSlot> live,IReadOnlyDictionary<uint,int> counts)
     {
-        if(!Complete || Pending || slots.Any(s=>counts.GetValueOrDefault(s.Id)!=1 ||
+        if(!WaveFull || Pending || slots.Take(Index).Any(s=>counts.GetValueOrDefault(s.Id)!=(stored.Contains(s.Id)?0:1) ||
            live.Any(x=>x.Id==s.Id || x.Slot==s.Slot)))
             throw new InvalidOperationException("取出后的投影台格位或身上数量发生变化。");
     }
 
     internal CabinetRun BindStorage(GearOrder[] orders,Func<uint,GearPiece> read)
     {
-        if(!Complete || Pending || orders.Length!=Count)
-            throw new InvalidOperationException("尚未核实全部取出结果。");
+        if(!WaveFull || Pending || storage!=null || orders.Length!=Count)
+            throw new InvalidOperationException("本批取出结果尚未核实或已交给收藏柜。");
         CheckReceipts(read);
-        var queue=new CabinetRun(new(orders.ToArray(),[],null));
-        for(int i=0;i<Count;i++)
+        var queue=new CabinetRun(new(orders[WaveStart..WaveEnd],[],null));
+        for(int i=WaveStart;i<WaveEnd;i++)
         {
             var o=orders[i];
             var slot=slots[i];
@@ -118,6 +157,7 @@ internal sealed class DresserTransfer
                !queue.Bind(received[i]))
                 throw new InvalidOperationException("已取出的装备、格位或收纳范围发生变化。");
         }
+        storage=queue;
         return queue;
     }
 }

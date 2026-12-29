@@ -10,7 +10,7 @@ namespace CrossSort;
 public sealed partial class Plugin
 {
     private const string DresserAddon="MiragePrismPrismBox";
-    private enum DresserPhase { Start, Leaving, Inspect, Approach, Loading, Restore, Deposit }
+    private enum DresserPhase { Start, Leaving, Inspect, Approach, Loading, Restore, Deposit, Between }
     private sealed class DresserTask(DresserReview review,GearOrder[] orders)
     {
         internal readonly DresserReview Review=review;
@@ -18,7 +18,7 @@ public sealed partial class Plugin
         internal readonly DresserTransfer Transfer=new(review);
         internal DresserPhase Phase,AfterClose;
         internal uint Window,DepositWindow;
-        internal readonly HashSet<uint> Deposited=[];
+        internal readonly HashSet<uint> Deposited=[],Deferred=[],Skipped=[];
         internal readonly CofferUse Exit=new();
         internal long Earliest;
         internal bool WaitingForCabinet=>Phase==DresserPhase.Inspect;
@@ -44,7 +44,7 @@ public sealed partial class Plugin
         if(DresserData is not {} snapshot || Visible(DresserAddon) && !DresserLive ||
            !TryReadDresserCarry(out var carry,out int free))
             throw new InvalidOperationException("等待投影台、背包和兵装库稳定后重试。");
-        if(free<selection.Length)throw new InvalidOperationException($"选中 {selection.Length} 件，背包空 {free} 格。请减少勾选或先腾出空位。");
+        if(free==0)throw new InvalidOperationException("背包已满。请先腾出至少 1 格，即可自动分批转存。");
         var sets=RegisteredGear();var reserved=DresserReserved();
         foreach(var slot in selection)
         {
@@ -61,7 +61,7 @@ public sealed partial class Plugin
            transferPicks.Count!=review.Slots.Length || review.Slots.Any(x=>transferPicks.GetValueOrDefault(x.Id)!=x) ||
            !review.CheckCabinet && !FreshCabinetRead)
             throw new InvalidOperationException("转存清单、路线或登录状态已变化，请重新确认。");
-        CheckDresserPlan(review.Slots);
+        int free=CheckDresserPlan(review.Slots);
         var items=data.GetExcelSheet<Item>();
         gearIndex??=new(data.GetExcelSheet<CraftLeve>(),data.GetExcelSheet<Cabinet>(),id=>items.GetRowOrDefault(id));
         var orders=review.Slots.Select(s=>
@@ -74,12 +74,13 @@ public sealed partial class Plugin
             return new GearOrder(source,use,null,[use],null,new("dresser",s.Slot),stack,null);
         }).ToArray();
         var task=new DresserTask(review,orders);
+        task.Transfer.FitWave(free);
         StopBell();
         var job=new GearJob(orders[0],character){Dresser=task,Zone=review.Zone};
         job.Enter(GearStep.Dresser,"检查投影台与收藏柜",20);
         ResetDresserReview();failedStep=null;tourFailed=false;tourNotice="";
         gearJob=job;
-        log.Information($"CrossSort 投影台转存已确认 · {orders.Length} 件 · 先核对收藏柜 {review.CheckCabinet}");
+        log.Information($"CrossSort 投影台转存已确认 · {orders.Length} 件 · 背包空 {free} 格 · 先核对收藏柜 {review.CheckCabinet}");
     }
 
     private static void DresserLeaving(GearJob job,DresserTask task,long now,DresserPhase next)
@@ -143,7 +144,9 @@ public sealed partial class Plugin
     private void DresserHandoff(GearJob job,DresserTask task)
     {
         var storage=task.Transfer.BindStorage(task.Orders,id=>BatchPiece(id,true));
-        foreach(var order in task.Orders)
+        if(!ReferenceEquals(job.Order,storage.Current))
+            throw new InvalidOperationException("待收纳装备与本批起点不符。");
+        foreach(var order in storage.Plan.Lines)
         {
             CheckGearProtection(order);
             if(cabinetCache?.Contains(order.Item.Id)!=false)
@@ -152,11 +155,56 @@ public sealed partial class Plugin
         task.Phase=DresserPhase.Deposit;
         job.Storage=storage;
         job.Actor=0;job.CabinetChecked=false;job.Arrival.Reset();
-        job.Enter(GearStep.Locate,"已核实全部取出，前往收藏柜统一收纳",120);
+        job.Enter(GearStep.Locate,$"本批已取出 {storage.Plan.Lines.Length} 件，前往收藏柜收纳",120);
     }
 
-    // Return false only for the two ordinary cabinet visits. Both share the
-    // existing actor checks, menu ownership, deposit verification and stop path.
+    // A completed queue is never polled again. Wait for the game inventory
+    // and the two matching cabinet reads before closing our deposit window.
+    private unsafe void ReturnForDresserWave(GearJob job,DresserTask task,long now)
+    {
+        var transfer=task.Transfer;
+        if(job.Storage is not {} queue || transfer.Complete || Visible(DresserAddon))
+            throw new InvalidOperationException("无法确认本批转存结果。");
+        var cabinet=AgentCabinet.Instance();
+        bool open=task.DepositWindow!=0;
+        if(open)
+        {
+            var win=Ready("Cabinet");
+            if(win==null || win->Id!=task.DepositWindow || win->NumBlockingAddons!=0 ||
+               cabinet==null || !cabinet->IsAgentActive() || cabinet->GetAddonId()!=win->Id)
+                throw new InvalidOperationException("本批收藏柜窗口已变更，停止下一批。");
+            if(!watchingCabinet || !cabinetReady || cabinetCache?.ReadThisLogin!=true || cabinetWarning!="")return;
+        }
+        else
+        {
+            // All pieces may have been deferred before we even walked to the cabinet.
+            if(queue.Deferred!=queue.Plan.Lines.Length || Visible("Cabinet") || !FreshCabinetRead)
+                throw new InvalidOperationException("本批没有可核实的收藏柜窗口，停止下一批。");
+        }
+        if(!TryReadDresserCarry(out var counts,out int free))return;
+        foreach(var order in queue.Plan.Lines)
+        {
+            uint id=order.Item.Id;
+            bool present=task.Deposited.Contains(id) || task.Skipped.Contains(id);
+            if((!present && !task.Deferred.Contains(id)) || cabinetCache?.Contains(id)!=present ||
+               open && InCabinet(order.Target.Cabinet!)!=present)
+                throw new InvalidOperationException(order.Target.Name+" · 本批收录状态不符，已停止。");
+        }
+        foreach(var order in task.Orders.Skip(transfer.Index))
+            if(cabinetCache?.Contains(order.Item.Id)!=false || open && InCabinet(order.Target.Cabinet!)!=false ||
+               counts.GetValueOrDefault(order.Item.Id)!=0)
+                throw new InvalidOperationException(order.Target.Name+" · 后续装备的收录或持有状态发生变化，未继续取出。");
+
+        transfer.AdvanceWave(queue,task.Deposited,counts,free);
+        task.DepositWindow=0;
+        var next=new GearJob(task.Orders[transfer.WaveStart],job.Owner){Dresser=task,Zone=job.Zone};
+        DresserLeaving(next,task,now,DresserPhase.Approach);
+        gearJob=next;
+        if(open)cabinet->Hide();
+        log.Information($"CrossSort 投影台转存第 {transfer.Wave} 批 · 背包空 {free} 格 · 剩余 {transfer.Count-transfer.Index} 件");
+    }
+
+    // Both inspection and deposit share the ordinary cabinet interaction.
     private unsafe bool PollDresser(GearJob job,DresserTask task,long now)
     {
         if(job.Zone!=task.Review.Zone || job.Owner!=task.Review.Owner || task.Review.Path!=settings.GearPath ||
@@ -184,6 +232,11 @@ public sealed partial class Plugin
         var actions=ActionManager.Instance();
         bool idle=actions!=null && actions->AnimationLock==0 && !CofferInventoryBusy() &&
             now-Interlocked.Read(ref lastInventoryChange)>=900;
+        if(task.Phase==DresserPhase.Between)
+        {
+            if(idle)ReturnForDresserWave(job,task,now);
+            return true;
+        }
         if(task.Phase==DresserPhase.Start)
         {
             if(Visible(DresserAddon))
@@ -210,8 +263,9 @@ public sealed partial class Plugin
             }
             else
             {
+                if(!FreshCabinetRead)throw new InvalidOperationException("收藏柜记录已失效，未继续取出。");
                 task.Phase=DresserPhase.Approach;
-                job.Enter(GearStep.Dresser,"前往投影台",120);
+                job.Enter(GearStep.Dresser,$"前往投影台取第 {task.Transfer.Wave} 批装备",120);
             }
             return true;
         }
@@ -221,7 +275,7 @@ public sealed partial class Plugin
             var win=Ready(DresserAddon);
             if(win==null || !DresserLive)return true;
             task.Window=win->Id;task.Phase=DresserPhase.Restore;
-            job.Enter(GearStep.Dresser,"投影台已打开，核实首件装备",20);
+            job.Enter(GearStep.Dresser,"已到投影台，核实装备与剩余空位",20);
             return true;
         }
         if(task.Phase!=DresserPhase.Restore)throw new InvalidOperationException("转存阶段异常。");
@@ -255,12 +309,13 @@ public sealed partial class Plugin
             job.Enter(GearStep.Dresser,$"已核实取出 {transfer.Index}/{transfer.Count} 件，等待库存稳定",20);
             task.Earliest=now+1100;return;
         }
+        transfer.FitWave(free);
         transfer.CheckReceipts(id=>BatchPiece(id,true));
         var sets=RegisteredGear();var reserved=DresserReserved();
-        foreach(var piece in transfer.Received)
+        foreach(var piece in transfer.WaveReceipts)
             if(settings.GearProtected(piece.Id) || reserved.Contains(piece.Id) || ArmoryLayout.Registered(piece.Id,sets))
                 throw new InvalidOperationException(Name(piece.Id)+" · 已取出的装备新增了保护，已停止。");
-        if(transfer.Complete)
+        if(transfer.WaveFull)
         {
             transfer.CheckRestored(live,counts);
             CloseDresser(job,task,now,DresserPhase.Deposit);

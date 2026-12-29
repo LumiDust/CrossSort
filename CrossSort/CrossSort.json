@@ -14,7 +14,7 @@
   ],
   "RepoUrl": "https://github.com/LumiDust/CrossSort",
   "IconUrl": "https://raw.githubusercontent.com/LumiDust/CrossSort/main/CrossSort/images/icon.png?v=4",
-  "Changelog": "1.8.0 本地测试版\n• 收藏图鉴按系列与职业统计战斗肝武、零式武器、绝武和生产采集工具。\n• 记录投影台与收藏柜，查找时区分装备位置、缓存与可取库存。\n• 投影台可多选转存收藏柜，保护套装、染色与投影模板，逐件核实取出和收纳。",
+  "Changelog": "1.8.0 本地测试版\n• 收藏图鉴按系列与职业统计战斗肝武、零式武器、绝武和生产采集工具。\n• 记录投影台与收藏柜，查找时区分装备位置、缓存与可取库存。\n• 投影台转存收藏柜支持整单确认，按背包空位自动分批往返，逐件核实取出和收纳，保护套装、染色与投影模板。",
   "IsHide": false,
   "IsTestingExclusive": false
 }

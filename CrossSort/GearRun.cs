@@ -102,7 +102,7 @@ public sealed partial class Plugin
                 (tourFailed?"修理停止。"+reason:"已勾选修复的装备，请确认收纳计划。");
             repairNotice=tourNotice;
         }
-        if(job.Storage is {} batch)
+        if(job.Dresser==null && job.Storage is {} batch)
         {
             tourNotice=$"收藏柜已核实 {batch.Stored+(tourFailed?job.Confirmed:0)} 件，已收录跳过 {batch.Skipped} 项。"+(tourFailed?tourNotice:"");
             if(batch.Plan.Skipped.Length>0)
@@ -116,14 +116,17 @@ public sealed partial class Plugin
             tourNotice+=" 途中开箱结果未核实，请检查「"+Name(outstanding.Order.Item.Id)+"」和产物。";
         if(job.Sequence is {} seq)
             tourNotice=$"理符 {seq.Index}/{seq.Plan.Lines.Length} · 已核实消耗 {seq.Spent} 额度。"+tourNotice;
-        if(job.Order.Leve==null && cabinetRepairs.Count>0)
+        if(job.Dresser==null && job.Order.Leve==null && cabinetRepairs.Count>0)
             tourNotice+=$" 待修清单 {cabinetRepairs.Count} 件。";
         if(job.InTransit!=null)tourNotice+=" 已发出的传送可能继续，未再次请求。";
         if(job.Dresser is {} task)
         {
             var transfer=task.Transfer;
-            tourNotice=$"投影台已核实取出 {transfer.Index}/{transfer.Count} 件。"+
-                (transfer.Pending?$"请核对「{Name(transfer.Current.Id)}」是否已经取出。":"")+tourNotice;
+            tourNotice=$"投影台取出 {transfer.Index}/{transfer.Count} 件，已收纳 {task.Deposited.Count} 件"+
+                (task.Deferred.Count>0?$"，待修 {task.Deferred.Count} 件":"")+
+                (task.Skipped.Count>0?$"，已收录跳过 {task.Skipped.Count} 件":"")+"。"+
+                (transfer.Pending?$"请核对「{Name(transfer.Current.Id)}」是否已经取出。":"")+
+                (tourFailed?tourNotice:"");
             var remaining=transfer.Received.Where(p=>!task.Deposited.Contains(p.Id)).Select(p=>Name(p.Id)).ToArray();
             if(remaining.Length>0)
                 tourNotice+=$" 请核对背包和兵装库中尚未核实收纳的 {remaining.Length} 件装备 · "+
@@ -137,8 +140,24 @@ public sealed partial class Plugin
     private void NextCabinet(GearJob job,bool skip)
     {
         if(job.Storage is not {} queue){EndGear("");return;}
+        if(job.Dresser is {} task)
+        {
+            if(task.Phase!=DresserPhase.Deposit || !ReferenceEquals(job.Order,queue.Current))
+                throw new InvalidOperationException("当前收纳项与本批不符。");
+            uint id=job.Order.Item.Id;
+            if(skip)task.Skipped.Add(id);
+            else if(job.Deferred!=0)task.Deferred.Add(id);
+            else if(!task.Deposited.Contains(id))throw new InvalidOperationException("未核实装备收纳，不能开始下一件。");
+        }
         if(!queue.Advance(skip,job.Deferred,job.Duplicates))
         {
+            if(job.Dresser is {} dresser)
+            {
+                if(dresser.Transfer.Complete){EndGear("");return;}
+                dresser.Phase=DresserPhase.Between;
+                job.Enter(GearStep.Dresser,"本批结束，等待收藏柜同步并核对下一批空位",25);
+                return;
+            }
             if(queue.FollowingRound() is not {} following){EndGear("");return;}
             var next=new GearJob(following.Current,job.Owner)
             {

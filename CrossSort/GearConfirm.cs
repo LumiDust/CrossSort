@@ -155,11 +155,16 @@ public sealed partial class Plugin
         {
             if(!show)return;
             if(job.Approval is {Approved:false} review){DrawGearApproval(job,review);return;}
-            if(job.Dresser is {} dresser && dresser.Phase!=DresserPhase.Deposit)
+            if(job.Dresser is {} dresser)
             {
-                ImGui.TextColored(Aqua,$"投影台转存    已核实取出 {dresser.Transfer.Index}/{dresser.Transfer.Count} 件");
+                var transfer=dresser.Transfer;
+                ImGui.TextColored(Aqua,$"投影台转存 · 第 {transfer.Wave} 批    累计取出 {transfer.Index}/{transfer.Count} 件    已收纳 {dresser.Deposited.Count} 件");
+                if(dresser.Phase==DresserPhase.Deposit && job.Storage is {} cabinet)
+                    ImGui.TextColored(Gold,$"本批收纳 {cabinet.Index+1}/{cabinet.Plan.Lines.Length}    "+Name(job.Order.Item.Id));
+                else if(dresser.Phase==DresserPhase.Restore)
+                    ImGui.TextColored(Gold,$"本批已取 {transfer.Index-transfer.WaveStart}/{transfer.WaveEnd-transfer.WaveStart} 件");
                 ImGui.TextWrapped(job.Message);
-                Hint("取出后统一收纳，停止不会撤回已发出的请求。");
+                Hint($"待修 {dresser.Deferred.Count} 件    已收录跳过 {dresser.Skipped.Count} 件    停止不会撤回已发出的请求。");
                 if(Primary("停止处理"))EndGear("用户停止。");
                 return;
             }
