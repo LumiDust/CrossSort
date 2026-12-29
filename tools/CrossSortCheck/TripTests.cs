@@ -8,6 +8,27 @@ internal static class TripTests
     {
         static Stack P(int n,bool high=false)=>new(200,high,n,99,6);
         static Store S(string key,params Stack?[] slots)=>new(key,key,slots,default);
+        static TransferRun Pickup(InventoryJournal book,Options options,List<Store> stores,DateTime at,bool tidy=false)
+        {
+            var request=options.KitBatch();
+            var path=tidy?TransferPlanner.Build(stores,QuickStorage.Build(stores,options,_=>"p",
+                Schedule.Copy(stores.ToDictionary(s=>s.Key,s=>s.Slots)),[],[],null,null,new(){Refill=true})):
+                Restock.ForNotebook(stores,options,request,_=>"p",out _);
+            var run=new TransferRun(path,1,2){Notebook=tidy?null:request};
+            run.Metrics.TripLists=options.TripMembers();
+            book.Observe("bag",stores[0].Slots,at);
+            for(;run.Visit<path.Visits.Count;run.Visit++)
+            {
+                run.Index=0;
+                foreach(var step in run.Current.Moves)
+                {
+                    run.Sent(step,0);
+                    book.Verified(run,1,at);
+                    run.Confirm(1);
+                }
+            }
+            return run;
+        }
         var manual=new SupplyKit{Name="常备",Active=true,Items=new(){{201,new(3)}}};
         var trip=new SupplyKit{Name="出发",Items=new(){{200,new(50,0,50)}}};
         var raid=new KitProfile{Name="零式",Lists=[manual.Id,trip.Id],Space=2};
@@ -44,6 +65,79 @@ internal static class TripTests
         job.Metrics.TripLists=rules.TripMembers();
         var journal=new InventoryJournal{Owner=1};
         var now=DateTime.UtcNow;
+        var splitBook=new InventoryJournal{Owner=1};
+        Pickup(splitBook,rules,[S("bag",P(20),null,null,null),S("bird",P(99),null)],now);
+        var splitTrend=StockTrends.Read(splitBook,now,new HashSet<string>{"bag","bird"})[200];
+        test(splitBook.Receipts.Single() is {Taken:30,Before:20,Last:50,Remaining:30} &&
+            splitTrend is {Median:30,Picked:30,Picks:1} && splitTrend.All.Total==0 &&
+            splitBook.Events.Any(e=>e.Count==99) && splitBook.Events.Any(e=>e.Count==69),
+            "Trip partial stack keeps raw history but counts only verified net pickup in receipts and trends");
+        var resumeApproval=new KitApproval{Scope=["bag","bird"]};
+        List<Store> firstRead=[S("bag",null,null,null,null),S("bird",P(99),null)];
+        resumeApproval.Include(firstRead,Restock.Build(firstRead,rules,batch.DirectNeeds(),_=>"p",0));
+        // By the time the job starts 20 are already held. The 50-unit review
+        // is still an upper bound, including pickups after an interruption.
+        List<Store> changed=[S("bag",P(20),null,null,null),S("bird",P(99),null)];
+        var interrupted=new InventoryJournal{Owner=1};
+        var resumedPath=Restock.ForNotebook(changed,rules,batch,_=>"p",out _);
+        var resumed=new TransferRun(resumedPath,1,2){Notebook=batch};
+        resumed.Metrics.TripLists=rules.TripMembers();
+        var firstMove=resumed.Current.Moves[0];
+        var midnight=now.ToLocalTime().Date.ToUniversalTime();
+        resumed.Sent(firstMove,0);
+        interrupted.Verified(resumed,1,midnight.AddSeconds(-1));
+        resumeApproval.Confirm([firstMove]);
+        resumed.Confirm(1);
+        test(interrupted.Receipts.Single() is {Taken:99,Last:119} &&
+             !resumeApproval.Allows(changed,new(){{(200,false),1}}),
+             "Trip interruption records the in-hand stack and blocks extra pickup until confirmed split");
+        var tail=resumedPath.Visits.SelectMany(x=>x.Moves).Skip(1).ToList();
+        resumed=resumed.Resume(new(resumed.Expected,resumedPath.Goal,[new("bird",tail)],0));
+        foreach(var step in tail)
+        {
+            resumed.Sent(step,2);
+            interrupted.Verified(resumed,1,midnight.AddSeconds(1));
+            resumeApproval.Confirm([step]);
+            resumed.Confirm(3);
+        }
+        var resumedTrends=StockTrends.Read(interrupted,midnight.AddMinutes(1),new HashSet<string>{"bag","bird"});
+        test(interrupted.Receipts.Single() is {Taken:30,Before:20,Last:50,Remaining:30} &&
+            resumedTrends[200] is {Picks:1,Picked:30} && resumeApproval.Allows(changed,new(){{(200,false),20}}) &&
+            !resumeApproval.Allows(changed,new(){{(200,false),21}}),
+            "Trip cumulative approval and net pickup reconcile after splitting across midnight and resuming");
+        var overnight=new InventoryJournal{Owner=1};
+        var overnightId=Guid.NewGuid();
+        StockEvent Entry(int sec,string from,string to,int amount)=>
+            new(midnight.AddSeconds(sec),200,false,from,to,amount,0,0,"",true)
+                {Run=overnightId,Action=StockAction.Pickup};
+        overnight.Events.AddRange([Entry(-1,"A","bag",99),Entry(1,"A","bag",99)]);
+        StockTrend Overnight()=>StockTrends.Read(overnight,midnight.AddMinutes(1),new HashSet<string>{"bag","A"})[200];
+        test(Overnight() is {Picks:2,Picked:198,Median:99,Visits:2},
+            "Trip two pickups spanning midnight retain both original dates in one run and store");
+        overnight.Events.AddRange([Entry(2,"bag","A",69),Entry(3,"bag","excluded",20)]);
+        test(Overnight() is {Picks:2,Picked:109,Median:55} &&
+            StockTrends.Read(overnight,midnight.AddDays(13),new HashSet<string>{"bag","A"})[200].Picked==10,
+            "Trip same and other warehouse returns offset the latest pickup before date and scope filters");
+        var sharedBook=new InventoryJournal{Owner=1,Receipts=[
+            new(Guid.NewGuid(),200,false,0,20,20,now,[trip.Id,Guid.NewGuid()]){Taken=20}]};
+        Pickup(sharedBook,rules,[S("bag",P(20),null,null,null),S("bird",P(99),null)],now);
+        test(sharedBook.Receipts is [{Taken:30,Before:20,Remaining:30}],
+            "Trip replacing a formerly shared grade leaves a single receipt with the net pickup");
+        var tidyBook=new InventoryJournal{Owner=1};
+        Pickup(tidyBook,rules,[S("bag",P(20),null,null,null),S("bird",P(99),null)],now,true);
+        tidyBook.Events=tidyBook.Events.Select(e=>e with{Activity="changed display text"}).ToList();
+        var labeled=JsonSerializer.Deserialize<InventoryJournal>(JsonSerializer.Serialize(tidyBook))!;
+        test(StockTrends.Read(labeled,now,new HashSet<string>{"bag","bird"})[200] is {Median:30,Picked:30} &&
+            labeled.Receipts.Single().Taken==30,"Backpack top-up remains a net pickup across label changes and reload");
+        var qualityBook=new InventoryJournal{Owner=1};
+        var highKit=new SupplyKit{Active=true,Items=new(){{200,new(10,10,0)}}};
+        var normalKit=new SupplyKit{Active=true,Items=new(){{200,new(10,0,10)}}};
+        var high=Pickup(qualityBook,new(){Kits=[highKit]},[S("bag",null,null,null),S("bird",P(10,true),null)],now);
+        var normal=Pickup(qualityBook,new(){Kits=[highKit,normalKit]},
+            [S("bag",P(10,true),null,null),S("bird",P(10),null)],now.AddMinutes(1));
+        test(qualityBook.TripItems(highKit) is [{Hq:true,Taken:10}] && qualityBook.LatestTrip(highKit.Id)==high.Metrics.TripRun &&
+            qualityBook.TripItems(normalKit) is [{Hq:false,Taken:10}] && qualityBook.LatestTrip(normalKit.Id)==normal.Metrics.TripRun,
+            "Trip quality-specific pickup cannot retire a satisfied opposite-grade list");
         journal.Observe("bag",scope[0].Slots,now);
         foreach(var m in job.Current.Moves)
         {
@@ -87,6 +181,21 @@ internal static class TripTests
             draft.SelectedGoal()?.Limits?[(200,false)].Keep==30,"Trip receipt compares actual take and current rule-adjusted return");
         var oldId=Guid.NewGuid();
         var latestId=Guid.NewGuid();
+        var both=new SupplyKit{Items=new(){{200,new(20,10,10)}}};
+        var hold=new Options{Kits=[both,new(){Active=true,Items=new(){{200,new(10)}}}]};
+        var exchange=new InventoryJournal{Owner=1,Receipts=[
+            new(latestId,200,true,0,10,10,now,[both.Id]){Taken=10},
+            new(latestId,200,false,0,10,10,now,[both.Id]){Taken=10}]};
+        var swap=new TripReturnDraft(exchange,both,hold,[P(10,true),P(10),null],new(),false);
+        test(swap.Selected.SetEquals([(200,true)]) && swap.Rows.Single(r=>!r.Receipt.Hq).Amount==0,
+            "Trip starts with one returnable grade when both share a ten-unit floor");
+        swap.Select([]);
+        test(swap.Rows.Single(r=>!r.Receipt.Hq).Amount==10 && swap.SelectedGoal()==null,
+            "Trip clearing HQ credits the kept grade and enables a ten-unit NQ return");
+        swap.Select([(200,false)]);
+        test(swap.Rows.Single(r=>r.Receipt.Hq) is {Amount:0,Reason:"规则保留"} && swap.SelectedGoal() is {Limits.Count:1} nq &&
+            nq.Allows(P(1)) && !nq.Allows(P(1,true)) && nq.Limits![(200,false)].Keep==0,
+            "Trip changing grade preserves the flexible quota and excludes unchecked HQ");
         var older=new InventoryJournal{Owner=1,Receipts=[
             new(oldId,200,false,20,18,38,now,[trip.Id]),
             new(latestId,201,false,0,2,2,now.AddMinutes(1),[trip.Id])]};
@@ -104,7 +213,7 @@ internal static class TripTests
         var combined=new TripReturnDraft(groupJournal,trip,grouped,pack,new(),true);
         test(combined.Rows.Count==3 && combined.Rows.Sum(x=>x.Amount)==28,
             "Trip combined return counts shared items once and credits the original 20 HQ toward the active goal");
-        combined.Selected.Remove((200,true));
+        combined.Select(combined.Selected.Where(key=>key!=(200u,true)));
         var partialGoal=combined.SelectedGoal()!;
         test(!partialGoal.Allows(P(1,true)) && partialGoal.Allows(P(1)) &&
             groupJournal.CanReturn(partialGoal,pack),"Trip keeps unchecked grades out of the final goal");
@@ -115,7 +224,7 @@ internal static class TripTests
         test(scheduled.Target?.ReceiptRun==latestId && scheduled.Goal["bag"][1]?.Count==25 &&
             scheduled.Goal["bird"].OfType<Stack>().Sum(x=>x.Count)==23,
             "Trip selected return survives scheduling and credits protected holdings");
-        combined.Selected.Clear();
+        combined.Select([]);
         test(combined.SelectedGoal()==null,"Trip empty selection cannot expand to a full return");
         companion.Active=true;
         test(!new TripReturnDraft(groupJournal,trip,grouped,pack,new(),true).HasOthers,

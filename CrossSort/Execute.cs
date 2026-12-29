@@ -25,6 +25,7 @@ public sealed partial class Plugin
 
     private void OnTransferError(ref Dalamud.Game.Text.SeStringHandling.SeString message,ref bool isHandled)
     {
+        if(bellSession.Phase==BellPhase.Opening)bellSession.PositionError(Environment.TickCount64,message.TextValue);
         if(gearJob!=null)ObserveCofferError(message.TextValue);
         if(gearJob is {Step:GearStep.Verify} gear && CabinetDurability.Rejected(message.TextValue))
             gear.DurabilityRejected=true;

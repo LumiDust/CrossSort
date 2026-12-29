@@ -110,7 +110,9 @@ public sealed partial class Plugin
     {
         if(retry)
         {
-            if(vulcanEntry is {BrowserReady:false})DetachVulcan();
+            ResetBridge();
+            if(vulcanEntry is {BrowserReady:false} or {Issue.Length:>0})DetachVulcan();
+            if(artisanEntry is {Issue.Length:>0})DetachArtisan();
             vulcanFailed=artisanFailed=false;artisanIssue=vulcanIssue="";
         }
         else SavePreferences();
@@ -124,8 +126,14 @@ public sealed partial class Plugin
             !enabled?"已关闭":!present?"未加载":version==null?issue==""?"等待空闲或接口就绪":"未接入 · "+issue:
             $"{version} · "+(version==baseline?"已接入":"兼容接入");
         string v=Status(settings.LinkVulcan,state.Vulcan,vulcanEntry?.Assembly.GetName().Version,VulcanEntry.Supported,vulcanIssue);
-        if(vulcanEntry!=null)v+=vulcanEntry.BrowserReady?" · 清单和配方页":" · 仅清单，配方页未接入 "+vulcanIssue;
+        if(vulcanEntry!=null)
+        {
+            if(vulcanEntry.Issue!="")v="清单使用原生流程 · "+vulcanEntry.Issue;
+            v+=vulcanEntry.BrowserReady?(vulcanEntry.Issue==""?" · 清单和配方页":" · 配方页已接入"):
+                " · 配方页使用原生流程 "+vulcanEntry.BrowserIssue;
+        }
         string a=Status(settings.LinkArtisan,state.Artisan,artisanEntry?.Assembly.GetName().Version,ArtisanEntry.Supported,artisanIssue);
+        if(artisanEntry is {Issue.Length:>0})a="清单使用原生流程 · "+artisanEntry.Issue;
         string g=!settings.GatherMissing?"补采已关闭":!state.Gather?"未加载":
             !gatherApiReady?"自动补采接口未就绪":state.Gathering==true?"执行中":state.Gathering==false?"已加载 · 空闲":"状态未知";
         return $"Vulcan   {v}\nArtisan   {a}\nGatherBuddy   {g}";
@@ -224,7 +232,7 @@ public sealed partial class Plugin
                 break;
             case 1:
                 Row("自动寻路","雇员铃、修理工、理符和收藏柜共用。",GearPathSettings);
-                Toggle("自动走近雇员铃","优先找附近的铃，距离较远时按当前地图的铃位置寻路。",
+                Toggle("自动走近雇员铃","按当前地图寻找雇员铃。主动找铃或取货时在地面自动下骑，飞行中等你落地。",
                     settings.WalkToBell,v=>{settings.WalkToBell=v;SavePreferences();});
                 Toggle("无铃时跨图找铃",!settings.WalkToBell || settings.GearPath==GearNavigation.Manual ||
                     settings.LeveTravel==GearTravel.Manual?"需开启自动走近，并选择自动寻路和传送方式。":
@@ -261,6 +269,12 @@ public sealed partial class Plugin
                     ImGui.BeginDisabled(Running || native!=null || production!=null || order!=null);
                     if(Button("重新检测"))UpdateLinks(true);
                     ImGui.EndDisabled();
+                });
+                Row("雇员库存兼容桥",BridgeSummary(),()=>
+                {
+                    bool auto=settings.RetainerIpcBridge;
+                    if(ImGui.Checkbox("自动启用###enabled",ref auto))
+                    {settings.RetainerIpcBridge=auto;ResetBridge();UpdateLinks();}
                 });
                 Toggle("Vulcan 开始前取料","制作清单、配方页的开始制作与简易制作。取料后交回 Vulcan，关闭后使用原生流程。",
                     settings.LinkVulcan,v=>{settings.LinkVulcan=v;UpdateLinks();});

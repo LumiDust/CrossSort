@@ -26,6 +26,7 @@ public sealed partial class Plugin
     }
     private void Change()
     {
+        if(retainerBridge!=null)retainerBridge.Snapshot=null;
         analysisResult="";
         noteNeeds=null;
         dirty=true; saved="";

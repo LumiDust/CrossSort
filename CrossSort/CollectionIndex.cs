@@ -38,6 +38,23 @@ internal sealed class CollectionBook(string directory,ulong owner)
     }
 }
 
+internal sealed class EquipmentSightings
+{
+    private (uint Id,string Place)[]? observed;
+    internal bool Ready {get;private set;}
+    internal IReadOnlyList<(uint Id,string Place)> Items=>Ready?observed!:[];
+    // Only publish a position or permanent sighting after two matching
+    // complete polls. A failed read or scene change breaks the sequence.
+    internal bool Observe(IReadOnlyList<(uint Id,string Place)>? current,CollectionBook? book)
+    {
+        bool previous=Ready;
+        Ready=observed!=null && current!=null && current.SequenceEqual(observed);
+        if(!Ready)observed=current?.ToArray();
+        else if(!previous)book?.Record(Items.Select(x=>x.Id));
+        return previous!=Ready;
+    }
+}
+
 internal enum ExhibitState { Unknown, History, Cached, Located }
 internal enum ExhibitSource { Storage, Equipment, Dresser, Cabinet }
 internal sealed record ExhibitLocation(ExhibitSource Source,string Label,bool Cached,int Count=1,

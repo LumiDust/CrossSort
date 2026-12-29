@@ -62,6 +62,49 @@ internal static class SupplyTests
                      "bell refresh recipe only withdraws remaining "+(20-reward));
             }
         }
+        {
+            var rules=new Options();
+            var batch=new RecipeBatch(recipes[101][0],50);
+            var bag=new Store("bag","bag",[M(200,20),null],default);
+            var bird=S("bird",M(200,99));
+            var trial=Restock.Rehearse([bag,bird],rules,batch.DirectNeeds(),N);
+            test(trial.Peak==2 && trial.Issue.Contains("中转") && trial.Issue.Contains("2 格") &&
+                bag.Slots[0]?.Count==20 && bird.Slots[0]?.Count==99,
+                "restock trial blocks one free slot before taking 99, returning 69, and keeping 50");
+            test(Sum(trial.Plan,"bag",200)==20 && Sum(trial.Plan,"bird",200)==99,
+                "restock trial reports zero pickup and thirty outstanding when transit is blocked");
+            var packedTrial=Restock.Rehearse([bag with{Slots=[M(600)]},bird],rules,batch.DirectNeeds(),N);
+            test(packedTrial.Issue.Contains("已满") && Sum(packedTrial.Plan,"bird",200)==99,
+                "restock trial explains a full bag instead of showing a feasible zero pickup");
+            var partialTrial=Restock.Rehearse([bag with{Slots=[M(600),null]},S("bird",M(200,2),M(300))],
+                rules,new RecipeBatch(recipes[100][0],1).DirectNeeds(),N);
+            test(partialTrial.Issue.Contains("空位不足") && Sum(partialTrial.Plan,"bag",200)==0 && Sum(partialTrial.Plan,"bag",300)==0,
+                "restock trial cannot count a partial ingredient pickup on a rejected stage");
+            var reservedTrial=Restock.Rehearse([bag with{Slots=[M(600),null]},S("bird",M(200,50))],
+                rules,batch.DirectNeeds(),N,reserve:1);
+            test(reservedTrial.Issue.Contains("预留") && Sum(reservedTrial.Plan,"bag",200)==0 &&
+                reservedTrial.Plan.Result["bag"].Count(x=>x==null)==1,
+                "restock trial protects the trip reserve and reports the unchanged backpack");
+            var extra=bag with{Slots=[M(200,20),null,null]};
+            var ready=Restock.Rehearse([extra,bird],rules,batch.DirectNeeds(),N);
+            var path=Restock.ForNotebook([extra,bird],rules,batch,N,out _);
+            test(ready is {Peak:2,Issue:""} && path.MinimumFree==0 && path.Goal.All(p=>ready.Plan.Result[p.Key].SequenceEqual(p.Value)),
+                "restock trial with two slots shares the live split route and final quantities");
+            var cached=(bird with{Slots=[M(200,99),M(300),..new Stack?[68]],Cached=true}).ForPreview(x=>x);
+            var advice=new Options{StockBands=new(){{300,new(1,1)}}};
+            var forecastIndex=new StockIndex([extra,cached],_=>true);
+            var target=StockAdvice.Refill(StockAdvice.Needs(advice,forecastIndex,new()),new HashSet<uint>{300})!;
+            var first=Restock.Rehearse([extra,cached],advice,target.DirectNeeds(),N);
+            List<Store> staged=[extra with{Slots=first.Plan.Result["bag"]},cached with{Slots=first.Plan.Result["bird"]}];
+            var second=Restock.Rehearse(staged,advice,batch.DirectNeeds(),N);
+            test(first is {Peak:1,Issue:""} && second.Peak==2 && second.Issue.Contains("中转") &&
+                first.Plan.Result["bag"].Count(x=>x==null)==1 && cached.Slots[1]?.Count==1,
+                "stock rehearsal uses remaining slots after picking finished goods, preserving the pickup when materials cannot fit");
+            bool blocked=false;
+            try{Restock.ForNotebook([extra,cached],advice,target,N,out _);}
+            catch(InvalidOperationException){blocked=true;}
+            test(blocked,"stock rehearsal does not authorize execution on the cached source");
+        }
         Options o=new(){Targets=new(){{100,new(1,9)},{101,new(2,1)}}};
         {
             var prefs=new Options();

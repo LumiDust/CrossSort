@@ -16,11 +16,12 @@ internal sealed class ArtisanEntry : IDisposable
     private readonly Harmony harmony=new(Owner);
     private readonly MethodInfo start,examine,ingredient;
     private readonly MethodInfo prefix=typeof(ArtisanEntry).GetMethod(nameof(Before),Static)!;
-    private readonly Action<object> receive;
+    private readonly Func<object,bool> receive;
+    internal string Issue {get;private set;}="";
     private readonly Action<Exception> failed;
     private object? passing;
     internal Assembly Assembly=>start.Module.Assembly;
-    internal ArtisanEntry(Assembly assembly,Action<object> receive,Action<Exception> failed)
+    internal ArtisanEntry(Assembly assembly,Func<object,bool> receive,Action<Exception> failed)
     {
         if(assembly.GetName().Name!=PluginName || current!=null)
             throw new InvalidOperationException("Artisan 插件标识不匹配或已接入。");
@@ -57,14 +58,19 @@ internal sealed class ArtisanEntry : IDisposable
     private static bool Before(object __0,bool __1,ref bool __result)
     {
         var entry=current;
-        if(entry==null || __1 || __0==null || ReferenceEquals(entry.passing,__0))return true;
+        if(entry==null || entry.Issue!="" || __1 || __0==null || ReferenceEquals(entry.passing,__0))return true;
+        ArtisanList request;
         try
         {
-            var request=ArtisanList.Capture(__0);
-            if(request.Rows.Length==0)return true;
-            entry.receive(request);
+            request=ArtisanList.Capture(__0);
         }
-        catch(Exception e){entry.failed(e.GetBaseException());}
+        catch(Exception e)
+        {
+            entry.Issue=e.GetBaseException().Message;
+            entry.failed(e.GetBaseException());
+            return true;
+        }
+        if(request.Rows.Length==0 || !entry.receive(request))return true;
         __result=false;
         return false;
     }

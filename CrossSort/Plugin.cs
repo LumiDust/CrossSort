@@ -122,6 +122,7 @@ public sealed partial class Plugin : IDalamudPlugin
 
     public void Dispose()
     {
+        UnregisterNative();
         UnregisterStockDetail();
         SaveJournal();
         StopQuotes();marketHttp.Dispose();
@@ -131,7 +132,6 @@ public sealed partial class Plugin : IDalamudPlugin
         galleryReader?.Dispose();SaveCollection();
         StopBell();
         EndGear("插件已卸载。");
-        UnregisterNative();
         chat.ChatMessage-=OnCofferMessage;
         toasts.ErrorToast-=OnTransferError;
         inventory.InventoryChangedRaw-=OnInventoryChange;
@@ -226,6 +226,7 @@ public sealed partial class Plugin : IDalamudPlugin
     }
     private void Reset(bool example)
     {
+        ResetBridge();
         armorPending=null;ResetArmory();
         ResetJournal(example);
         StopQuotes();

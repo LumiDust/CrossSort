@@ -39,10 +39,23 @@ public sealed partial class Options
         return goals;
     }
 }
+internal enum StockAction { Legacy=0, Observed=1, StorageOpen=2, Move=3, Pickup=4 }
+
 internal sealed record StockEvent(DateTime At,uint Id,bool Hq,string From,string To,int Count,
     int Before,int After,string Activity,bool Verified)
 {
     internal const string StorageChange="仓库交互中";
+    // The same verified action may be split across visits or replanned after a stop.
+    // Keep physical movement rows intact and reconcile them by run and grade.
+    public Guid Run {get;init;}
+    public StockAction Action {get;init;}
+    // Only rows produced before stable action types need their display text interpreted.
+    internal StockAction EffectiveAction=>Action!=StockAction.Legacy?Action:
+        !Verified?Activity==StorageChange?StockAction.StorageOpen:StockAction.Observed:
+        Activity is "清单补货" or "库存补货" or "备料"?StockAction.Pickup:StockAction.Move;
+    internal static int Delta(string from,string to,int count)=>
+        from==to?0:to=="bag"?count:from=="bag"?-count:0;
+    internal int BagChange=>Delta(From,To,Count);
     internal bool Deposit=>Verified?From=="bag":From=="";
     internal string Warehouse=>Deposit?To:From;
 }
@@ -116,7 +129,8 @@ internal sealed partial class InventoryJournal
         if(changes)foreach(var (item,row) in old)
             if(!next.ContainsKey(item))Diff(row.Id,row.Hq,row.Count,0);
         void Diff(uint id,bool hq,int before,int after)=>Append(new(now,id,hq,before>after?key:"",
-            before>after?"":key,Math.Abs(after-before),before,after,storageOpen?StockEvent.StorageChange:"观察变化",false));
+            before>after?"":key,Math.Abs(after-before),before,after,storageOpen?StockEvent.StorageChange:"观察变化",false)
+            {Action=storageOpen?StockAction.StorageOpen:StockAction.Observed});
         if(key=="bag")ObserveReceipts(next);
         Latest[key]=new(now,slots.Length,next.Values.ToArray());index[key]=next;
         Revision++;Dirty=true;
@@ -125,6 +139,7 @@ internal sealed partial class InventoryJournal
     internal void Verified(TransferRun job,int number,DateTime now)
     {
         var keys=new HashSet<string>();
+        List<StockEvent> confirmed=[];
         for(int i=0;i<number;i++)
         {
             var move=job.Current.Moves[job.Index+i];
@@ -142,10 +157,12 @@ internal sealed partial class InventoryJournal
                 if(later.To.Key==store)after-=later.Item.Count;
             }
             int before=after+(move.From.Key==store?item.Count:-item.Count);
-            Append(new(now,item.Id,item.Hq,move.From.Key,move.To.Key,item.Count,before,after,
-                RunMetrics.Kind(job),true));
+            var row=new StockEvent(now,item.Id,item.Hq,move.From.Key,move.To.Key,item.Count,before,after,
+                RunMetrics.Kind(job),true){Run=job.Metrics.TripRun,Action=RunMetrics.ActionFor(job)};
+            Append(row);
+            confirmed.Add(row);
         }
-        if(keys.Contains("bag"))TrackTrip(job,number,now);
+        if(keys.Contains("bag"))TrackTrip(job,confirmed,now);
         foreach(string key in keys)Observe(key,job.Expected[key],now,false);
     }
 

@@ -37,9 +37,8 @@ public sealed partial class Plugin
         if(cleanupFilter>=2)visible=visible.OrderByDescending(x=>x.Slots).ToArray();
         Hint($"共 {visible.Length} 种 · 占 {visible.Sum(x=>x.Slots)} 格    合堆预计省 {visible.Sum(x=>x.Saved)} 格    可核对收纳 {visible.Count(x=>x.Cabinet)} 种");
         ImGui.TextWrapped("占格多指至少 3 格。低周转指至少 2 格且近 14 天仅 0 至 1 天观察到取用。未变天数截至上次实读，期间仍可能有存取。");
+        var available=StockAdvice.FilterCleanup(cleanupPicks,visible.Where(r=>r.Saved>0).Select(r=>r.Id));
         if(visible.Length==0){Hint("暂无匹配的建议。未建立观察记录的物品不会标为闲置。");return;}
-        var available=visible.Where(r=>r.Saved>0).Select(r=>r.Id).ToHashSet();
-        cleanupPicks.IntersectWith(available);
         if(available.Count>0)
         {
             if(Button("全选可合堆"))cleanupPicks.UnionWith(available);
@@ -132,7 +131,7 @@ public sealed partial class Plugin
                 if(age.Slow)reasons.Add("低周转");
                 if(settings.StockBands.TryGetValue(id,out var band) && stockIndex.Stock(id,null,true)>band.High)
                     reasons.Add(value!=null && value/count<=100?"低价超储":"背包超储");
-                if(a!=null)
+                if(a!=null && !ReservedGear(id))
                 {
                     cabinet=!a.Box && a.Uses.Any(u=>u.Cabinet!=null && KnownCabinet(u)==false);
                     if(cabinet)reasons.Add("未收录");

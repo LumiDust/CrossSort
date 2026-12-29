@@ -27,8 +27,7 @@ public sealed partial class Plugin
     private string PickBlock(GearAdvice box,GearUse use)
     {
         if(KnownCabinet(use)==true)return "已收录";
-        if(settings.GearProtected(box.Id) || sessionLocks.Contains(box.Id) ||
-           settings.GearProtected(use.Id) || sessionLocks.Contains(use.Id))return "已保护";
+        if(ReservedGear(box.Id) || ReservedGear(use.Id))return "已保护";
         return OpenerBlock(use);
     }
 

@@ -48,7 +48,7 @@ public sealed partial class Plugin
                condition.Any(ConditionFlag.InCombat,ConditionFlag.TradeOpen,ConditionFlag.Casting,
                    ConditionFlag.Unconscious,ConditionFlag.BetweenAreas,ConditionFlag.BetweenAreas51))return false;
             reason="装备已被保护。";
-            if(settings.GearProtected(expected.Id) || sessionLocks.Contains(expected.Id))return false;
+            if(ReservedGear(expected.Id))return false;
             reason=InventoryConflict();
             if(reason!="")return false;
             reason="请先结束其他道具操作，关闭确认框、模板编辑或套装窗口。";

@@ -22,6 +22,23 @@ internal static class GalleryTests
         try
         {
             var book=new CollectionBook(directory,100);
+            var seen=new EquipmentSightings();
+            seen.Observe([(101,"头部 1")],book);
+            test(!book.Has(101) && !seen.Ready && seen.Items.Count==0,
+                "Gallery equipment never publishes or archives a single transient read");
+            seen.Observe([(102,"头部 1")],book);
+            seen.Observe([(102,"头部 2")],book);
+            test(!book.Has(101) && !book.Has(102) && !seen.Ready,
+                "Gallery equipment waits for both the id and the physical location to agree");
+            seen.Observe(null,book);
+            seen.Observe([(102,"头部 2")],book);
+            test(!book.Has(102),"Gallery equipment reset breaks the consecutive read sequence");
+            seen.Observe([(102,"头部 2")],book);
+            test(!book.Has(101) && book.Has(102) && seen.Ready && seen.Items.Single()==(102u,"头部 2"),
+                "Gallery equipment publishes two consecutive complete reads");
+            seen.Observe([(103,"耳饰 1")],book);
+            test(!seen.Ready && !book.Has(103) && book.Has(102) && seen.Items.Count==0,
+                "Gallery equipment invalidates stale locations without losing verified history");
             book.Record([0,25,36,25,1_000_025]);
             test(book.Dirty && book.Has(25) && !book.Has(0) && !book.Has(1_000_025),"Gallery only records valid positive base ids");
             book.Save();book.Record([25]);

@@ -45,11 +45,11 @@ public sealed partial class Plugin
            !TryReadDresserCarry(out var carry,out int free))
             throw new InvalidOperationException("等待投影台、背包和兵装库稳定后重试。");
         if(free==0)throw new InvalidOperationException("背包已满。请先腾出至少 1 格，即可自动分批转存。");
-        var sets=RegisteredGear();var reserved=DresserReserved();
+        var sets=RegisteredGear();
         foreach(var slot in selection)
         {
             if(!snapshot.Items.Contains(slot))throw new InvalidOperationException(Name(slot.Id)+" · 投影台格位或保护状态已变，请重新勾选。");
-            string reason=DresserBlock(slot,snapshot,carry,sets,reserved);
+            string reason=DresserBlock(slot,snapshot,carry,sets);
             if(reason!="")throw new InvalidOperationException(Name(slot.Id)+" · "+reason);
         }
         return free;
@@ -224,7 +224,7 @@ public sealed partial class Plugin
                 throw new InvalidOperationException("收藏柜有其他弹窗或无法核对本次收纳窗口。");
             if(!cabinetReady || cabinetCache?.ReadThisLogin!=true || cabinetWarning!="")
             {job.Message="等待收藏柜记录稳定";return true;}
-            if(DresserReserved().Contains(job.Order.Item.Id) || ArmoryLayout.Registered(job.Order.Item.Id,RegisteredGear()))
+            if(ReservedGear(job.Order.Item.Id) || ArmoryLayout.Registered(job.Order.Item.Id,RegisteredGear()))
                 throw new InvalidOperationException("待转存装备已登记套装或设为保留。");
             return false;
         }
@@ -311,10 +311,16 @@ public sealed partial class Plugin
         }
         transfer.FitWave(free);
         transfer.CheckReceipts(id=>BatchPiece(id,true));
-        var sets=RegisteredGear();var reserved=DresserReserved();
+        var sets=RegisteredGear();
         foreach(var piece in transfer.WaveReceipts)
-            if(settings.GearProtected(piece.Id) || reserved.Contains(piece.Id) || ArmoryLayout.Registered(piece.Id,sets))
+            if(ReservedGear(piece.Id) || ArmoryLayout.Registered(piece.Id,sets))
                 throw new InvalidOperationException(Name(piece.Id)+" · 已取出的装备新增了保护，已停止。");
+        foreach(var remaining in task.Review.Slots.Skip(transfer.Index))
+        {
+            string block=DresserBlock(remaining,snapshot,counts,sets);
+            if(block!="" || cabinetCache?.Contains(remaining.Id)!=false)
+                throw new InvalidOperationException(Name(remaining.Id)+" · "+(block!=""?block:"收藏柜记录未知"));
+        }
         if(transfer.WaveFull)
         {
             transfer.CheckRestored(live,counts);
@@ -323,12 +329,6 @@ public sealed partial class Plugin
         }
         if(!transfer.CanRequest(live,counts,free))
             throw new InvalidOperationException("投影台、身上同款装备或空位已变化，请核对后重新选择。");
-        foreach(var remaining in task.Review.Slots.Skip(transfer.Index))
-        {
-            string block=DresserBlock(remaining,snapshot,counts,sets,reserved);
-            if(block!="" || cabinetCache?.Contains(remaining.Id)!=false)
-                throw new InvalidOperationException(Name(remaining.Id)+" · "+(block!=""?block:"收藏柜记录未知"));
-        }
         var item=transfer.Current;
         transfer.BeginRequest(item);
         job.Enter(GearStep.Dresser,"等待投影台移除且身上收到「"+Name(item.Id)+"」",16);

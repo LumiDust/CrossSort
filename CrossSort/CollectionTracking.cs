@@ -8,8 +8,7 @@ public sealed partial class Plugin
     private CollectionBook? collectionBook;
     private long nextCollectionPoll,nextCollectionSave;
     private string collectionWarning="";
-    private bool equipmentRead;
-    private List<(uint Id,string Place)> wornItems=[];
+    private readonly EquipmentSightings collectionEquipment=new();
     private int seenEvents,seenRevision;
     private StockEvent? lastSeenEvent;
     private DresserSnapshot? seenDresser;
@@ -33,7 +32,7 @@ public sealed partial class Plugin
         collectionBook=null;collectionWarning="";seenEvents=0;seenRevision=-1;
         lastSeenEvent=null;galleryMatches=null;roomMatches=null;
         seenDresser=null;seenCabinet=null;galleryIndex=null;galleryKey=null;
-        nextCollectionPoll=nextCollectionSave=0;equipmentRead=false;wornItems=[];
+        nextCollectionPoll=nextCollectionSave=0;collectionEquipment.Observe(null,null);
         SelectGalleryTab(0);
         if(example || character==0)return;
         try
@@ -77,11 +76,8 @@ public sealed partial class Plugin
         {
             int known=collectionBook?.Count??0;
             bool read=TryReadCollectionEquipment(out var current);
-            if(read!=equipmentRead || !current.SequenceEqual(wornItems))
-            {
-                equipmentRead=read;wornItems=current;galleryIndex=null;
-                if(read)collectionBook?.Record(current.Select(x=>x.Id));
-            }
+            if(collectionEquipment.Observe(read?current:null,collectionBook))galleryIndex=null;
+            if(read && !collectionEquipment.Ready)nextCollectionPoll=now+250;
             if(journal is {} j && j.Owner==character && j.Revision!=seenRevision)
             {
                 RecordGear(j.Latest.Values.SelectMany(s=>s.Items).Where(x=>x.Count>0).Select(x=>x.Id));
@@ -98,7 +94,7 @@ public sealed partial class Plugin
         }
         catch(Exception ex)
         {
-            equipmentRead=false;wornItems=[];galleryIndex=null;
+            collectionEquipment.Observe(null,null);galleryIndex=null;
             nextCollectionPoll=now+15000;
             log.Warning(ex,"CrossSort 暂缓同步收藏记录");
         }
@@ -128,7 +124,7 @@ public sealed partial class Plugin
             RecordGear(stockIndex.ById.Keys);
         }
         galleryKey=key;refreshResults=true;
-        return galleryIndex=new(stockIndex,requiresRead,ready?wornItems:[],key.Dresser,key.Live,
+        return galleryIndex=new(stockIndex,requiresRead,ready?collectionEquipment.Items:[],key.Dresser,key.Live,
             ready?cabinetCache?.Stored??[]:[],key.Ready,ready?collectionBook:null);
     }
 

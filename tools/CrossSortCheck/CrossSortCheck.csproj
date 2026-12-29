@@ -46,6 +46,7 @@
     <Compile Include="../../CrossSort/TransitBag.cs" Link="TransitBag.cs"/>
     <Compile Include="../../CrossSort/Supplies.cs" Link="Supplies.cs"/>
     <Compile Include="../../CrossSort/StockIpc.cs" Link="StockIpc.cs"/>
+    <Compile Include="../../CrossSort/BridgeStock.cs" Link="BridgeStock.cs"/>
     <Compile Include="../../CrossSort/Restock.cs" Link="Restock.cs"/>
     <Compile Include="../../CrossSort/VulcanStock.cs" Link="VulcanStock.cs"/>
     <Compile Include="../../CrossSort/ArtisanStock.cs" Link="ArtisanStock.cs"/>

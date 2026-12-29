@@ -75,7 +75,7 @@ public sealed partial class Plugin
                 ImGui.TextColored(Gold,$"读取完成后补货    {Name(request.Batch.Recipe.Product)}    制作 {request.Batch.Times} 次");
             if(Button("停止读取")) {EndTour("已停止。本轮快照未应用。");return;}
             Same();
-            if(gate!=null){ImGui.TextColored(Gold,gate.Status);return;}
+            if(gate!=null){ImGui.TextColored(Gold,mountStatus!=""?mountStatus:gate.Status);return;}
             if(job==null)return;
             ImGui.TextColored(Gold,job.Current==null?job.Status:$"{job.Current.Name}   ·   {job.Status}");
             if(job.Queue.Count==0)

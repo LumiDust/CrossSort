@@ -2,6 +2,16 @@
 
 自 CrossSort v1.2.3 起提供，适用于国服 Dalamud API 15。通过 [Dalamud 的 GetIpcSubscriber](https://dalamud.dev/api/Dalamud.Plugin/Interfaces/IDalamudPluginInterface/) 调用，无需引用 CrossSort.dll。接入时请检测接口版本。
 
+## 雇员库存兼容桥（v1.8.0 起）
+
+「设置 → 制作备料 → 雇员库存兼容桥」默认勾选「自动启用」。角色登录且 CrossSort 加载后自动检测，无需打开主窗口。取消勾选会立即关闭，并按角色记住选择。兼容桥运行时，其他本机插件可以查询当前角色和参与雇员的 ID 及可取库存。使用 CrossSort 自有 IPC 无需开启此选项。
+
+已安装 Allagan Tools（包括已停用）或其他插件占用任一兼容接口时，CrossSort 会让出接口，保留自动启用偏好。每隔约 2 秒重新检测，冲突解除后自动恢复。退出角色、停用或卸载 CrossSort 会释放自己的接口，关闭主窗口不影响运行。
+
+兼容桥仅提供 `AllaganTools.IsInitialized`、`ItemCount`、`ItemCountHQ`、`ItemCountOwned` 和 `GetCharactersOwnedByActive` 五个同前缀的只读查询。仅统计本次实读的参与雇员普通物品栏，排除锁定、禁止放入背包、禁止补货和品质不符的物品。背包、鸟包、晶体和装备栏不计入这份雇员库存。
+
+先检查 `IsInitialized`。本次登录未完整读取、正在开铃、正在执行任务或库存仍在变化时，查询可能返回零或空集合，此时不能据此判断缺货。兼容桥不注册插件身份，不提供库存变更事件，不代替下方的补货申请。Vulcan 和 Artisan 对插件身份有额外检查，CrossSort 只对已识别的雇员查询入口做运行时适配。
+
 ## 推荐流程
 
 1. 在制作清单开始前，把相同物品的需求合在一起。传入背包应达到的**总数**。例如需要 99 个、背包已有 35 个，仍传 99，预计补 64 个。

@@ -14,14 +14,16 @@ internal sealed class VulcanEntry : IDisposable
     private readonly MethodInfo start;
     private readonly MethodInfo prefix=typeof(VulcanEntry).GetMethod(nameof(Before),BindingFlags.Static|BindingFlags.NonPublic)!;
     private readonly Harmony harmony=new(Owner);
-    private readonly Action<object> receive;
+    private readonly Func<object,bool> receive;
     private readonly Action<Exception> failed;
     private object? passing;
     private readonly VulcanBrowser? browser;
-    internal string BrowserIssue { get; }="";
-    internal bool BrowserReady=>browser!=null;
+    private readonly string browserInitIssue="";
+    internal string BrowserIssue=>browser?.Issue??browserInitIssue;
+    internal bool BrowserReady=>browser is {Issue:""};
+    internal string Issue {get;private set;}="";
     internal Assembly Assembly=>start.Module.Assembly;
-    internal VulcanEntry(Assembly assembly,Action<object> receive,Action<Exception> failed)
+    internal VulcanEntry(Assembly assembly,Func<object,bool> receive,Action<Exception> failed)
     {
         var identity=assembly.GetName();
         if(identity.Name!=PluginName || current!=null)
@@ -50,20 +52,26 @@ internal sealed class VulcanEntry : IDisposable
         harmony.Patch(start,prefix:new HarmonyMethod(prefix));
         current=this;
         try{browser=new(window,list,harmony,receive,failed);}
-        catch(Exception e){BrowserIssue=e.GetBaseException().Message;}
+        catch(Exception e){browserInitIssue=e.GetBaseException().Message;}
     }
 
     private static bool Before(object __0)
     {
         var entry=current;
-        if(entry==null || __0==null || ReferenceEquals(__0,entry.passing))return true;
+        if(entry==null || entry.Issue!="" || __0==null || ReferenceEquals(__0,entry.passing))return true;
+        object snapshot;
         try
         {
             if(Value<int>(__0,"ID")<=0)return true; // /vulcan craft uses an ephemeral ID of -1
-            entry.receive(Copy(__0));
+            snapshot=Copy(__0);
         }
-        catch(Exception e){entry.failed(e.GetBaseException());}
-        return false;
+        catch(Exception e)
+        {
+            entry.Issue=e.GetBaseException().Message;
+            entry.failed(e.GetBaseException());
+            return true;
+        }
+        return !entry.receive(snapshot);
     }
 
     internal static object Copy(object source)

@@ -18,8 +18,9 @@ internal static class VulcanContract
         var entry=cross.GetType("CrossSort.VulcanEntry",true)!;
         const BindingFlags flags=BindingFlags.NonPublic|BindingFlags.Instance;
         object? copy=null;
-        Action<object> save=o=>copy=o;
-        Action<Exception> fail=ex=>throw ex;
+        Func<object,bool> save=o=>{copy=o;return true;};
+        int errors=0;
+        Action<Exception> fail=ex=>errors++;
         var list=gbr.GetType("GatherBuddy.Crafting.CraftingListDefinition",true)!;
         var original=Activator.CreateInstance(list)!;
         list.GetProperty("ID")!.SetValue(original,112);
@@ -82,7 +83,15 @@ internal static class VulcanContract
                 "Vulcan installed recipe identity and original flags");
             test(plan.GetType().GetProperty("IngredientDemands")!=null && plan.GetType().GetProperty("Precrafts")!=null,
                 "Vulcan installed CN plan metadata");
+            // A new partner version might supply a different snapshot. Inspect the decision
+            // without entering the game's queue when the original should run.
+            copy=null;
+            planType.GetField("_planningSnapshot",flags)!.SetValue(browser,null);
+            hook.GetMethod("Remember",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[browser]);
+            test((bool)before.Invoke(null,[browser,null,null])! && copy==null && errors==i+1,
+                "Vulcan incompatible browser snapshot leaves original start available");
         }
+        BridgeContract.CheckReader(cross,gbr,test);
         target.Unload();
     }
 }

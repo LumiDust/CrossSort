@@ -26,6 +26,22 @@ internal sealed partial class TransferRun
 }
 
 internal sealed record ArmoryPart(string Name,int Start,int Length);
+// A bag destination ends the fallback list. Ranking may change the order of
+// eligible warehouses, but it must not cross that boundary on a retry.
+internal sealed record ArmoryRoute(List<string> Targets,bool Keep)
+{
+    internal static ArmoryRoute For(Stack item,Options settings,ItemFacts facts,DestinationOrder? ranked=null)
+    {
+        var order=ranked?.For(item)??settings.Destinations(item.Group).Concat(settings.Supplements(item,facts)).Distinct();
+        var targets=order.ToList();
+        if(settings.HomeFor(item.Id) is {} home)targets.Insert(0,home);
+        int bag=settings.NoBag.Contains(item.Id)?-1:targets.IndexOf("bag");
+        if(bag>=0)targets.RemoveRange(bag,targets.Count-bag);
+        return new(targets,bag>=0);
+    }
+
+    internal bool Allows(string key)=>!Keep || Targets.Contains(key);
+}
 internal sealed record ArmoryLayout(ArmoryPart[] Parts,Stack?[] Items,string[] Reasons)
 {
     internal const string Key="armory";
@@ -39,7 +55,7 @@ internal sealed record ArmoryLayout(ArmoryPart[] Parts,Stack?[] Items,string[] R
         registered.Contains(id) || registered.Contains(id+1000000);
 
     internal static string Protection(Stack item,Options settings,ItemFacts facts,bool registered,bool equipped,
-        bool duplicate,bool modified,bool fullBond,bool reserved)
+        bool duplicate,bool modified,bool fullBond,SupplyTree? supply=null,IReadOnlySet<uint>? temporary=null)
     {
         if(registered)return "套装登记";
         if(equipped)return "同款已穿戴";
@@ -48,7 +64,7 @@ internal sealed record ArmoryLayout(ArmoryPart[] Parts,Stack?[] Items,string[] R
             return "特殊装备或属性未知";
         if(modified)return "镶嵌、投影或染色";
         if(fullBond)return "精炼度已满";
-        if(settings.GearProtected(item.Id) || settings.Targets.ContainsKey(item.Id) || reserved)return "保护、常用或备料";
+        if(settings.GearReserved(item.Id,supply,temporary))return "保护、背包保留或备料";
         return "";
     }
 
@@ -97,18 +113,17 @@ internal sealed record ArmoryLayout(ArmoryPart[] Parts,Stack?[] Items,string[] R
         {
             var x=Items[i]!;
             if(empty.Count==0){skipped[x.Id]="缺背包中转格";continue;}
-            var targets=routing.For(x).ToList();
-            if(settings.HomeFor(x.Id) is {} home)targets.Insert(0,home);
-            bool keep=!settings.NoBag.Contains(x.Id) && targets.Contains("bag");
-            if(keep)targets=targets.TakeWhile(k=>k!="bag").ToList();
-            var store=scope.Where(s=>s.Key!="bag" && (!keep || targets.Contains(s.Key)) &&
-                    settings.Accepts(x,s.Key,facts(x.Id)) && goal[s.Key].Contains(null) &&
+            var info=facts(x.Id);
+            var route=ArmoryRoute.For(x,settings,info,routing);
+            var targets=route.Targets;
+            var store=scope.Where(s=>s.Key!="bag" && route.Allows(s.Key) &&
+                    settings.Accepts(x,s.Key,info) && goal[s.Key].Contains(null) &&
                     (!x.Unique || !goal[s.Key].Any(y=>y?.Id==x.Id)))
                 .OrderBy(s=>targets.Contains(s.Key)?targets.IndexOf(s.Key):int.MaxValue)
                 .ThenByDescending(s=>send.ContainsKey(s.Key))
                 .ThenByDescending(s=>goal[s.Key].OfType<Stack>().Count(y=>y.Group==x.Group))
                 .ThenBy(s=>s.Key=="bird").FirstOrDefault();
-            if(store==null){skipped[x.Id]=keep?"分类指定背包":"无可用仓位或受限";continue;}
+            if(store==null){skipped[x.Id]=route.Keep?"分类指定背包":"无可用仓位或受限";continue;}
             var tmp=new Cell("bag",empty.Dequeue());
             var get=new Transfer(new(Key,i),tmp,x,null){Preparation=true};
             get.Apply(goal);take.Add(get);

@@ -10,6 +10,19 @@ public sealed partial class Options
     public GearNavigation GearPath {get;set;}
     public HashSet<uint> ProtectedGear {get;set;}=[];
     internal bool GearProtected(uint id)=>ProtectedGear.Contains(id) || Rules.ContainsKey(id) || Handy.Contains(id);
+
+    // Equipment handling can consume the last copy. Re-evaluate this at
+    // confirmation and dispatch, including when the copy is still in a dresser.
+    internal bool GearReserved(uint id,SupplyTree? supply=null,IReadOnlySet<uint>? temporary=null)
+    {
+        if(GearProtected(id) || temporary?.Contains(id)==true || Targets.ContainsKey(id) ||
+           supply?.Needs.GetValueOrDefault(id)>0 || supply?.Required.GetValueOrDefault(id)>0)return true;
+        if(NoBag.Contains(id))return false;
+        if(StockBands.GetValueOrDefault(id) is {Valid:true})return true;
+        foreach(var kit in Kits)
+            if(kit.Items.ContainsKey(id) && Enabled(kit))return true;
+        return false;
+    }
 }
 
 internal enum GearAction { Open, HandIn, Store }

@@ -65,7 +65,7 @@ public sealed partial class Plugin
             }
         }
         RefreshGear(scope);
-        int cabinet=gearRows.Count(r=>!r.Advice.Box && r.Advice.Storable>0 && !settings.GearProtected(r.Advice.Id) &&
+        int cabinet=gearRows.Count(r=>!r.Advice.Box && r.Advice.Storable>0 && !ReservedGear(r.Advice.Id) &&
             r.Advice.Uses.Any(u=>u.Cabinet!=null && KnownCabinet(u)==false));
         if(cabinet>0)
         {

@@ -174,7 +174,7 @@ public sealed partial class Plugin
     private void GalleryCoverage()
     {
         List<string> missing=[];
-        if(!equipmentRead)missing.Add("穿戴及兵装库");
+        if(!collectionEquipment.Ready)missing.Add("穿戴及兵装库");
         if(DresserData==null)missing.Add("投影台");
         if(cabinetCache?.ReadAt==null)missing.Add("收藏柜");
         if(InventoryView.Missing(_=>true,true).Any() || requiresRead)missing.Add("部分仓库");

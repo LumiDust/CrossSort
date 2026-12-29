@@ -23,6 +23,12 @@ internal static class DresserTransferTests
             !review.Valid(123,179,GearNavigation.Auto,review.Started+1000,false) &&
             !Valid(review with{Owner=124}) && !Valid(review with{Zone=177}) && !Valid(review with{Path=GearNavigation.Manual}),
             "Dresser approval expires and binds character, zone, navigation and explicit consent");
+        var roundTrip=review with{};
+        test(!roundTrip.Valid(123,178,GearNavigation.Auto,review.Started+1100,true) && !Valid(roundTrip,3000),
+            "Dresser area change invalidates old consent even on a quick return to the same room");
+        var loading=review with{};
+        test(loading.ObserveSession(123,179,true) && !loading.ObserveSession(123,179,false) && !Valid(loading,3000),
+            "Dresser area transition with unchanged territory id permanently invalidates consent");
 
         DresserSlot[] unsafeSlots=[a with{Stain0=1},a with{Stain1=9},a with{OutfitId=9123},a with{Referenced=true},
             a with{Hq=true},a with{Hq=null},a with{Referenced=null},a with{Stain0=null},a with{Stain1=null}];
@@ -38,6 +44,26 @@ internal static class DresserTransferTests
             DresserReview.Block(a,1,1,false,false,false)!="" && DresserReview.Block(a,1,0,true,false,false)!="" &&
             DresserReview.Block(a,1,0,false,true,false)!="" && DresserReview.Block(a,1,0,false,false,true)!="",
             "Dresser blocks duplicate, carried, stored, gearset and protected items");
+        var settings=new Options{StockBands={{a.Id,new(1,1)}}};
+        var supplies=new SupplyTree();
+        HashSet<uint> temporary=[];
+        bool Allowed()=>DresserReview.Block(a,1,0,false,false,settings.GearReserved(a.Id,supplies,temporary))=="";
+        test(!Allowed(),"Stock band on a dresser-only item prevents transfer before withdrawal");
+        settings.NoBag.Add(a.Id);
+        test(Allowed(),"Dresser ignores suspended stock bands");
+        settings.NoBag.Clear();settings.StockBands[a.Id]=new(2,1);
+        test(Allowed(),"Dresser ignores invalid stock bands");
+        temporary.Add(a.Id);
+        test(!Allowed(),"Dresser rechecks temporary protection");
+        temporary.Clear();supplies.Required[a.Id]=1;
+        test(!Allowed(),"Dresser protects equipment reserved as an ingredient");
+        supplies.Required.Clear();
+        var kit=new SupplyKit{Items={{a.Id,new(1)}}};
+        var trip=new KitProfile{Lists=[kit.Id]};
+        settings.Kits.Add(kit);settings.Profiles.Add(trip);settings.ActiveProfile=trip.Id;
+        test(!Allowed(),"Dresser respects active trip despite unchecked manual list");
+        settings.ActiveProfile=Guid.Empty;
+        test(Allowed(),"Dresser allows an item after the last reservation expires");
     }
 
     // Simulate a bag in which only a few slots are available. A confirmed
@@ -94,6 +120,13 @@ internal static class DresserTransferTests
 
     private static void Waves(Action<bool,string> test)
     {
+        var partial=new Scenario(6,5);
+        for(int i=0;i<5;i++)partial.Restore();
+        var last=partial.Slots[5];
+        bool Reject(DresserSlot[] live)=>Refused(()=>partial.Batch.CheckRestored(live,partial.Carried));
+        test(Reject([last with{Slot=74}]) && Reject([last with{Stain1=2}]) && Reject([]) &&
+             Reject([last,last with{Slot=75}]) && !Reject([last]),
+             "Dresser rechecks the remaining selection before leaving to deposit a full wave");
         var s=new Scenario(12,5);
         var batch=s.Batch;
         test(s.Review.EstimatedWaves==3 && batch.Count==12 && batch.Index==0 && batch.Wave==1 &&

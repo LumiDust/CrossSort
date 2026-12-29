@@ -129,8 +129,8 @@ public sealed partial class Plugin
         var when=draft.Rows.Max(x=>x.Receipt.At).ToLocalTime();
         Text($"取货时间 {when:MM-dd HH:mm}  ·  已选 {draft.Selected.Count} / {draft.Rows.Count} 项");
         Flow("全选可还");
-        if(ImGui.SmallButton("全选可还"))draft.Selected.UnionWith(draft.Rows.Where(r=>r.Amount>0).Select(r=>r.Key));
-        Same();if(ImGui.SmallButton("清空"))draft.Selected.Clear();
+        if(ImGui.SmallButton("全选可还"))draft.SelectAll();
+        Same();if(ImGui.SmallButton("清空"))draft.Select([]);
         var height=(Math.Min(8,draft.Rows.Count)+1.4f)*ImGui.GetFrameHeightWithSpacing();
         if(!ImGui.BeginTable("##tripItems",7,ImGuiTableFlags.ScrollY|ImGuiTableFlags.ScrollX|ImGuiTableFlags.RowBg|
             ImGuiTableFlags.BordersInnerH,new System.Numerics.Vector2(0,height)))return;
@@ -151,7 +151,7 @@ public sealed partial class Plugin
                 ImGui.BeginDisabled(row.Amount==0);
                 if(ImGui.Checkbox($"##return{r.Id}-{r.Hq}",ref selected))
                 {
-                    if(selected)draft.Selected.Add(row.Key);else draft.Selected.Remove(row.Key);
+                    draft.Select(selected?draft.Selected.Append(row.Key):draft.Selected.Where(key=>key!=row.Key));
                 }
                 ImGui.EndDisabled();
                 ImGui.TableNextColumn();StockIcon(r.Id);Text($"{(r.Hq?"HQ":"NQ")}  {Name(r.Id)}");
@@ -205,23 +205,22 @@ public sealed partial class Plugin
                     returnDraft=new(journal,kit,settings,bag,supplyTree,returnTogether);
                     if(previous!=null)
                     {
-                        if(previous.Run==returnDraft.Run)returnDraft.Selected.IntersectWith(previous.Selected);
-                        else returnDraft.Selected.Clear();
+                        returnDraft.Select(previous.Run==returnDraft.Run?previous.Selected:[]);
                     }
                 }
                 if(returnDraft.HasOthers && ImGui.Checkbox("包含同次取货的其他已停用清单",ref returnTogether))
                 {
                     var previous=returnDraft;
                     returnDraft=new(journal,kit,settings,bag,supplyTree,returnTogether);
-                    foreach(var row in previous.Rows)
-                        if(!previous.Selected.Contains(row.Key))returnDraft.Selected.Remove(row.Key);
+                    var oldKeys=previous.Rows.Select(r=>r.Key).ToHashSet();
+                    returnDraft.Select(previous.Selected.Concat(returnDraft.Selected.Where(key=>!oldKeys.Contains(key))));
                 }
             }
             else returnDraft=null;
             if(returnDraft is {Rows.Count:>0} draft)
             {
                 DrawReturnRows(draft);
-                ImGui.TextWrapped("可还数量已扣除原有库存、常用、备料和其他清单保留量。实际去向与仓位在下一步核对。");
+                ImGui.TextWrapped("可还数量已扣除原有库存、常用、备料和其他清单保留量。取消某个品质的勾选后，会重新计算另一品质的可还量。");
             }
             else ImGui.TextDisabled("该清单没有匹配的近期取货记录。");
             if(supplyTree.Error!="")ImGui.TextWrapped(supplyTree.Error);

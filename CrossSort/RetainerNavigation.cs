@@ -29,6 +29,8 @@ public sealed partial class Plugin
 
     private void EndTour(string reason="")
     {
+        if(reason!="" && (tour!=null || gate!=null))
+            log.Warning($"CrossSort 仓库任务结束 · 找铃={bellSession.Phase} · 雇员={tour?.Phase} · 切换={gate?.Target} · {reason}");
         if(reason!="")ipcRequest?.Stop();
         if(reason!="")sortChoice.Reset();
         gearPickup=null;
@@ -352,7 +354,10 @@ public sealed partial class Plugin
                 if(!SorterBusy("bag"))handoffBag=Read(Bag,140);
                 busy=handoffBag==null || !Ordered("bag");
             }
-            var handoff=job.Handoff(now,BellOpen(),ready,busy,
+            // OccupiedSummoningBell can briefly rise and fall before any addon
+            // appears. Do not start the 120s external handoff on that flag alone.
+            bool observed=BellOpen() && (!bellSession.AwaitingReply || venture || list!=null);
+            var handoff=job.Handoff(now,observed,ready,busy,
                 !bellSession.Pending && !bellSession.CoolingDown(now) && BlockingReason()=="",venture);
             CurrentMetrics?.Handoff(now,job.WaitingForList && handoff!=BellHandoff.Stop);
             switch(handoff)

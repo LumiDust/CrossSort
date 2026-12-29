@@ -81,6 +81,13 @@ public sealed partial class Plugin
 
     private unsafe void ObserveDresser()
     {
+        // Check pending consent every frame, even when the dresser is closed
+        // and inventory reads are throttled.
+        if(transferReview is {} review && !review.ObserveSession(player.ContentId,client.TerritoryType,GalleryReady))
+        {
+            ResetDresserReview();
+            dresserNotice="已切换角色或区域，原转存确认已失效。请重新选择装备。";
+        }
         if(dresserCache is not {} cache)return;
         long now=Environment.TickCount64;
         if(!watchingDresser && now<nextDresserRead)return;

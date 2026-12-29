@@ -39,7 +39,7 @@ internal static class ArtisanContract
         var start=a.GetType("Artisan.UI.ListPreflightWindow",true)!.GetMethod("Start",[list])!;
         int calls=0;
         object? job=null;
-        Action<object> save=value=>{calls++;job=value;};
+        Func<object,bool> save=value=>{calls++;job=value;return true;};
         Action<Exception> fail=e=>throw e;
         for(int i=0;i<2;i++)
         {
@@ -56,6 +56,7 @@ internal static class ArtisanContract
             test(changed,"Artisan installed list changes stop handoff");
             active.GetType().GetProperty("Quantity")!.SetValue(active,4);
         }
+        BridgeContract.CheckReader(cross,a,test);
         target.Unload();
     }
 }

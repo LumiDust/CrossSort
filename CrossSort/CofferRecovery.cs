@@ -10,8 +10,9 @@ public sealed partial class Plugin
 {
     private void OnCofferMessage(IHandleableChatMessage message)
     {
-        if(gearJob!=null && message.LogKind==XivChatType.ErrorMessage)
-            ObserveCofferError(message.Message.TextValue);
+        if(message.LogKind!=XivChatType.ErrorMessage)return;
+        if(bellSession.Phase==BellPhase.Opening)bellSession.PositionError(Environment.TickCount64,message.Message.TextValue);
+        if(gearJob!=null)ObserveCofferError(message.Message.TextValue);
     }
 
     private void ObserveCofferError(string message)

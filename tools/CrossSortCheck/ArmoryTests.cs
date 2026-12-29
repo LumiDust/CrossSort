@@ -8,17 +8,25 @@ internal static class ArmoryTests
         Stack Gear(uint id,bool held=false)=>new(id,false,1,1,7,held,true);
         var bag=new Stack?[140];bag[0]=Gear(20);
         var options=new Options();
-        string Protected(bool set=false,bool worn=false,bool duplicate=false,bool enhanced=false,bool bond=false,bool kit=false)=>
-            ArmoryLayout.Protection(Gear(1),options,Info(1),set,worn,duplicate,enhanced,bond,kit);
+        string Protected(bool set=false,bool worn=false,bool duplicate=false,bool enhanced=false,bool bond=false)=>
+            ArmoryLayout.Protection(Gear(1),options,Info(1),set,worn,duplicate,enhanced,bond);
         test(ArmoryLayout.Registered(1,[1000001]) && ArmoryLayout.Registered(1,[1]) &&
             !ArmoryLayout.Registered(1,[2]) && Protected(set:true)!="","Armory all saved sets protect NQ and HQ");
         test(Protected()=="" && Protected(worn:true)!="" && Protected(duplicate:true)!="" &&
-            Protected(enhanced:true)!="" && Protected(bond:true)!="" && Protected(kit:true)!="",
-            "Armory equipped, duplicates, modified, full bond and kit protections");
+            Protected(enhanced:true)!="" && Protected(bond:true)!="",
+            "Armory equipped, duplicates, modified and full bond protections");
         options.ProtectedGear.Add(1);
-        test(Protected()!="" && ArmoryLayout.Protection(Gear(3),options,Info(3) with{Sub=360},false,false,false,false,false,false)!="",
+        test(Protected()!="" && ArmoryLayout.Protection(Gear(3),options,Info(3) with{Sub=360},false,false,false,false,false)!="",
             "Armory explicit gear lock and relic protection");
         options.ProtectedGear.Clear();
+        options.StockBands[1]=new(1,1);
+        test(Protected()!="","Stock band 1/1 protects the only equipment copy from automatic handling");
+        options.StockBands.Clear();
+        var kit=new SupplyKit{Active=true,Items={{1,new(1)}}};
+        options.Kits.Add(kit);
+        test(Protected()!="","Armory honors active supply lists");
+        kit.Active=false;
+        test(Protected()=="","Armory ignores inactive supply lists");
         ArmoryLayout layout=new([new("head",0,5),new("rings",5,3)],
             [Gear(1),Gear(2,true),null,Gear(4),Gear(3),null,Gear(7,true),Gear(8)],new string[8]);
         var path=layout.Arrange(bag,Info);
@@ -77,13 +85,23 @@ internal static class ArmoryTests
         var continuation=ArmoryContinuation.Capture(tour)!;
         var available=tour.Expected.Select(p=>new Store(p.Key,p.Key,p.Value,default)).ToList();
         int checkedGear=0;
-        var resumed=continuation.Recheck(1,2,available,m=>checkedGear++);
+        var resumed=continuation.Recheck(1,2,available,options,Info,m=>checkedGear++);
         test(checkedGear==3 && resumed.Count==3 && Replay(resumed) && resumed.Goal["bag"][10]==Gear(91) &&
             resumed.Visits.All(v=>v.Key!=ArmoryLayout.Key),"Armory continuation checks pending deposits without a second pickup");
         bool protectedAgain=false;
-        try{continuation.Recheck(1,2,available,m=>throw new InvalidOperationException());}
+        try{continuation.Recheck(1,2,available,options,Info,m=>throw new InvalidOperationException());}
         catch(InvalidOperationException){protectedAgain=true;}
         test(protectedAgain,"Armory continuation refuses newly protected equipment");
+        var redirected=new Options();
+        redirected.SetDestinations(7,["bag"]);
+        bool rejected=false;
+        try{continuation.Recheck(1,2,available,redirected,Info,_=>{});}
+        catch(InvalidOperationException){rejected=true;}
+        test(rejected && layout.Deposit(scope,redirected,[1],Info,out _).Count==0,
+            "Armory continuation stops when category is now reserved for bag, just like a new deposit");
+        redirected.SetDestinations(7,["A","B","bird","bag"]);
+        test(continuation.Recheck(1,2,available,redirected,Info,_=>{}).Count==3,
+            "Armory continuation keeps explicit warehouse choices ahead of the bag fallback");
         options.ItemHomes[1]="bag";
         var keep=layout.Deposit(scope,options,[1],Info,out skipped);
         test(keep.Count==0 && skipped.ContainsKey(1),"Armory respects explicit bag preference");

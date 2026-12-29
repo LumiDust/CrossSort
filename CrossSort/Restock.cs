@@ -173,6 +173,13 @@ internal static class Restock
         int? previewWithReserve=null)
     {
         if(previewWithReserve==null && scope.Any(s=>s.Cached))throw new InvalidOperationException("补货前需要实读雇员库存。");
+        return Allocate(scope,options,tree,name,previewWithReserve);
+    }
+
+    // Only the optional top-up after bag sorting accepts a partial pick.
+    private static Plan Allocate(List<Store> scope,Options options,SupplyTree tree,Func<uint,string> name,
+        int? previewWithReserve)
+    {
         var before=scope.ToDictionary(x=>x.Key,x=>x.Slots);
         Plan Abort(string message)=>new(before,["预览未应用，"+message]);
         if(tree.Error!="")return Abort(tree.Error);
@@ -226,7 +233,8 @@ internal static class Restock
                         if(remaining==0)break;
                     }
                     if(previewWithReserve!=null)take-=remaining;
-                    else if(remaining!=0)return Abort("背包空位不足，无法补齐材料。");
+                    else if(remaining!=0)return Abort(!before["bag"].Contains(null)
+                        ?"背包已满，请先腾出空格再取货。":"背包可用空位不足，请先腾出空格或检查固定格位。");
                     remote[i]=take==item.Count?null:item with{Count=item.Count-take};
                     left-=take;
                     if(left==0)break;
@@ -248,17 +256,67 @@ internal static class Restock
             throw new InvalidOperationException("取料需要移动清单外的物品，请先腾出背包中转格。");
     }
 
+    // Preview and live pickups have the same source selection, rehearsal and item fence.
+    // A forecast may use prepared caches, but its steps never authorize a live move.
+    private static Schedule Route(List<Store> scope,Plan plan,SupplyTree tree,bool forecast)
+    {
+        if(plan.Warnings.FirstOrDefault() is {} issue && issue.StartsWith("预览未应用"))
+            throw new InvalidOperationException(issue);
+        var visits=scope.Where(s=>s.Key=="bag" || !s.Slots.SequenceEqual(plan.Result[s.Key])).ToList();
+        var target=new Plan(visits.ToDictionary(s=>s.Key,s=>plan.Result[s.Key]),plan.Warnings);
+        var path=forecast?TransferPlanner.Forecast(visits,target):TransferPlanner.Build(visits,target);
+        Validate(path,tree.Needs.Keys.ToHashSet());
+        return path;
+    }
+
+    internal static (Plan Plan,int? Peak,string Issue) Rehearse(List<Store> scope,Options options,
+        SupplyTree tree,Func<uint,string> name,int reserve=0)
+    {
+        var plan=Allocate(scope,options,tree,name,null);
+        int free=scope.Single(s=>s.Key=="bag").Slots.Count(x=>x==null);
+        // A rejected stage cannot contribute stock, reduce its shortfall or
+        // consume slots. Earlier successful stages remain in the input scope.
+        (Plan,int?,string) Blocked(string reason,int? peak=null)=>
+            (new(scope.ToDictionary(s=>s.Key,s=>s.Slots),[reason]),peak,reason);
+        try
+        {
+            var path=Route(scope,plan,tree,true);
+            int after=plan.Result["bag"].Count(x=>x==null);
+            if(after<reserve)
+                return Blocked($"组合要求预留 {reserve} 格，按计划将只剩 {after} 格，请再腾出 {reserve-after} 格或调整预留。",free-path.MinimumFree);
+            return (plan,free-path.MinimumFree,"");
+        }
+        catch(TransferPlanner.TransitSpaceException ex)
+        {
+            // Probe scratch cells only for the message. Keep the real bag and the
+            // requested final layout intact, even when a larger trial succeeds.
+            int room=140-free;
+            for(int extra=1;extra<=room;extra=Math.Min(room,extra*2))
+            {
+                Stack?[] Pad(Stack?[] cells)=>[..cells,..new Stack?[extra]];
+                var probe=scope.Select(s=>s.Key=="bag"?s with{Slots=Pad(s.Slots)}:s).ToList();
+                var target=new Dictionary<string,Stack?[]>(plan.Result){["bag"]=Pad(plan.Result["bag"])};
+                try
+                {
+                    var path=Route(probe,plan with{Result=target},tree,true);
+                    int peak=free+extra-path.MinimumFree;
+                    if(peak<=free)break;
+                    return Blocked($"中转需要 {peak} 格，当前空 {free} 格，请再腾出 {peak-free} 格。",peak);
+                }
+                catch(TransferPlanner.TransitSpaceException) when(extra<room){continue;}
+                catch(InvalidOperationException){break;}
+            }
+            return Blocked(ex.Message);
+        }
+        catch(InvalidOperationException ex){return Blocked(ex.Message);}
+    }
+
     internal static Schedule ForNotebook(List<Store> scope,Options options,RecipeBatch batch,
         Func<uint,string> name,out List<string> warnings)
     {
-        var plan=Build(scope,options,batch.DirectNeeds(),name);
+        var tree=batch.DirectNeeds();
+        var plan=Build(scope,options,tree,name);
         warnings=plan.Warnings;
-        if(warnings.FirstOrDefault() is {} issue && issue.StartsWith("预览未应用"))
-            throw new InvalidOperationException(issue);
-        // Only a source we actually need should be opened for verification.
-        var visits=scope.Where(s=>s.Key=="bag" || !s.Slots.SequenceEqual(plan.Result[s.Key])).ToList();
-        var path=TransferPlanner.Build(visits,new(visits.ToDictionary(s=>s.Key,s=>plan.Result[s.Key]),warnings));
-        Validate(path,batch.DirectNeeds().Needs.Keys.ToHashSet());
-        return path;
+        return Route(scope,plan,tree,false);
     }
 }

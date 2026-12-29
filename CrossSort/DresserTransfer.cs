@@ -7,8 +7,16 @@ internal sealed record DresserReview(ulong Owner,uint Zone,long Started,GearNavi
 {
     internal int EstimatedWaves=>Free>0 && Slots.Length>0?1+(Slots.Length-1)/Free:0;
 
+    private bool leftRoom;
+    internal bool ObserveSession(ulong owner,uint zone,bool ready)
+    {
+        // The same territory ID can be loaded again during the consent window.
+        if(!ready || Owner==0 || Owner!=owner || Zone==0 || Zone!=zone)leftRoom=true;
+        return !leftRoom;
+    }
+
     internal bool Valid(ulong owner,uint zone,GearNavigation path,long now,bool acknowledged)=>
-        acknowledged && Owner!=0 && Owner==owner && Zone!=0 && Zone==zone && Path==path &&
+        ObserveSession(owner,zone,true) && acknowledged && Path==path &&
         now-Started is >=1000 and <90000 && Slots.Length>0 && Free>0 &&
         Slots.All(s=>s.Restorable && s.Hq==false) &&
         Slots.DistinctBy(s=>s.Id).Count()==Slots.Length && Slots.DistinctBy(s=>s.Slot).Count()==Slots.Length;
@@ -21,7 +29,7 @@ internal sealed record DresserReview(ulong Owner,uint Zone,long Started,GearNavi
         if(carried!=0)return "身上已有同款";
         if(stored==true)return "收藏柜已收录";
         if(registered)return "已登记套装";
-        return reserved?"保护、常用或备料":"";
+        return reserved?"保护、背包保留或备料":"";
     }
 }
 
@@ -85,9 +93,13 @@ internal sealed class DresserTransfer
         FitWave(free);
     }
 
-    internal bool CanRequest(IReadOnlyList<DresserSlot> live,IReadOnlyDictionary<uint,int> counts,int free)
+    internal bool CanRequest(IReadOnlyList<DresserSlot> live,IReadOnlyDictionary<uint,int> counts,int free)=>
+        !Pending && !WaveFull && free>=WaveEnd-Index && MatchesSelection(live,counts);
+
+    // The next wave is covered by the same consent. Check its unmodified
+    // source slots even as we leave for the cabinet with a full backpack.
+    private bool MatchesSelection(IReadOnlyList<DresserSlot> live,IReadOnlyDictionary<uint,int> counts)
     {
-        if(Pending || WaveFull || free<WaveEnd-Index)return false;
         var bySlot=live.ToLookup(s=>s.Slot);
         var byId=live.ToLookup(s=>s.Id);
         for(int i=0;i<Count;i++)
@@ -135,9 +147,8 @@ internal sealed class DresserTransfer
 
     internal void CheckRestored(IReadOnlyList<DresserSlot> live,IReadOnlyDictionary<uint,int> counts)
     {
-        if(!WaveFull || Pending || slots.Take(Index).Any(s=>counts.GetValueOrDefault(s.Id)!=(stored.Contains(s.Id)?0:1) ||
-           live.Any(x=>x.Id==s.Id || x.Slot==s.Slot)))
-            throw new InvalidOperationException("取出后的投影台格位或身上数量发生变化。");
+        if(!WaveFull || Pending || !MatchesSelection(live,counts))
+            throw new InvalidOperationException("已取装备、身上数量或待取装备的投影台格位与确认清单不符。");
     }
 
     internal CabinetRun BindStorage(GearOrder[] orders,Func<uint,GearPiece> read)

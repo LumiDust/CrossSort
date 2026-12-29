@@ -16,7 +16,8 @@ internal sealed record ArmoryContinuation(ulong Owner,uint Zone,ArmoryLayout Lay
         return left.Length==0?null:new(run.Owner,run.Zone,layout,left);
     }
 
-    internal Schedule Recheck(ulong owner,uint zone,List<Store> scope,Action<Transfer> protect)
+    internal Schedule Recheck(ulong owner,uint zone,List<Store> scope,Options settings,
+        Func<uint,ItemFacts> facts,Action<Transfer> protect)
     {
         if(Owner!=owner || Zone!=zone || Remaining.Length==0)throw new InvalidOperationException("角色或地图已改变。");
         var keys=Remaining.Select(m=>m.To.Key).Append("bag").ToHashSet();
@@ -29,6 +30,7 @@ internal sealed record ArmoryContinuation(ulong Owner,uint Zone,ArmoryLayout Lay
         {
             if(m.From.Slot>=bag.Length || bag[m.From.Slot]!=m.Item || bag.Count(x=>x?.Id==m.Item.Id)!=1)
                 throw new InvalidOperationException("中转格已变动或出现同款装备，不能继续原任务。");
+            GuardDestination(m,settings,facts(m.Item.Id));
             protect(m);
             var target=state[m.To.Key];
             int empty=Array.IndexOf(target,null);
@@ -40,5 +42,11 @@ internal sealed record ArmoryContinuation(ulong Owner,uint Zone,ArmoryLayout Lay
             visits[^1].Moves.Add(move);
         }
         return new(before,state,visits,before["bag"].Count(x=>x==null)){Armory=Layout,OnDemand=true};
+    }
+
+    internal static void GuardDestination(Transfer m,Options settings,ItemFacts facts)
+    {
+        if(!ArmoryRoute.For(m.Item,settings,facts).Allows(m.To.Key) || !settings.Accepts(m.Item,m.To.Key,facts))
+            throw new InvalidOperationException("当前存放规则不允许送往原目标仓库，装备将留在背包。");
     }
 }

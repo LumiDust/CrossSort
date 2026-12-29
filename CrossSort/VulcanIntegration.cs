@@ -60,6 +60,7 @@ public sealed partial class Plugin
     private void UnregisterNative()
     {
         framework.Update-=PollNative;
+        CloseBridge();
         native=null;
         DetachVulcan();DetachArtisan();
         AssemblyLoadContext.GetLoadContext(typeof(Plugin).Assembly)!.Resolving-=ResolveHarmony;
@@ -88,21 +89,29 @@ public sealed partial class Plugin
             a.GetName().Name==VulcanEntry.PluginName).ToArray();
         if(active.Length!=1 || !GbrIdle())return;
         vulcanFailure=new(active[0]);
-        vulcanEntry=new(active[0],o=>QueueNative(vulcanEntry,o),e=>FailNative(e,"Vulcan"));
+        vulcanEntry=new(active[0],o=>QueueNative(vulcanEntry,o),e=>CaptureIssue(e,"Vulcan"));
         vulcanIssue=vulcanEntry.BrowserIssue;
         log.Information($"CrossSort 已接入 Vulcan 原生清单开始事件 {active[0].GetName().Version}，配方页={vulcanEntry.BrowserReady}。");
         if(!vulcanEntry.BrowserReady)log.Warning("CrossSort 配方页保留原生行为。"+vulcanIssue);
     }
-    private void QueueNative(IDisposable? entry,object snapshot)
+    private void CaptureIssue(Exception exception,string partner)
     {
-        if(native!=null || Running || ipcRequest?.Active==true || production!=null || order!=null || sortDialog || demo || !client.IsLoggedIn ||
-            character==0 || character!=player.ContentId || entry==null)
+        log.Warning(exception,"CrossSort "+partner+" 接口变化，已保留原生启动。");
+        if(native==null)productionResult=partner+" 已使用原生流程。"+exception.Message;
+    }
+    private bool QueueNative(IDisposable? entry,object snapshot)
+    {
+        if(entry==null || demo || !client.IsLoggedIn || character==0 || character!=player.ContentId ||
+           (entry is ArtisanEntry?!settings.LinkArtisan:!settings.LinkVulcan))return false;
+        if(native!=null || Running || ipcRequest?.Active==true || production!=null || order!=null || sortDialog)
         {
-            productionResult="已有任务或角色未就绪，未重复启动清单。";return;
+            productionResult="已有任务，未重复启动清单。";return true;
         }
         productionResult="";
+        if(retainerBridge!=null)retainerBridge.Snapshot=null;
         native=new(entry,snapshot,character,client.TerritoryType,opened,section);
         log.Information($"CrossSort {native.Partner} 原生清单开始核对库存。");
+        return true;
     }
     private void FailNative(Exception exception,string partner)
     {
@@ -122,6 +131,7 @@ public sealed partial class Plugin
     private void PollNative(IFramework _)
     {
         long now=Environment.TickCount64;
+        PollBridge(now,now>=nextNativeProbe);
         if(now>=nextNativeProbe)
         {
             nextNativeProbe=now+2000;
@@ -175,14 +185,14 @@ public sealed partial class Plugin
             if(busy || sortDialog || production!=null || order!=null || UnsafeWindow())
             {StopNative("已有其他任务或操作尚未结束。");return;}
             if(t.Shopping!=null)return;
-            if(BellOpen() || BlockingReason()!="" || Environment.TickCount64<linkHoldUntil)return;
+            if(BellOpen() || PickupBlock()!="" || Environment.TickCount64<linkHoldUntil)return;
             var slots=Read(Bag,140);
             if(slots==null || !Ordered("bag"))return;
             Remember("bag","背包",slots);
             var stock=new StockIndex(LookupStores(),Included);
             Formula? ReadRow(uint id)=>data.GetExcelSheet<Recipe>().GetRowOrDefault(id) is {} r?Formula.Read(r):null;
             var plan=t.Artisan?ResolveArtisan(t,stock,ReadRow):NativeStock.ResolveVulcan(t.Snapshot is VulcanBrowser.Order b?b.Snapshot:t.Snapshot,ReadRow);
-            if(plan==null){HandBack(t);return;}
+            if(plan==null){if(BlockingReason()=="")HandBack(t);return;}
             if(plan.First==null){StopNative("当前清单没有需要制作的配方。");return;}
             if(!t.Gathered && !t.CheckedScope && (MissingScope || requiresRead) &&
                 plan.NeedsInventory(new([stores["bag"]],Included),settings))
@@ -200,6 +210,8 @@ public sealed partial class Plugin
                 if(!Running && t.Picking && native==t)StopNative(noteMessage);
                 return;
             }
+            // Mounted admission applies only to a warehouse visit, never to crafting.
+            if(BlockingReason()!="")return;
             if(settings.ReviewProcurement && !t.Reviewed && !t.Gathered)
             {
                 var raw=plan.Materials();

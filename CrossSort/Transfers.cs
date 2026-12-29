@@ -98,7 +98,7 @@ internal sealed record Schedule(Dictionary<string,Stack?[]> Before,Dictionary<st
 internal sealed partial class TransferPlanner
 {
     private const string Bag="bag";
-    private const string Space="背包中转空间不足，请腾出更多空格或减少参与的雇员。";
+    internal sealed class TransitSpaceException() : InvalidOperationException("背包中转空间不足，请腾出更多空格或减少参与的雇员。");
     private readonly Dictionary<string,Stack?[]> state,goal;
     private Stack?[] bag=>state[Bag];
     private readonly List<Batch> visits=[];
@@ -269,14 +269,14 @@ internal sealed partial class TransferPlanner
                 var wanted=target.In.Where(Ready).OrderByDescending(x=>Array.IndexOf(bag,x)>=0)
                     .ThenByDescending(x=>direct && Landing(current,x)>=0).First();
                 int slot=MakeStack(wanted);
-                if(slot<0)throw new InvalidOperationException(Space);
+                if(slot<0)throw new TransitSpaceException();
                 int dest=direct?Landing(current,wanted):Array.FindIndex(goal[current],x=>x==wanted);
                 if(dest<0 || state[current][dest]!=null)dest=Empty(state[current]);
                 Move(new(Bag,slot),new(current,dest));target.In.Remove(wanted);
             }
             else
             {
-                if(free==0)throw new InvalidOperationException(Space);
+                if(free==0)throw new TransitSpaceException();
                 var source=target ?? work.Where(w=>w.Out.Count!=0)
                     .OrderByDescending(w=>w.Key==current).ThenByDescending(w=>w.Out.Count).FirstOrDefault();
                 if(source==null)throw new InvalidOperationException("没有可用的中转路径。");
@@ -312,7 +312,7 @@ internal sealed partial class TransferPlanner
         foreach(var wanted in rest.In.OrderByDescending(x=>x.Count))
         {
             int slot=MakeStack(wanted,pool);
-            if(slot<0) throw new InvalidOperationException(Space);
+            if(slot<0) throw new TransitSpaceException();
             pool.Remove(slot);
         }
         Arrange(Bag);
@@ -444,7 +444,7 @@ internal sealed partial class TransferPlanner
         }
         if(best==null)
         {
-            if((plan.WarehouseSort || plan.Transit!=null) && failure?.Message==Space)
+            if((plan.WarehouseSort || plan.Transit!=null) && failure is TransitSpaceException)
                 throw new InvalidOperationException($"已尝试分批中转，当前剩余 {original[Bag].Count(x=>x==null)} 个背包空格，仍无法安全完成。两边都满时互换至少需要 2 格，拆堆可能需要额外空格。");
             throw failure!;
         }

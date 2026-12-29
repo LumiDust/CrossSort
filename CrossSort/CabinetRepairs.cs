@@ -58,8 +58,8 @@ public sealed partial class Plugin
                 cabinetRepairs[id]=value;
                 if(!select)continue;
                 var a=gearRows.FirstOrDefault(x=>x.Advice.Id==id)?.Advice;
-                if(a==null || a.Box || a.Storable==0 || !CabinetEligible(a) || settings.GearProtected(id) ||
-                    sessionLocks.Contains(id) || !Bag.Any(x=>(InventoryType)x==item->Container) ||
+                if(a==null || a.Box || a.Storable==0 || !CabinetEligible(a) || ReservedGear(id) ||
+                    !Bag.Any(x=>(InventoryType)x==item->Container) ||
                     item->Flags!=InventoryItem.ItemFlags.None)
                 {unknown++;continue;}
                 cabinetChoices[id]=[];ready++;

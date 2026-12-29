@@ -20,21 +20,13 @@ public sealed partial class Plugin
         refreshDresserBlocks=0;transferSnapshot=null;transferBlocks.Clear();
     }
 
-    private HashSet<uint> DresserReserved()
-    {
-        var ids=settings.KitGoals().Keys.ToHashSet();
-        ids.UnionWith(settings.Targets.Keys);ids.UnionWith(supplyTree.Needs.Keys);
-        ids.UnionWith(sessionLocks);
-        return ids;
-    }
-
     private string DresserBlock(DresserSlot item,DresserSnapshot snapshot,Dictionary<uint,int> carry,
-        HashSet<uint> sets,HashSet<uint> reserved)
+        HashSet<uint> sets)
     {
         if(!ArmoireItems.Contains(item.Id))return "不在收藏柜目录";
         return DresserReview.Block(item,snapshot.Count(item.Id),carry.GetValueOrDefault(item.Id),
             cabinetCache?.Contains(item.Id),ArmoryLayout.Registered(item.Id,sets),
-            settings.GearProtected(item.Id) || reserved.Contains(item.Id));
+            ReservedGear(item.Id));
     }
 
     // This is only a convenience for selection. Re-evaluate from scratch at
@@ -48,9 +40,9 @@ public sealed partial class Plugin
         {
             transferWait="请等待背包和兵装库就绪。若持续未就绪，请打开一次兵装库后重试。";
             if(!TryReadDresserCarry(out var carry,out _))return;
-            var sets=RegisteredGear();var reserved=DresserReserved();
+            var sets=RegisteredGear();
             foreach(var item in snapshot.Items)
-                if(ArmoireItems.Contains(item.Id))transferBlocks[item.Id]=DresserBlock(item,snapshot,carry,sets,reserved);
+                if(ArmoireItems.Contains(item.Id))transferBlocks[item.Id]=DresserBlock(item,snapshot,carry,sets);
         }
         catch(InvalidOperationException){transferBlocks.Clear();transferWait="无法核对当前角色的套装，请稍后重试。";}
     }

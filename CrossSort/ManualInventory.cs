@@ -59,6 +59,8 @@ public sealed partial class Plugin
             condition.Any(ConditionFlag.BetweenAreas,ConditionFlag.BetweenAreas51,ConditionFlag.LoggingOut))
         {
             journalBag.Clear();manual.Clear();manualStatus="";ClearSuggestion();
+            if(collectionEquipment.Observe(null,null))galleryIndex=null;
+            nextCollectionPoll=0;
             return;
         }
         long now=Environment.TickCount64;

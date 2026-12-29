@@ -141,6 +141,12 @@ internal static class StockAdviceTests
         var chosen=StockAdvice.MergeTargets(merge,new HashSet<uint>{100},manual,"auto");
         test(chosen.Count==1 && chosen[new(100,false)]=="A" && manual.Count==2,
             "Smart cleanup only submits checked grades that save slots, keeps manual merge destinations");
+        var cleanup=new HashSet<uint>{100,103};
+        StockAdvice.FilterCleanup(cleanup,[100]);
+        StockAdvice.FilterCleanup(cleanup,[]);
+        var available=StockAdvice.FilterCleanup(cleanup,[100,103]);
+        test(available.Count==2 && StockAdvice.MergeTargets(merge,cleanup,manual,"auto").Count==0,
+            "cleanup selection stays empty after clearing a search that returned no rows");
         var idle=new InventoryJournal();
         var slots=new Stack?[]{M(500,2),M(500,2),M(500,3,true)};
         var snap=new StockIndex([S("A",slots)],_=>true).Find(500).ToArray();

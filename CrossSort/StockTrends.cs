@@ -80,8 +80,8 @@ internal static class StockTrends
             var best=deposits.GroupBy(e=>e.Warehouse).OrderByDescending(g=>g.Count()).FirstOrDefault();
             int n=best?.Count()??0;
             string? preferred=n>=3 && n*4>=deposits.Count*3?best!.Key:null;
-            var picks=remote.Where(e=>!e.Deposit && e.At.ToLocalTime().Date>=start &&
-                (!e.Verified || e.To=="bag" && e.Activity is "清单补货" or "库存补货" or "备料")).ToArray();
+            var picks=NetPickups(group).Where(e=>scope.Contains(e.Warehouse) &&
+                e.Warehouse is not ("" or "bag" or "auto") && e.At.ToLocalTime().Date>=start).ToArray();
             var pickupDays=picks.GroupBy(e=>e.At.ToLocalTime().Date)
                 .Select(g=>g.Sum(e=>(long)e.Count)).Order().ToArray();
             int days=pickupDays.Length;
@@ -109,6 +109,33 @@ internal static class StockTrends
         return result;
     }
 
+    // Reconcile before filtering warehouses and dates. Sending back the unused
+    // part of a stack after midnight must still offset the original pickup.
+    private static IEnumerable<StockEvent> NetPickups(IEnumerable<StockEvent> history)
+    {
+        var pickups=history.Where(e=>!e.Verified || e.EffectiveAction==StockAction.Pickup);
+        foreach(var e in pickups.Where(e=>!e.Verified || e.Run==Guid.Empty))
+            if(!e.Deposit && (!e.Verified || e.To=="bag"))yield return e;
+        foreach(var run in pickups.Where(e=>e.Verified && e.Run!=Guid.Empty).GroupBy(e=>(e.Run,e.Hq)))
+        {
+            var balance=run.GroupBy(e=>e.Warehouse).ToDictionary(g=>g.Key,g=>g.Sum(e=>e.BagChange));
+            int remaining=balance.Values.Sum();
+            if(remaining<=0)continue;
+            // Retain the earliest units up to each source's net balance and the
+            // overall net. This offsets returns against the newest pickups first
+            // without moving the earlier units to a later date.
+            foreach(var e in run.Where(e=>e.BagChange>0))
+            {
+                int net=Math.Min(e.Count,Math.Min(remaining,balance[e.Warehouse]));
+                if(net<=0)continue;
+                yield return net==e.Count?e:e with {Count=net};
+                balance[e.Warehouse]-=net;
+                remaining-=net;
+                if(remaining==0)break;
+            }
+        }
+    }
+
     private static IEnumerable<(DateTime Day,bool Hq,int Count)> BagLosses(IEnumerable<StockEvent> history,DateTime start)
     {
         var tolerance=TimeSpan.FromMinutes(10);
@@ -130,7 +157,7 @@ internal static class StockTrends
                     i++;used=0;
                 }
                 var day=drop.At.ToLocalTime().Date;
-                if(left>0 && day>=start && drop.Activity!=StockEvent.StorageChange)
+                if(left>0 && day>=start && drop.EffectiveAction!=StockAction.StorageOpen)
                     yield return (day,grade.Key,left);
             }
         }

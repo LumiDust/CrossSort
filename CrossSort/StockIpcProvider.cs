@@ -104,7 +104,7 @@ public sealed partial class Plugin
             if(submit)
             {
                 if(goals.Any(x=>StockIpc.Blocked(settings,x.ItemId)))return StockIpc.Error("blocked");
-                if(BlockingReason()!="" || UnsafeWindow())return StockIpc.Error("busy");
+                if(PickupBlock()!="" || UnsafeWindow())return StockIpc.Error("busy");
             }
             var slots=ReadContents(Bag,140,stackalloc int[Bag.Length],out _,out _);
             if(slots==null)return StockIpc.Error("notReady");
@@ -163,7 +163,7 @@ public sealed partial class Plugin
                 }
                 if(Button("取消"))show=false;
                 Same();
-                var reason=BlockingReason();
+                var reason=PickupBlock();
                 if(reason=="" && UnsafeWindow())reason="请先关闭其他物品操作窗口。";
                 if(reason=="")reason=InventoryConflict(false);
                 if(reason!="")ImGui.TextWrapped(reason);

@@ -27,7 +27,10 @@ public sealed partial class Plugin
         var agent=module==null?null:module->GetAgentByInternalId(AgentId.InventoryBuddy);
         if(agent==null){EndTour("无法取得陆行鸟鞍囊界面。");return;}
         bool visible=Visible("InventoryBuddy"), active=agent->IsAgentActive();
-        bool blocked=BlockingReason()!="" || transition.Bell && bellSession.CoolingDown(now);
+        bool canPrepare=tourWalkToBell && AutoBellWalk && !BellOpen() && !visible && !active &&
+            !Visible("Request") && !Visible("JournalResult") && !sortDialog && objects.LocalPlayer!=null;
+        bool blocked=BlockingReason(canPrepare)!="" || transition.Bell && bellSession.CoolingDown(now);
+        if(!blocked && canPrepare && transition.CanPrepare(now) && WaitForBellMount(now))return;
         Stack?[]? slots=null;
         if(!transition.Bell && !blocked && !BellOpen() && active && Ready("InventoryBuddy")!=null && !SorterBusy("bird"))
         {

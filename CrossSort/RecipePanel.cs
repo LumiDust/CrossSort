@@ -43,7 +43,7 @@ public sealed partial class Plugin
            native==null && !batch.External && SelectedFormula()?.Id!=batch.Recipe.Id)return;
         if(condition[ConditionFlag.Crafting]){noteMessage="请先结束制作状态，再访问仓库。";return;}
         if(InventoryConflict() is {Length:>0} conflict){noteMessage=conflict;return;}
-        if(BlockingReason() is {Length:>0} reason){noteMessage=reason;return;}
+        if(PickupBlock() is {Length:>0} reason){noteMessage=reason;return;}
         if(UnsafeWindow()){noteMessage="请先关闭其他物品操作窗口。";return;}
         returnToNote=!opened && !batch.External;
         Open();section=6;noteMessage="";noteRefresh=0;

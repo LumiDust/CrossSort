@@ -28,6 +28,45 @@ internal sealed class InteractionApproach
     }
 }
 
+// A valid event range alone does not guarantee a usable standing spot.
+// Stay on this side of the bell and on the player's floor, never walk to its centre.
+internal static class BellStance
+{
+    internal const float ApproachRadius=1.85f;
+    internal const float StepRadius=0.16f;
+    internal static IEnumerable<Vector3> Options(Vector3 player,Vector3 bell)
+    {
+        var offset=player-bell;
+        if(!(MathF.Abs(offset.Y)<1.5f))yield break;
+        offset.Y=0;
+        if(offset.Length() is not (>=0.85f and <=3f))yield break;
+        var away=Vector3.Normalize(offset);
+        var side=new Vector3(-away.Z,0,away.X)*0.76f;
+        var middle=player-offset+away*1.72f;
+        yield return middle+side;
+        yield return middle-side;
+        yield return player+away*0.65f;
+    }
+
+    internal static bool Safe(Vector3 player,Vector3 bell,Vector3 proposed,Vector3 point)=>
+        Vector3.Distance(point,proposed)<=0.32f && MathF.Abs(point.Y-player.Y)<=0.25f &&
+        Vector3.Distance(player,point) is >=0.5f and <=1.25f &&
+        Vector3.Distance(bell,point) is >=1.45f and <=2.55f;
+
+    internal static bool ShortPath(Vector3 from,Vector3 to,IReadOnlyList<Vector3> points)
+    {
+        var last=from;
+        float length=0;
+        foreach(var point in points)
+        {
+            if(MathF.Abs(point.Y-from.Y)>0.25f)return false;
+            length+=Vector3.Distance(last,point);
+            last=point;
+        }
+        return points.Count>0 && Vector3.Distance(last,to)<=0.2f && length<=Vector3.Distance(from,to)+0.25f;
+    }
+}
+
 internal enum EndpointAction { Recheck, StepCloser, WaitNearby, Failed }
 
 internal sealed class PathEndpoint

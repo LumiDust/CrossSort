@@ -74,7 +74,7 @@ public sealed partial class Plugin
                 if(!BellOpen() && settings.TravelToBell && settings.WalkToBell &&
                    settings.GearPath!=GearNavigation.Manual && settings.LeveTravel!=GearTravel.Manual)
                     ImGui.TextDisabled($"如需跨图找铃，传送费上限 {settings.TravelGilLimit:N0} 金币");
-                string reason=BlockingReason();
+                string reason=PickupBlock();
                 if(reason=="" && UnsafeWindow())reason="请先关闭其他物品操作窗口。";
                 if(reason=="" && BellOpen() && !Visible("RetainerList"))reason="请先返回雇员名单。";
                 if(reason=="")reason=InventoryConflict(false);

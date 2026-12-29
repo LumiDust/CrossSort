@@ -105,12 +105,14 @@ public sealed partial class Plugin
 
     private string CurrentJob()=>data.GetExcelSheet<ClassJob>().GetRow(player.ClassJob.RowId).Name.ToString();
 
+    private bool ReservedGear(uint id)=>settings.GearReserved(id,supplyTree,sessionLocks);
+
     private void CheckGearProtection(GearOrder order)
     {
         foreach(uint id in order.Outputs.Select(x=>x.Id).Prepend(order.Item.Id))
         {
-            if(sessionLocks.Contains(id) || settings.GearProtected(id))
-                throw new InvalidOperationException("「"+Name(id)+"」已受保护，请检查装备保护、背包常用或临时保护。");
+            if(ReservedGear(id))
+                throw new InvalidOperationException("「"+Name(id)+"」已受保护，请检查装备保护、背包常用、库存上下限、物资清单及备料。");
         }
     }
 

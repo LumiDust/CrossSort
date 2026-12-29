@@ -35,6 +35,7 @@ GalleryTests.Run(Test);
 StockAdviceTests.Run(Test);
 CapacityTests.Run(Test);
 StockIpcTests.Run(Test);
+BridgeStockTests.Run(Test);
 AdvisorTests.Run(Test);
 CacheTests.Run(Test);
 RetainerRosterTests.Run(Test);
@@ -354,6 +355,8 @@ var potionMask=ItemFacts.Lookup(masks,4552);
 Test((potionMask.Nq&32)!=0 && (potionMask.Hq&32)!=0,"embedded potion classification, HQ and NQ");
 ArtisanContract.Run(assembly,host,Test);
 VulcanContract.Run(assembly,host,Test);
+BridgeContract.Run(assembly,Test);
+BellContract.Run(assembly,Test);
 context.Unload();
 
 if(args.Length==1)
@@ -362,6 +365,10 @@ if(args.Length==1)
     BellRouteTests.CheckMaps(sheets,Test);
     var items=sheets.GetExcelSheet<Lumina.Excel.Sheets.Item>()!;
     var messages=sheets.GetExcelSheet<Lumina.Excel.Sheets.LogMessage>()!;
+    var bellError=new BellSession();
+    bellError.Start(0,9,129);
+    bellError.Step(100,9,129,false,"",[new(0,1.5f,true,true,true,77)]);
+    Test(bellError.PositionError(200,messages.GetRow(1308).Text.ToString()),"CN bell position rejection 1308");
     foreach(uint code in new uint[]{488,1980,7471,9066})
     {
         var attempt=new CofferUse();
@@ -369,6 +376,7 @@ if(args.Length==1)
         Test(attempt.Rejected(400,messages.GetRow(code).Text.ToString()),"CN coffer guard busy message "+code);
     }
     var repairAction=sheets.GetExcelSheet<Lumina.Excel.Sheets.GeneralAction>()!.Single(a=>a.Name.ToString()=="修理");
+    Test(sheets.GetExcelSheet<Lumina.Excel.Sheets.GeneralAction>()!.GetRow(BellMount.ActionId).Name.ToString()=="跳下","CN bell mount action is dismount");
     Test(repairAction.RowId==6,"CN repair window action "+repairAction.RowId);
     var recipes=Formula.Index(sheets.GetExcelSheet<Lumina.Excel.Sheets.Recipe>()!);
     SupplyTests.BrowserPickup(recipes.Values.SelectMany(x=>x).Single(f=>f.Id==5616),

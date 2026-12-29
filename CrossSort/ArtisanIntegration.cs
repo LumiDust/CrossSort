@@ -32,7 +32,7 @@ public sealed partial class Plugin
             a.GetName().Name==ArtisanEntry.PluginName).ToArray();
         if(active.Length!=1)return;
         artisanFailure=new(active[0]);
-        artisanEntry=new(active[0],o=>QueueNative(artisanEntry,o),e=>FailNative(e,"Artisan"));
+        artisanEntry=new(active[0],o=>QueueNative(artisanEntry,o),e=>CaptureIssue(e,"Artisan"));
         artisanIssue="";
         log.Information($"CrossSort 已接入 Artisan 原生清单开始事件 {active[0].GetName().Version}。");
     }

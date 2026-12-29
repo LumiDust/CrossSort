@@ -85,7 +85,6 @@ public sealed partial class Plugin
         }
         var seen=bag.OfType<Stack>().Select(x=>x.Id).ToHashSet();
         HashSet<uint> duplicates=[];
-        var kit=settings.KitGoals();
         List<ArmoryPart> parts=[];
         List<SourceSlot> physical=[];
         List<Stack?> items=[];
@@ -117,7 +116,7 @@ public sealed partial class Plugin
                 string reason=ArmoryLayout.Protection(x,settings,Info(id),
                     ArmoryLayout.Registered(id,registered) || sets->IsItemRegisteredToGearset(p),equipped.Contains(id),false,
                     p->GetMateriaCount()!=0 || p->GetGlamourId()!=0 || p->GetStain(0)!=0 || p->GetStain(1)!=0,
-                    p->SpiritbondOrCollectability>=10000,kit.ContainsKey(id) || supplyTree.Needs.ContainsKey(id));
+                    p->SpiritbondOrCollectability>=10000,supplyTree,sessionLocks);
                 items.Add(x with{Locked=reason!=""});reasons.Add(reason);
             }
         }
@@ -129,14 +128,18 @@ public sealed partial class Plugin
         return new(parts.ToArray(),items.ToArray(),reasons.ToArray());
     }
 
-    private unsafe void GuardArmoryDeposit(Transfer move)
+    private void GuardArmoryDeposit(Transfer move)
+    {
+        ArmoryContinuation.GuardDestination(move,settings,Info(move.Item.Id));
+        GuardArmoryPiece(move);
+    }
+
+    private unsafe void GuardArmoryPiece(Transfer move)
     {
         var id=move.Item.Id;
         var p=SingleGear(id,true);
         if(p==null || !Bag.Contains((Inv)p->Container) || p->IsHighQuality()!=move.Item.Hq ||
-            ArmoryLayout.Registered(id,RegisteredGear()) || settings.GearProtected(id) || sessionLocks.Contains(id) ||
-            settings.KitGoals().ContainsKey(id) || settings.Targets.ContainsKey(id) || supplyTree.Needs.ContainsKey(id) ||
-            !settings.Accepts(move.Item,move.To.Key,Info(id)))
+            ArmoryLayout.Registered(id,RegisteredGear()) || ReservedGear(id))
             throw new InvalidOperationException("中转装备、套装或存放规则已变化，已停止入库。");
     }
 }

@@ -47,7 +47,7 @@ public sealed partial class Plugin
     private void ApproachGear(NavigationRun job,Vector3 position,string target,bool realTarget=false)
     {
         if(job.Endpoint.Waiting)return;
-        float radius=InteractionApproach.StopRadius;
+        float radius=realTarget && job==bellWalk?BellStance.ApproachRadius:InteractionApproach.StopRadius;
         var path=job.Walking;
         if(path!=GearNavigation.Manual)
         {
@@ -85,6 +85,11 @@ public sealed partial class Plugin
             job.Message=(settings.GearPath==GearNavigation.Manual?"":"所选寻路暂不可用，")+"请靠近"+target+"。";
             return;
         }
+        StartGearPath(job,path,position,target,radius);
+    }
+
+    private void StartGearPath(NavigationRun job,GearNavigation path,Vector3 position,string target,float radius)
+    {
         if(VnavBusy() || pi.GetIpcSubscriber<ulong>("Navex.Move.CurrentPlanID").HasFunction && CurrentNavex()!=0)
             throw new InvalidOperationException("已有寻路任务，未接管移动。");
         if(path==GearNavigation.Navex)

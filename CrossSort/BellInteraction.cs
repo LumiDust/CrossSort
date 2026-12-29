@@ -25,6 +25,12 @@ public sealed partial class Plugin
 
     private void StopBellWalk()
     {
+        bellStepCheck=null;
+        // vnavmesh has no per-route token. The short, already checked segment
+        // ends by itself. A global stop here could cancel a subsequent caller.
+        if(bellStepGoal.HasValue && bellWalk.Walking==GearNavigation.Vnavmesh)
+            bellWalk.Walking=GearNavigation.Manual;
+        bellStepGoal=null;
         walkBellId=0;
         try { StopGearPath(bellWalk); }
         catch(Exception ex){log.Warning(ex,"CrossSort 停止雇员铃寻路失败，请检查移动状态。");}
@@ -32,6 +38,8 @@ public sealed partial class Plugin
 
     private void StopBell(string reason="")
     {
+        if(reason!="" && bellSession.Pending)log.Warning("CrossSort 找铃停止 · "+reason);
+        bellMount.Reset();mountStatus="";
         ClearBellRoute();
         StopBellWalk();bellWalk.Arrival.Reset();bellSession.Stop(reason);
     }
@@ -39,7 +47,7 @@ public sealed partial class Plugin
     private void StartBell(bool walk=true)
     {
         if(demo || !opened || error!="" || BellOpen()) return;
-        if(!bellSession.Pending){ClearBellRoute();bellWalk.Arrival.Reset();}
+        if(!bellSession.Pending){ClearBellRoute();bellWalk.Arrival.Reset();bellMount.Reset();mountStatus="";}
         allowBellWalk=walk;
         bellFault=false;
         nextRead=nextBellPoll=0;
@@ -56,20 +64,23 @@ public sealed partial class Plugin
         else StartTour(false);
     }
 
-    private string BlockingReason()
+    private string BlockingReason(bool prepareMount=false)
     {
         if(condition.Any(ConditionFlag.BetweenAreas,ConditionFlag.BetweenAreas51,ConditionFlag.LoggingOut))
             return "正在切换场景";
+        var ride=RideState();
         if(client.IsGPosing || gui.GameUiHidden || client.IsPvP ||
            condition.Any(ConditionFlag.InCombat,ConditionFlag.Unconscious,ConditionFlag.WatchingCutscene,
                ConditionFlag.WatchingCutscene78,ConditionFlag.OccupiedInCutSceneEvent,
                ConditionFlag.Occupied,ConditionFlag.Occupied30,ConditionFlag.Occupied33,
                ConditionFlag.Occupied38,ConditionFlag.Occupied39,ConditionFlag.OccupiedInEvent,
-               ConditionFlag.OccupiedInQuestEvent,ConditionFlag.TradeOpen,ConditionFlag.Casting,
-               ConditionFlag.Crafting,ConditionFlag.Gathering,ConditionFlag.Fishing,ConditionFlag.Jumping,
-               ConditionFlag.UsingHousingFunctions,ConditionFlag.Mounted,ConditionFlag.InFlight,
-               ConditionFlag.MountOrOrnamentTransition,ConditionFlag.Performing,ConditionFlag.MeldingMateria))
+               ConditionFlag.OccupiedInQuestEvent,ConditionFlag.TradeOpen,
+               ConditionFlag.Crafting,ConditionFlag.Gathering,ConditionFlag.Fishing,
+               ConditionFlag.UsingHousingFunctions,ConditionFlag.Performing,ConditionFlag.MeldingMateria) ||
+           condition[ConditionFlag.Casting] && !(prepareMount && condition.Any(ConditionFlag.Mounting,ConditionFlag.Mounting71)) ||
+           condition.Any(ConditionFlag.Jumping,ConditionFlag.Jumping61) && (!prepareMount || ride==MountPhase.Off))
             return "角色忙碌，请先结束当前操作";
+        if(!prepareMount && ride!=MountPhase.Off)return "请先落地并下坐骑";
         if(Visible("SelectYesno") || Visible("SelectString") || Visible("Talk") || Visible("SelectIconString"))
             return "请先关闭当前对话";
         return "";
@@ -144,11 +155,13 @@ public sealed partial class Plugin
         var zone=client.TerritoryType;
         bool engaged=BellOpen();
         var self=objects.LocalPlayer;
-        var reason=engaged?"":BlockingReason();
-        if(!engaged && reason=="" && bellSession.Searching &&
+        bool prepare=allowBellWalk && AutoBellWalk && who==character && bellSession.CanPrepare(now,who,zone);
+        var reason=engaged?"":BlockingReason(prepare);
+        if(!engaged && reason=="" && bellSession.Pending &&
             (UnsafeWindow() || Visible("Request") || Visible("JournalResult") || Visible("InventoryBuddy") || sortDialog))
             reason="请先关闭其他操作窗口";
         if(self==null || self.Address==0 || who==0) reason="等待角色就绪";
+        if(!engaged && reason=="" && prepare && WaitForBellMount(now))return;
         var candidates=new List<BellCandidate>();
         var bells=new List<IGameObject>();
         if(!engaged && reason=="" && self!=null && bellSession.Phase!=BellPhase.Opening)
@@ -165,7 +178,9 @@ public sealed partial class Plugin
                 bool targetable=obj.IsTargetable;
                 bool inRange=targetable && events->CheckInteractRange((NativeObject*)self.Address,
                     (NativeObject*)obj.Address,1,false);
-                candidates.Add(new(bells.Count,distance,targetable,InteractionApproach.InReach(distance,inRange,bellWalk.Following),inRange));
+                bool approaching=bellWalk.Following && bellSession.RetryTarget==0;
+                candidates.Add(new(bells.Count,distance,targetable,InteractionApproach.InReach(distance,inRange,approaching),
+                    inRange,obj.GameObjectId,origin));
                 bells.Add(obj);
             }
         }
@@ -175,10 +190,59 @@ public sealed partial class Plugin
             {
                 StopBell("雇员铃目标已改变，未发起交互。");return false;
             }
-            StopBellWalk();
-            return bellWalk.Arrival.Settled(bells[i].GameObjectId,self!.Position,now);
+            var target=bells[i];
+            var selection=TargetSystem.Instance();
+            if(selection==null || target.Address==0){StopBellWalk();return false;}
+            var obj=(NativeObject*)target.Address;
+            var current=selection->GetTargetObject();
+            bool retry=bellSession.RetryTarget!=0;
+            if(retry && (!CanStepAtBell || current!=null && current!=obj))
+            {
+                StopBell("开铃目标或自动寻路设置已改变，已停止重试。");return false;
+            }
+            if(!retry)StopBellWalk();
+            if(!ActionIdle() || retry && (InventoryConflict(false)!="" || now-Interlocked.Read(ref lastInventoryChange)<1000))
+            {StopBellWalk();bellWalk.Arrival.Reset();return false;}
+            var position=candidates[i].PlayerPosition;
+            if(retry && FinishingBellStep(now,position))return false;
+            if(retry && OtherRouteActive()){bellWalk.Arrival.Reset();return false;}
+            if(!bellWalk.Arrival.Settled(target.GameObjectId,position,now))return false;
+            switch(bellSession.Focus.Check(now,target.GameObjectId,current==obj,retry,
+                current!=null && current!=obj))
+            {
+                case FocusStep.Select:selection->SetHardTarget(obj);return false;
+                case FocusStep.Wait:return false;
+                case FocusStep.Ready:return !retry || !WaitForBellStepCheck(target.GameObjectId,position);
+                default:StopBell("未能确认原雇员铃目标或已切换目标，已停止开铃。");return false;
+            }
         }
-        int chosen=bellSession.Step(now,who,zone,engaged,reason,candidates,Settled);
+        var before=bellSession.Phase;
+        bool occupiedOnly=engaged && bellSession.AwaitingReply && !Visible("RetainerList") &&
+            !Visible("InventoryRetainer") && !Visible("InventoryRetainerLarge") && !Visible("Talk") &&
+            !Visible("SelectString") && !Visible("RetainerTaskAsk") && !Visible("RetainerTaskResult") &&
+            !Visible("RetainerTaskList") && !Visible("RetainerTaskSupply");
+        int chosen=bellSession.Step(now,who,zone,engaged,reason,candidates,Settled,CanStepAtBell,occupiedOnly,
+            i=>StepAtBell(candidates[i].Id,candidates[i].PlayerPosition,bells[i].Position));
+        if(occupiedOnly && bellSession.Searching)
+        {
+            StopBellWalk();bellWalk.Arrival.Reset();return;
+        }
+        if(before==BellPhase.Opening && bellSession.Searching)
+        {
+            bellWalk.Arrival.Reset();bellSession.Focus.Reset();
+            log.Warning("CrossSort "+bellSession.Message);
+            return;
+        }
+        if(bellSession.Searching && bellSession.RetryTarget!=0)
+        {
+            if(bellStepCheck!=null)bellSession.Walking("核对雇员铃附近的落脚点…");
+            else if(bellWalk.Walking!=GearNavigation.Manual)bellSession.Walking("正在挪动一步，站稳后重试开铃…");
+            return;
+        }
+        if(before is BellPhase.Opening or BellPhase.Searching && bellSession.Phase==BellPhase.Engaged)
+            log.Information($"CrossSort 雇员铃已响应 · 名单={Visible("RetainerList")} · 交互标记={condition[ConditionFlag.OccupiedSummoningBell]} · 读取任务={tour!=null}");
+        if(before!=BellPhase.Stopped && bellSession.Phase==BellPhase.Stopped)
+            log.Warning("CrossSort 找铃停止 · "+bellSession.Message);
         int index=bellSession.ApproachIndex;
         if(bellSession.Searching && index<0 && bells.Count==0 && walkBellId==0 && allowBellWalk &&
            settings.WalkToBell && settings.GearPath!=GearNavigation.Manual && self!=null)
@@ -228,13 +292,15 @@ public sealed partial class Plugin
         var bell=bells[chosen];
         var targets=TargetSystem.Instance();
         // Dispatch on this same framework update, after rechecking state. Keep line of sight enabled.
-        if(targets==null || !bell.IsTargetable || bell.Address==0 || BellOpen() || BlockingReason()!="")
+        if(targets==null || !bell.IsTargetable || bell.Address==0 || BellOpen() || BlockingReason()!="" ||
+           !ActionIdle() || bell.GameObjectId!=candidates[chosen].Id || UnsafeWindow() ||
+           targets->GetTargetObject()!=(NativeObject*)bell.Address)
         {
             StopBell("交互状态已改变，本次未开铃。");return;
         }
         ulong result=targets->InteractWithObject((NativeObject*)bell.Address,true);
         if(CurrentMetrics is {} metrics)metrics.Bells++;
-        log.Information($"CrossSort 交互雇员铃 · 距离 {candidates[chosen].Distance:F2} 米 · 返回 {result}");
+        log.Information($"CrossSort 交互雇员铃 · 距离 {candidates[chosen].Distance:F2} 米 · 返回 {result} · 重试={bellSession.RetryTarget!=0} · 读取任务={tour!=null}");
         nextRead=0;
     }
 }

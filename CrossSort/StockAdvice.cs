@@ -43,6 +43,13 @@ internal static class StockAdvice
         }
     }
 
+    internal static HashSet<uint> FilterCleanup(HashSet<uint> selected,IEnumerable<uint> visibleSavings)
+    {
+        var available=visibleSavings.ToHashSet();
+        selected.IntersectWith(available);
+        return available;
+    }
+
     internal static Dictionary<MergeKey,string> MergeTargets(MergePlan trial,IReadOnlySet<uint> selected,
         IReadOnlyDictionary<MergeKey,string> manual,string fallback)=>trial.Savings
         .Where(p=>p.Value>0 && selected.Contains(p.Key.Id))

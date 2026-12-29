@@ -4,16 +4,21 @@ namespace CrossSort;
 internal sealed class KitApproval
 {
     internal readonly Dictionary<(uint Id,bool Hq),int> Take=[];
+    private readonly Dictionary<(uint Id,bool Hq),int> confirmed=[];
     internal readonly Dictionary<(uint Id,bool Hq),int> Minimum=[];
     internal readonly Dictionary<uint,int> Crafts=[],Gather=[],GatherAmount=[];
     internal HashSet<string> Scope=[];
     internal int Reserve;
     internal void Confirm(IEnumerable<Transfer> moves)
     {
-        foreach(var m in moves.Where(m=>m.To.Key=="bag" && m.From.Key!="bag"))
+        foreach(var m in moves)
         {
             var key=(m.Item.Id,m.Item.Hq);
-            if(Take.TryGetValue(key,out var left))Take[key]=Math.Max(0,left-m.Item.Count);
+            int delta=StockEvent.Delta(m.From.Key,m.To.Key,m.Item.Count);
+            // Keep the full temporary stack charged until its surplus is verified
+            // back in storage. A deposit alone never creates pickup authorization.
+            if(delta!=0 && Take.ContainsKey(key))
+                confirmed[key]=Math.Max(0,confirmed.GetValueOrDefault(key)+delta);
         }
     }
     internal void Include(List<Store> stores,Plan plan)
@@ -32,7 +37,7 @@ internal sealed class KitApproval
         if(scope.Any(s=>!Scope.Contains(s.Key)))return false;
         var bag=scope.Single(s=>s.Key=="bag").Slots;
         foreach(var (key,count) in requests)
-            if(count>Take.GetValueOrDefault(key) ||
+            if(count>Take.GetValueOrDefault(key)-confirmed.GetValueOrDefault(key) ||
                bag.OfType<Stack>().Where(x=>x.Id==key.Id && x.Hq==key.Hq).Sum(x=>x.Count)<Minimum.GetValueOrDefault(key))
                 return false;
         return true;
@@ -63,9 +68,12 @@ public sealed partial class Options
     internal KitProfile? Trip=>Profiles.FirstOrDefault(p=>p.Id==ActiveProfile && Complete(p));
     internal bool Complete(KitProfile p)=>(p.Food || p.Lists.Count>0) && p.Lists.All(id=>Kits.Any(k=>k.Id==id));
     internal bool Enabled(SupplyKit k)=>k.Active || Trip?.Lists.Contains(k.Id)==true;
-    internal Dictionary<uint,Guid[]> TripMembers()=>Kits.Where(Enabled)
-        .SelectMany(k=>k.Items.Keys.Select(id=>(Id:id,Kit:k.Id)))
-        .GroupBy(x=>x.Id).ToDictionary(g=>g.Key,g=>g.Select(x=>x.Kit).ToArray());
+    internal Dictionary<(uint Id,bool Hq),Guid[]> TripMembers()=>
+        (from kit in Kits.Where(Enabled)
+         from item in kit.Items
+         from hq in new[]{false,true}
+         where item.Value.Includes(hq)
+         group kit.Id by (item.Key,hq)).ToDictionary(g=>g.Key,g=>g.ToArray());
     internal bool UseFood=>FoodKitActive || Trip?.Food==true;
     internal void NormalizeProfiles()
     {
@@ -107,15 +115,30 @@ internal sealed partial class InventoryJournal
     private static int Count(Stack?[] slots,uint id,bool hq)=>slots.OfType<Stack>()
         .Where(x=>x.Id==id && x.Hq==hq).Sum(x=>x.Count);
 
-    private void TrackTrip(TransferRun job,int number,DateTime now)
+    private void TrackTrip(TransferRun job,List<StockEvent> confirmed,DateTime now)
     {
         if(job.Metrics.TripLists is not {} lists)return;
         var run=job.Metrics.TripRun;
-        foreach(var group in job.Current.Moves.Skip(job.Index).Take(number)
-            .Where(m=>m.From.Key!="bag" && m.To.Key=="bag").GroupBy(m=>(m.Item.Id,m.Item.Hq)))
+        foreach(var group in confirmed.GroupBy(e=>(e.Id,e.Hq)))
         {
             var (id,hq)=group.Key;
-            if(!lists.TryGetValue(id,out var member))continue;
+            if(!lists.TryGetValue(group.Key,out var member))continue;
+            var balance=job.Metrics.TripBalance;
+            int prior=balance.GetValueOrDefault(group.Key);
+            int net=balance[group.Key]=prior+group.Sum(e=>e.BagChange);
+            int actual=Count(job.Expected["bag"],id,hq);
+            var old=Receipts.FindLast(r=>r.Id==id && r.Hq==hq);
+            if(net<=0)
+            {
+                if(old?.Run==run)Receipts.Remove(old);
+                continue;
+            }
+            int took=net-Math.Max(0,prior);
+            if(took<=0)
+            {
+                if(old?.Run==run)Receipts[Receipts.IndexOf(old)]=old.Observe(actual) with {Taken=net};
+                continue;
+            }
             // Retire memberships as a unit. Replacing the newest item later
             // must not resurrect an older trip for that list.
             for(int i=Receipts.Count-1;i>=0;i--)
@@ -126,18 +149,17 @@ internal sealed partial class InventoryJournal
                 if(left.Length==0)Receipts.RemoveAt(i);
                 else Receipts[i]=previous with{Lists=left};
             }
-            int actual=Count(job.Expected["bag"],id,hq);
-            int took=group.Sum(m=>m.Item.Count);
-            var old=Receipts.Find(r=>r.Id==id && r.Hq==hq);
             int baseline=actual-took,cap=took;
             if(old?.Run==run)
             {
                 cap+=old.Available(baseline);
                 baseline=Math.Max(old.Before,actual-cap);
             }
-            if(old!=null)Receipts.Remove(old);
+            // A shared receipt may have just been replaced by a copy with
+            // fewer list IDs. Retire the grade, not the previous object.
+            if(old!=null)Receipts.RemoveAll(r=>r.Id==id && r.Hq==hq);
             Receipts.Add(new(run,id,hq,baseline,cap,actual,now,member)
-                {Taken=took+(old?.Run==run?old.Taken:0)});
+                {Taken=net});
         }
         if(Receipts.Count>1200)Receipts.RemoveRange(0,Receipts.Count-1200);
     }
@@ -198,8 +220,11 @@ internal sealed record ReturnRow(KitReceipt Receipt,int Current,int Amount,strin
 
 internal sealed class TripReturnDraft
 {
-    internal readonly List<ReturnRow> Rows=[];
-    internal readonly HashSet<(uint,bool)> Selected=[];
+    private readonly ReturnRow[] togetherRows;
+    private readonly Dictionary<(uint,bool),int> individual=[];
+    private readonly Dictionary<uint,int> shared=[];
+    internal IReadOnlyList<ReturnRow> Rows {get;private set;}=[];
+    internal IReadOnlySet<(uint,bool)> Selected {get;private set;}=new HashSet<(uint,bool)>();
     internal readonly Guid Run;
     internal readonly bool HasOthers;
     internal readonly int Revision;
@@ -213,22 +238,49 @@ internal sealed class TripReturnDraft
         var batch=journal.TripItems(kit,settings);
         HasOthers=batch.Length>single.Length;
         var items=together?batch:single;
-        var goal=InventoryJournal.ReturnGoal(items,bag);
-        var amounts=goal==null || supplies.Error!=""?new int[bag.Length]:
-            QuickStorage.ProtectedAmounts(bag,settings,[],supplies,goal,out _);
-        foreach(var r in items)
+        // Protect the unchecked quality first. Simulate all, HQ only and NQ
+        // only once per snapshot with the same retention calculation as execution.
+        Dictionary<(uint,bool),int> Preview(IEnumerable<KitReceipt> selection)
         {
-            int n=0,can=0;
-            for(int i=0;i<bag.Length;i++)
-            {
-                if(bag[i] is not {} x || x.Id!=r.Id || x.Hq!=r.Hq)continue;
-                n+=x.Count;can+=amounts[i];
-            }
+            var goal=InventoryJournal.ReturnGoal(selection,bag);
+            if(goal==null || supplies.Error!="")return [];
+            var amounts=QuickStorage.ProtectedAmounts(bag,settings,[],supplies,goal,out _);
+            return bag.Select((x,i)=>(x,i)).Where(p=>amounts[p.i]>0)
+                .GroupBy(p=>(p.x!.Id,p.x.Hq)).ToDictionary(g=>g.Key,g=>g.Sum(p=>amounts[p.i]));
+        }
+        var amounts=Preview(items);
+        togetherRows=items.Select(r=>
+        {
+            int n=bag.OfType<Stack>().Where(x=>x.Id==r.Id && x.Hq==r.Hq).Sum(x=>x.Count);
+            int can=amounts.GetValueOrDefault((r.Id,r.Hq));
             var reason=r.Mixed || n>r.Last?"同品质新增":r.Available(n)==0?"无剩余":
                 supplies.Error!=""?"备料未核实":can<r.Available(n)?"规则保留":"";
-            Rows.Add(new(r,n,can,reason));
-            if(can>0)Selected.Add((r.Id,r.Hq));
-        }
+            return new ReturnRow(r,n,can,reason);
+        }).ToArray();
+        foreach(var pair in togetherRows.GroupBy(r=>r.Receipt.Id).Where(g=>g.Count()==2))
+            shared[pair.Key]=pair.Sum(r=>r.Amount);
+        if(shared.Count!=0)
+            foreach(var grade in items.Where(r=>shared.ContainsKey(r.Id)).GroupBy(r=>r.Hq))
+                foreach(var entry in Preview(grade))individual[entry.Key]=entry.Value;
+        SelectAll();
+    }
+
+    internal void SelectAll()=>Select(togetherRows.Select(r=>r.Key));
+
+    internal void Select(IEnumerable<(uint,bool)> keys)
+    {
+        var selected=keys.ToHashSet();
+        Rows=togetherRows.Select(r=>
+        {
+            var (id,hq)=r.Key;
+            if(!shared.TryGetValue(id,out int total) || r.Receipt.Available(r.Current)==0)return r;
+            var other=(id,!hq);
+            if(selected.Contains(r.Key) && selected.Contains(other))return r;
+            int can=individual.GetValueOrDefault(r.Key);
+            if(selected.Contains(other))can=Math.Min(can,Math.Max(0,total-individual.GetValueOrDefault(other)));
+            return can==r.Amount?r:r with {Amount=can,Reason=can<r.Receipt.Available(r.Current)?"规则保留":""};
+        }).ToArray();
+        Selected=Rows.Where(r=>r.Amount>0 && selected.Contains(r.Key)).Select(r=>r.Key).ToHashSet();
     }
 
     internal QuickGoal? SelectedGoal()

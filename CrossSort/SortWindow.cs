@@ -344,7 +344,7 @@ public sealed partial class Plugin
             {
                 BatchSize(ref job.Width);
             }
-            if(gate!=null)Hint(gate.Status);
+            if(gate!=null)Hint(mountStatus!=""?mountStatus:gate.Status);
             else if(tour is {} t)
             {
                 string step=t.Phase==TourPhase.Inventory && job.Executing?"整理中":t.Status;
