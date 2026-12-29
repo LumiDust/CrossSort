@@ -61,6 +61,8 @@ internal static class BridgeContract
         var host=(Port)DispatchProxy.Create(api,typeof(Port));
         Dictionary<string,Delegate> calls=[];
         string? failOnce=null;
+        string? failProbeOnce=null;
+        Delegate? replacement=null;
         string? installed=null;
         int registrations=0;
         host.Handle=(m,args)=>{
@@ -87,7 +89,14 @@ internal static class BridgeContract
                     case "UnregisterFunc":
                         if(key==failOnce){failOnce=null;throw new InvalidOperationException("transient call gate failure");}
                         calls.Remove(key);return null;
-                    case "InvokeFunc":return calls[key].DynamicInvoke(values);
+                    case "InvokeFunc":
+                        if(key==failProbeOnce)
+                        {
+                            failProbeOnce=null;
+                            if(replacement!=null)calls[key]=replacement;
+                            throw new InvalidOperationException("transient ownership probe failure");
+                        }
+                        return calls[key].DynamicInvoke(values);
                     default:throw new InvalidOperationException(op.Name);
                 }
             };
@@ -120,6 +129,12 @@ internal static class BridgeContract
         test(calls.Count==0,"Stock bridge releases all own channels on reload");
         using(var registered=Start())failOnce="AllaganTools.ItemCountOwned";
         test(calls.Count==0 && failOnce==null,"Stock bridge retries transient channel failure without leaving orphan providers");
+        using(var registered=Start())failProbeOnce=occupied;
+        test(calls.Count==0 && failProbeOnce==null,"Stock bridge retries an inconclusive ownership probe before releasing its channel");
+        using(var registered=Start()){failProbeOnce=occupied;replacement=real;}
+        test(calls.Count==1 && failProbeOnce==null && ReferenceEquals(calls[occupied],real),
+            "Stock bridge rechecks ownership on retry and preserves an intervening replacement");
+        calls.Clear();
         using(var registered=Start())calls[occupied]=real;
         test(calls.Count==1 && ReferenceEquals(calls[occupied],real),"Stock bridge must not unregister a replacement provider");
         calls.Clear();

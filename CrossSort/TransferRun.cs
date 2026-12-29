@@ -26,6 +26,11 @@ internal sealed partial class TransferRun(Schedule path,ulong owner,uint zone)
         .TakeWhile(k=>k is not ("bag" or "bird" or ArmoryLayout.Key)).ToList();
     public int Visit,Index,Completed;
     internal RunMetrics Metrics {get;init;}=new();
+    internal static TransferRun GearPickup(Schedule path,ulong owner,uint zone,
+        Func<string,int,ushort,int> locate,Action<TransferRun,int> verified)=>new(path,owner,zone)
+    {
+        LocatePhysical=locate,AutoRecover=false,Fast=false,Metrics=RunMetrics.Tracking(verified)
+    };
     public int RetainerOpens {get=>Metrics.Opens;set=>Metrics.Opens=value;}
     public bool UsingPreview;
     public bool VerifiedEnd(string key,Stack?[]? observed)
@@ -264,10 +269,14 @@ internal sealed partial class TransferRun(Schedule path,ulong owner,uint zone)
             if(alignment.Remote is {} remote)Expected[Current.Key]=remote;
         }
         if(PendingCount>1){Batches++;BatchedMoves+=PendingCount;}
-        Metrics.OnVerified?.Invoke(this,PendingCount);
+        var completed=Pending;
+        var issued=original;
+        Metrics.NotifyVerified(this,PendingCount);
         Index+=PendingCount;Completed+=PendingCount;PendingCount=0;
         Pending=null;Trace=ErrorToast="";Result=0;LastProgress=now;
         fastPending=false;
         Retried=reversed=DataWaiting=false;original=null;ResetObservation();
+        if(completed.From.Key==ArmoryLayout.Key && completed.To.Key=="bag")
+            RecordArmoryReceipt(completed,issued);
     }
 }

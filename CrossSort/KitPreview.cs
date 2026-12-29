@@ -5,7 +5,8 @@ namespace CrossSort;
 
 public sealed partial class Plugin
 {
-    private sealed record TripRow(uint Id,string Kind,int Target,int Bag,int Take,int Gap,string Sources,string Action);
+    private sealed record TripRow(uint Id,string Kind,int Target,int Bag,int Take,int Gap,string Sources,string Action,
+        string Minimum="");
     private sealed class KitPreview(RecipeBatch batch,ulong owner,uint zone)
     {
         internal readonly RecipeBatch Batch=batch;
@@ -65,6 +66,7 @@ public sealed partial class Plugin
             {
                 var stock=new StockIndex(scope,_=>true);
                 var (plan,peak,issue)=Restock.Rehearse(scope,settings,tree,Name,approval.Reserve);
+                var gaps=Restock.ProjectedGaps(plan,settings,tree);
                 if(raw)preview.MaterialPeak=peak;else preview.StockPeak=peak;
                 if(issue!="")preview.Block=issue;
                 else approval.Include(scope,plan);
@@ -84,17 +86,17 @@ public sealed partial class Plugin
                             take+=delta;sources.Add($"{s.Name} {(high?"HQ":"NQ")} ×{delta}");
                         }
                     }
-                    int gap=d.Short+d.Take-take;
+                    int gap=gaps[id];
                     string action=issue!="" && d.Take>0?$"仓库可供 {d.Take} · 暂缓取货":
                         gap==0?take>0?"取货后齐备":"已备齐":!settings.CanRefill(id)?"禁止补货":
                         raw?"需补料":HasKitRecipe(id)?"可制作":"无配方";
                     if(!raw && gap>0)preview.FinalShort++;
                     string grade=raw?"原料":mix is {RequiredHQ:>0,RequiredNQ:>0}?"混合":
                         mix?.RequiredHQ==n?"HQ":mix?.RequiredNQ==n?"NQ":"成品";
-                    if(!raw && mix is {} exact && (exact.RequiredHQ>0 || exact.RequiredNQ>0) &&
-                       exact.RequiredHQ!=n && exact.RequiredNQ!=n)
-                        action+=$" · 至少 HQ {exact.RequiredHQ} / NQ {exact.RequiredNQ}";
-                    preview.Rows.Add(new(id,grade,n,d.Bag,take,gap,string.Join("、",sources),action));
+                    string minimum=!raw && mix is {} exact && (exact.RequiredHQ>0 || exact.RequiredNQ>0) &&
+                       exact.RequiredHQ!=n && exact.RequiredNQ!=n
+                        ?$" · 至少 HQ {exact.RequiredHQ} / NQ {exact.RequiredNQ}":"";
+                    preview.Rows.Add(new(id,grade,n,d.Bag,take,gap,string.Join("、",sources),action,minimum));
                 }
                 scope=scope.Select(s=>s with{Slots=plan.Result[s.Key]}).ToList();
                 preview.MaterialsFree=scope[0].Slots.Count(x=>x==null);
@@ -199,7 +201,7 @@ public sealed partial class Plugin
                 ImGui.TableNextColumn();NumericCell($"{r.Take:N0}",Aqua);
                 ImGui.TableNextColumn();NumericCell($"{r.Gap:N0}",r.Gap>0?Amber:Aqua);
                 ImGui.TableNextColumn();ImGui.TextWrapped(r.Sources==""?"—":r.Sources);
-                ImGui.TableNextColumn();ImGui.TextWrapped(r.Action);
+                ImGui.TableNextColumn();ImGui.TextWrapped(r.Action+r.Minimum);
             }
         }
         finally{ImGui.EndTable();}

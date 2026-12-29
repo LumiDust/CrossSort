@@ -1,7 +1,24 @@
+using System.Collections.Immutable;
+
 namespace CrossSort;
 
 internal sealed partial class TransferRun
 {
+    internal Func<Cell,Stack,GearPiece>? ReadArmoryPiece {get;init;}
+
+    // Bind only after the inventory move has been confirmed. The issued physical
+    // destination and the item's current display mapping must still agree.
+    private void RecordArmoryReceipt(Transfer move,MoveSlots? issued)
+    {
+        if(Path.Armory is not {} layout || issued==null || ReadArmoryPiece==null)
+            throw new InvalidOperationException("无法核实中转装备，请重新选件。");
+        var piece=ReadArmoryPiece(move.To,move.Item);
+        if(piece.Id!=move.Item.Id || piece.Hq!=move.Item.Hq ||
+           piece.Container!=issued.Value.To || piece.Slot!=issued.Value.J || layout.Receipts.ContainsKey(move.To))
+            throw new InvalidOperationException("中转装备或实际格位已变化，请重新选件。");
+        Path=Path with{Armory=layout with{Receipts=layout.Receipts.Add(move.To,piece)}};
+    }
+
     // At a retainer handoff accept rewards only. Never relax checks on a
     // staged item, change a destination, or replay any confirmed transfer.
     internal bool AcceptArmoryRewards(Stack?[] bag)
@@ -45,6 +62,7 @@ internal sealed record ArmoryRoute(List<string> Targets,bool Keep)
 internal sealed record ArmoryLayout(ArmoryPart[] Parts,Stack?[] Items,string[] Reasons)
 {
     internal const string Key="armory";
+    internal ImmutableDictionary<Cell,GearPiece> Receipts {get;init;}=ImmutableDictionary<Cell,GearPiece>.Empty;
     internal string Position(int slot)
     {
         var part=Parts.First(p=>slot>=p.Start && slot<p.Start+p.Length);

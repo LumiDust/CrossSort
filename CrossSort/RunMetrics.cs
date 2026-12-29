@@ -9,6 +9,21 @@ internal sealed class RunMetrics
     internal Dictionary<(uint Id,bool Hq),Guid[]>? TripLists {get;set;}
     internal int Bells,Selections,Opens,Birds,Rereads,ResumedHere;
     internal Action<TransferRun,int>? OnVerified;
+    private int notifiedThrough;
+    internal static RunMetrics Tracking(Action<TransferRun,int> verified,RunMetrics? metrics=null)
+    {
+        metrics??=new();
+        metrics.OnVerified=verified;
+        return metrics;
+    }
+    // Confirmations are contiguous. Replacement plans retain both this run's
+    // metrics and the prior step count, including late acknowledgements.
+    internal void NotifyVerified(TransferRun job,int count)
+    {
+        if(count<=0 || job.TotalConfirmed<notifiedThrough)return;
+        notifiedThrough=job.TotalConfirmed+count;
+        OnVerified?.Invoke(job,count);
+    }
     private readonly HashSet<string> visited=[];
     private int repeats;
     internal void OpenRetainer(string key)

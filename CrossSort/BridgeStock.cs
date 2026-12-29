@@ -1,5 +1,32 @@
 namespace CrossSort;
 
+// A scan can finish before its tour is committed. Match the exact array on
+// commit, then retain the verified pair independently of the live UI sorter.
+internal sealed class RetainerReadings
+{
+    private readonly Dictionary<string,(Stack?[] Slots,DisplayOrder Order,DateTime? Time)> rows=[];
+    internal void Clear()=>rows.Clear();
+    internal void Invalidate(string key)=>rows.Remove(key);
+    internal void Verify(string key,Stack?[] slots,DisplayOrder order)=>rows[key]=(slots,order,null);
+    internal void Commit(Store store)
+    {
+        if(rows.TryGetValue(store.Key,out var row) && ReferenceEquals(row.Slots,store.Slots))
+            rows[store.Key]=(row.Slots.ToArray(),row.Order,store.Time);
+    }
+    internal DisplayOrder? OrderFor(Store store)
+    {
+        if(!rows.TryGetValue(store.Key,out var row) || row.Time!=store.Time ||
+           row.Slots.Length!=175 || store.Slots.Length!=row.Slots.Length)return null;
+        // Changing classification rules rebuilds slots while preserving the read time.
+        for(int i=0;i<store.Slots.Length;i++)
+        {
+            var x=store.Slots[i];var y=row.Slots[i];
+            if(x!=y && (x==null || y==null || x with{Group=y.Group}!=y))return null;
+        }
+        return row.Order;
+    }
+}
+
 // The legacy API has no "incomplete" flag. Only expose usable retainer
 // stock after a live roster and a complete, ordered read of every selected retainer.
 internal sealed class BridgeStock(ulong owner)
@@ -9,7 +36,7 @@ internal sealed class BridgeStock(ulong owner)
     private readonly Dictionary<(uint,ulong,int), (int All,int High)> counts=[];
     private readonly Dictionary<uint,(int All,int High)> totals=[];
     internal static BridgeStock? Read(ulong owner,InventoryScope inventory,
-        IReadOnlyDictionary<string,DisplayOrder> orders,Options rules)
+        RetainerReadings readings,Options rules)
     {
         if(owner==0 || inventory.Source!=RosterSource.Live || rules.NoRetainers)return null;
         var result=new BridgeStock(owner);
@@ -18,7 +45,7 @@ internal sealed class BridgeStock(ulong owner)
             if(rules.Exclude.Contains(key))continue;
             if(!ulong.TryParse(key,out var retainer) || retainer==0 || owner==retainer ||
                !result.owners.Add(retainer) || inventory.Find(key,true) is not {} store ||
-               !orders.TryGetValue(key,out var order) || order.DisplayAt(174)<0 || order.DisplayAt(175)>=0)return null;
+               readings.OrderFor(store) is not {} order || order.DisplayAt(174)<0 || order.DisplayAt(175)>=0)return null;
             for(int i=0;i<store.Slots.Length;i++)
             {
                 if(store.Slots[i] is not {Locked:false,Count:>0,Id:>19} x || !rules.CanRefill(x.Id) ||

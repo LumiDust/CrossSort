@@ -152,7 +152,7 @@ public sealed partial class Plugin
             {
                 Text("Artisan 清单备料");
                 Text(gather.Status);
-                if(Button("停止补采和后续制作"))StopNative("用户停止。");
+                if(Button("停止补采和后续制作"))StopTasks("用户停止。");
             }
             else if(production is {} task)
             {

@@ -66,12 +66,25 @@ internal static class ArmoryTests
             deposit.Visits[0].Moves.All(m=>m.To.Slot>=2),"Armory only selected items deposit by rule through unreserved cells");
         options.ItemHomes[4]="B";
         var multi=layout.Deposit([..scope,new("B","B",[null],default)],options,[1,3,4],Info,out skipped);
-        var tour=new TransferRun(multi,1,2){Visit=1};
+        var pieces=multi.Visits[0].Moves.ToDictionary(m=>m.To,
+            m=>new GearPiece(m.Item.Id,1,30-m.To.Slot,m.Item.Hq,876,29500,130));
+        GearPiece Read(Cell cell,Stack item)=>pieces[cell];
+        var tour=new TransferRun(multi,1,2){ReadArmoryPiece=Read};
+        tour.Executing=tour.UsingPreview=true;
+        foreach(var move in multi.Visits[0].Moves)
+        {
+            var piece=pieces[move.To];
+            tour.Sent(move,0,slots:new MoveSlots(100,(ushort)move.From.Slot,piece.Container,(ushort)piece.Slot));
+            test((ArmoryContinuation.Capture(tour)?.Remaining.Length??0)==tour.Completed,
+                "Armory pending withdrawals do not authorize deposits");
+            test(tour.Acknowledged(tour.Expected["bag"],tour.Expected[ArmoryLayout.Key],500),
+                "Armory pickup acknowledged at intended display slot");
+            tour.Confirm(500);
+        }
+        tour.Visit++;tour.Index=0;
         test(!multi.InternalArmory && Replay(multi) && multi.RetainerVisits==2 &&
             tour.NextRetainers().SequenceEqual(["A","B"]) && multi.Visits.Last().Key=="bird",
             "Armory visits two retainers in one session before saddlebag");
-        tour.Executing=tour.UsingPreview=true;
-        foreach(var move in multi.Visits[0].Moves)move.Apply(tour.Expected);
         var reward=tour.Expected["bag"].ToArray();
         reward[10]=Gear(1);
         test(!tour.AcceptArmoryRewards(reward),"Armory rejects duplicate of a staged item");
@@ -81,26 +94,55 @@ internal static class ArmoryTests
             !tour.BellBagChanged(reward) && tour.Path.Goal["bag"][10]==Gear(91) &&
             tour.Path.Goal["bag"].OfType<Stack>().Count()==2,
             "Armory preserves unrelated rewards and rejects changes to staging slots");
-        tour.Completed=multi.Visits[0].Moves.Count;
         var continuation=ArmoryContinuation.Capture(tour)!;
         var available=tour.Expected.Select(p=>new Store(p.Key,p.Key,p.Value,default)).ToList();
         int checkedGear=0;
-        var resumed=continuation.Recheck(1,2,available,options,Info,m=>checkedGear++);
+        var resumed=continuation.Recheck(1,2,available,options,Info,(cell,item)=>{checkedGear++;return Read(cell,item);});
         test(checkedGear==3 && resumed.Count==3 && Replay(resumed) && resumed.Goal["bag"][10]==Gear(91) &&
             resumed.Visits.All(v=>v.Key!=ArmoryLayout.Key),"Armory continuation checks pending deposits without a second pickup");
-        bool protectedAgain=false;
-        try{continuation.Recheck(1,2,available,options,Info,m=>throw new InvalidOperationException());}
-        catch(InvalidOperationException){protectedAgain=true;}
-        test(protectedAgain,"Armory continuation refuses newly protected equipment");
+        static bool Refused(Action action)
+        {
+            try{action();return false;}
+            catch(InvalidOperationException){return true;}
+        }
+        test(Refused(()=>continuation.Recheck(1,2,available,options,Info,(_,_)=>throw new InvalidOperationException())),
+            "Armory continuation refuses newly protected equipment");
+        test(Refused(()=>continuation.Recheck(2,2,available,options,Info,Read)) &&
+             Refused(()=>continuation.Recheck(1,3,available,options,Info,Read)),
+             "Armory receipts stay bound to the same character and territory");
+        var next=resumed.Visits[0].Moves[0];
+        var original=pieces[next.From];
+        GearPiece[] replacements=[original with{Crafter=42},original with{Condition=29999},original with{Bond=2},
+            original with{Container=0},original with{Slot=0}];
+        foreach(var replacement in replacements)
+        {
+            pieces[next.From]=replacement;
+            test(Refused(()=>continuation.Recheck(1,2,available,options,Info,Read)) &&
+                Refused(()=>ArmoryContinuation.GuardDeposit(resumed.Armory!,next,options,Info(next.Item.Id),Read)),
+                "Armory rejects same-grade replacements both at review and dispatch");
+        }
+        pieces[next.From]=original;
+        ArmoryContinuation.GuardDeposit(resumed.Armory!,next,options,Info(next.Item.Id),Read);
+        var restarted=new TransferRun(resumed,1,2);
+        restarted.Sent(next,100);
+        var remainder=ArmoryContinuation.Capture(restarted)!;
+        test(remainder.Remaining.Length==2 && remainder.Remaining.All(m=>m.From!=next.From) &&
+            remainder.Recheck(1,2,available,options,Info,Read).Count==2,
+            "Armory continuation retains original receipts but excludes unverified deposits after a second stop");
+        var remapped=new TransferRun(multi,1,2){ReadArmoryPiece=Read};
+        var withdrawal=remapped.Current.Moves[0];
+        remapped.Sent(withdrawal,0,slots:new MoveSlots(100,0,1,0));
+        test(Refused(()=>remapped.Confirm(500)) && ArmoryContinuation.Capture(remapped)==null,
+            "Armory physical destination mismatch cannot authorize a continuation");
         var redirected=new Options();
         redirected.SetDestinations(7,["bag"]);
         bool rejected=false;
-        try{continuation.Recheck(1,2,available,redirected,Info,_=>{});}
+        try{continuation.Recheck(1,2,available,redirected,Info,Read);}
         catch(InvalidOperationException){rejected=true;}
         test(rejected && layout.Deposit(scope,redirected,[1],Info,out _).Count==0,
             "Armory continuation stops when category is now reserved for bag, just like a new deposit");
         redirected.SetDestinations(7,["A","B","bird","bag"]);
-        test(continuation.Recheck(1,2,available,redirected,Info,_=>{}).Count==3,
+        test(continuation.Recheck(1,2,available,redirected,Info,Read).Count==3,
             "Armory continuation keeps explicit warehouse choices ahead of the bag fallback");
         options.ItemHomes[1]="bag";
         var keep=layout.Deposit(scope,options,[1],Info,out skipped);

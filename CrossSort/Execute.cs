@@ -39,8 +39,7 @@ public sealed partial class Plugin
 
     private TransferRun NewRun(Schedule path,RecipeBatch? batch,RunMetrics? metrics=null)
     {
-        metrics??=new();
-        metrics.OnVerified=JournalConfirmed;
+        metrics=RunMetrics.Tracking(JournalConfirmed,metrics);
         // A selective top-up is not a new departure. Keep existing trip receipts
         // for unrelated items and let normal observations fence mixed quantities.
         if((batch is {FromKit:true,FromAdvice:false} || path.Target is {Refill:true,Returns:null}) && metrics.TripLists==null)
@@ -58,7 +57,7 @@ public sealed partial class Plugin
         {
             Fast=path.Armory==null && (batch==null?fastSort:settings.FastSort),Width=batch==null?batchWidth:settings.BatchWidth,
             LocatePhysical=LocatePhysical,AutoRecover=batch==null?autoRecover:settings.AutoRecover,
-            OnlyRetainer=only,RestockIds=allowed,Notebook=batch,Metrics=metrics
+            OnlyRetainer=only,RestockIds=allowed,Notebook=batch,Metrics=metrics,ReadArmoryPiece=ReadArmoryPiece
         };
     }
     private void ConfirmSort(Schedule path,RecipeBatch? batch=null,RunMetrics? metrics=null)
@@ -256,7 +255,8 @@ public sealed partial class Plugin
     private unsafe MoveSlots ResolvePair(Transfer move)
     {
         run?.Path.Transit?.Guard(move);
-        if(run?.Path.Armory!=null && move.From.Key=="bag")GuardArmoryDeposit(move);
+        if(run?.Path.Armory is {} layout && move.From.Key=="bag")
+            ArmoryContinuation.GuardDeposit(layout,move,settings,Info(move.Item.Id),ReadArmoryPiece);
         var source=move.SplitSource??(move.Pick is {Partial:false}?move.Pick:null);
         if(source is {} pick && (move.From.Key!="bag" || move.From.Slot!=pick.Slot ||
             displayOrders["bag"].PhysicalAt(pick.Slot)!=pick.Physical || !pick.Matches(move.Item)))
@@ -326,7 +326,7 @@ public sealed partial class Plugin
         return true;
     }
 
-    private unsafe bool TickBatch(TransferRun job,long now,string key,Stack?[]? remote)
+    private unsafe bool TickBatch(TransferRun job,long now,string key,Stack?[]? remote,bool stable=true)
     {
         if(job.Done || key!=job.Current.Key || client.TerritoryType!=job.Zone || player.ContentId!=job.Owner ||
            !client.IsLoggedIn || client.IsGPosing || gui.GameUiHidden || UnsafeWindow() ||
@@ -464,6 +464,13 @@ public sealed partial class Plugin
         }
         if(job.Index>=job.Current.Moves.Count)
         {
+            // A successful move can be acknowledged on the first final frame.
+            // Keep this visit open until the slots and physical map agree twice.
+            if(!stable)
+            {
+                if(now-job.LastProgress>=9000)RecoverOrStop(job,"雇员库存或显示顺序未稳定。");
+                return false;
+            }
             job.Visit++;job.Index=0;job.LastProgress=0;
             job.Description="本仓已核对，正在返回";
             return true;

@@ -128,7 +128,7 @@ internal sealed partial class TransferRun
         Expected["bag"]=snapshot["bag"];
         if(!local)Expected[Current.Key]=snapshot[Current.Key];
         if(PendingCount>1){Batches++;BatchedMoves+=landed.Count;}
-        Metrics.OnVerified?.Invoke(this,landed.Count);
+        Metrics.NotifyVerified(this,landed.Count);
         Index+=landed.Count;Completed+=landed.Count;
         Pending=null;PendingCount=0;Trace="";fastPending=DataWaiting=false;original=null;
         ResetObservation();ResetMergeDelay();

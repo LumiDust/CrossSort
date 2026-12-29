@@ -82,7 +82,7 @@ public sealed partial class Plugin
         failedStep=null;StopBell();tourNotice="";tourFailed=false;
         if(path==null){gearJob=job;return;}
         gearPickup=job;
-        run=new(path,character,client.TerritoryType){LocatePhysical=LocatePhysical,AutoRecover=false,Fast=false};
+        run=TransferRun.GearPickup(path,character,client.TerritoryType,LocatePhysical,JournalConfirmed);
         StartTour();
     }
 

@@ -33,7 +33,7 @@ public sealed partial class Options
             int held=bag.OfType<Stack>().Where(x=>x.Id==id && !x.Locked && StockIndex.Allowed(x,quality)).Sum(x=>x.Count);
             int keep=Math.Min(held,band.High);
             if(keep<=0)continue;
-            var floor=new KitAmount(keep,quality==Quality.HqOnly?keep:0,quality==Quality.NqOnly?keep:0);
+            var floor=new KitAmount(keep).ForQuality(quality);
             goals[id]=goals.TryGetValue(id,out var k)?k.Union(floor):floor;
         }
         return goals;

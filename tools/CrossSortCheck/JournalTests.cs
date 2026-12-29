@@ -3,8 +3,49 @@ using Stack=CrossSort.Stack;
 
 internal static class JournalTests
 {
+    private static void GearPickups(Action<bool,string> test)
+    {
+        var task=new GearLeve(55,"理符","裁衣匠",50,"受理人",1,1,1);
+        var use=new GearUse(201,"衣服","骑士",new(11,"套装"),[task]);
+        var coffer=new GearAdvice(200,true,false,1,"箱子",[use]);
+        List<Store> stores=[new("bag","背包",[null,null],default),
+            new("A","雇员",[new Stack(200,false,1,1,7)],default)];
+        var book=new InventoryJournal{Owner=19};
+        foreach(bool leve in new[]{false,true})
+        {
+            var order=GearOrder.Create(coffer,use,leve?task:null,leve?new(42,"收货人",2,default):null,stores);
+            var path=GearOrder.Pickups([order],stores,0)!;
+            int prior=book.Events.Count;
+            void Verified(TransferRun job,int count)
+            {
+                book.Verified(job,count,DateTime.UtcNow);
+                // Simulate delivery of the same acknowledgement before the cursor advances.
+                if(book.Events.Count==prior+1)job.Metrics.NotifyVerified(job,count);
+            }
+            TransferRun Start()=>TransferRun.GearPickup(path,19,2,(_,_,_)=>-1,Verified);
+            var failed=Start();
+            var move=failed.Current.Moves.Single();
+            failed.Sent(move,0,6);
+            test(!failed.Acknowledged(path.Before["bag"],path.Before["A"],500) && failed.Expired(9000) &&
+                !failed.AutoRecover && !failed.Fast && !failed.CanRetry(3000) && book.Events.Count==prior,
+                "Unconfirmed gear pickup does not retry or create journal entries");
+            var pickup=Start();
+            pickup.Sent(move,0);
+            test(book.Events.Count==prior && pickup.Acknowledged(path.Goal["bag"],path.Goal["A"],500),
+                "Gear pickup waits for both sides before journaling");
+            pickup.Confirm(500);
+            book.Observe("A",path.Goal["A"],DateTime.UtcNow);
+            book.Observe("bag",path.Goal["bag"],DateTime.UtcNow);
+            test(book.Events.Count==prior+1 && book.Events[^1] is
+                {Verified:true,Activity:"装备取件",From:"A",To:"bag",Id:200,Count:1,Before:1,After:0} row &&
+                row.Run==pickup.Metrics.TripRun && book.Events.Select(e=>e.Run).Distinct().Count()==prior+1,
+                (leve?"Leve":"Cabinet")+" pickup produces exactly one verified two-sided movement per run");
+        }
+    }
+
     internal static void Run(Action<bool,string> test)
     {
+        GearPickups(test);
         static Stack M(uint id,int count,bool hq=false)=>new(id,hq,count,99,6);
         static Store S(string key,params Stack?[] slots)=>new(key,key,slots,default);
         var stable=new JournalBag();

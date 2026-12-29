@@ -19,7 +19,8 @@ internal sealed class RetainerBridge : IDisposable
         Ready="AllaganTools.IsInitialized";
     private static readonly string[] Channels=[All,High,Owned,Characters,Ready];
     internal sealed class ChannelBusy(string name):InvalidOperationException(name+" 已被占用");
-    private readonly List<(Func<bool> Owned,Action Remove)> leases=[];
+    private enum Ownership { Own,Replaced,Unknown }
+    private readonly List<(Func<Ownership> Probe,Action Remove)> leases=[];
     private volatile BridgeStock? snapshot;
     internal BridgeStock? Snapshot {get=>snapshot;set=>snapshot=value;}
     internal static string? Conflict(IDalamudPluginInterface pi,RetainerBridge? current)
@@ -34,7 +35,7 @@ internal sealed class RetainerBridge : IDisposable
             var gate=pi.GetIpcSubscriber<object>(name);
             if(gate.HasAction || (current==null && gate.HasFunction))return name+" 已被占用，兼容桥已暂停";
         }
-        if(current!=null && (current.leases.Count!=Channels.Length || !current.leases.All(l=>l.Owned())))
+        if(current!=null && (current.leases.Count!=Channels.Length || !current.leases.All(l=>l.Probe()==Ownership.Own)))
             return "雇员库存接口已变化，兼容桥已暂停";
         return null;
     }
@@ -53,11 +54,11 @@ internal sealed class RetainerBridge : IDisposable
                 observed=true;return true;
             }
         }
-        internal bool Owns(Action read)
+        internal Ownership Probe(Action read)
         {
             checking=this;observed=false;
-            try{read();return observed;}
-            catch{return false;}
+            try{read();return observed?Ownership.Own:Ownership.Replaced;}
+            catch{return Ownership.Unknown;}
             finally{checking=null;observed=false;}
         }
     }
@@ -71,7 +72,7 @@ internal sealed class RetainerBridge : IDisposable
             return name;
         }
         void Keep(Lease lease,ICallGateProvider provider,Action check)=>
-            leases.Add((()=>lease.Owns(check),provider.UnregisterFunc));
+            leases.Add((()=>lease.Probe(check),provider.UnregisterFunc));
 
         void RegisterCounts(string channel,bool hq)
         {
@@ -120,10 +121,12 @@ internal sealed class RetainerBridge : IDisposable
         for(int pass=0;pass<2 && leases.Count>0;pass++)
             for(int i=leases.Count-1;i>=0;i--)
             {
-                var (owned,remove)=leases[i];
+                var (probe,remove)=leases[i];
                 try
                 {
-                    if(owned())remove();
+                    var ownership=probe();
+                    if(ownership==Ownership.Unknown)continue;
+                    if(ownership==Ownership.Own)remove();
                     leases.RemoveAt(i);
                 }
                 catch(Exception e){failure=e;}

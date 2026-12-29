@@ -12,11 +12,7 @@ public sealed partial class Plugin
     private RestockReview? ipcRequest;
     private bool IpcReady=>!demo && character!=0 && client.IsLoggedIn && character==player.ContentId &&
         !condition.Any(ConditionFlag.BetweenAreas,ConditionFlag.BetweenAreas51,ConditionFlag.LoggingOut);
-    private bool IpcConflict=>Running || native!=null || production!=null || pendingNote!=null ||
-        sortDialog || order!=null || ReviewingGear || repairUntil!=0 || specialDraft!=null ||
-        routeTrial!=null || presetReview!=null || (opened && section==1 && advice!=null) ||
-        bellSession.Searching || bellSession.Phase==BellPhase.Opening;
-    private bool IpcBusy=>!framework.IsInFrameworkUpdateThread || !IpcReady || IpcConflict || ipcRequest?.Active==true;
+    private bool IpcBusy=>!framework.IsInFrameworkUpdateThread || !IpcReady || NewTaskBlocked;
 
     // UI drawing may be suspended while the framework and IPC callers still run.
     // Keep terminal states available to the caller until a new request is accepted.
@@ -96,7 +92,8 @@ public sealed partial class Plugin
         {
             if(!framework.IsInFrameworkUpdateThread)return StockIpc.Error("wrongThread");
             if(!IpcReady)return StockIpc.Error("notReady");
-            if(IpcConflict || ipcRequest?.Active==true)return StockIpc.Error("busy");
+            // Read-only queries cannot navigate away from a pending review.
+            if(submit?NewTaskBlocked:StockQueryConflict || ipcRequest?.Active==true)return StockIpc.Error("busy");
             StockIpc.Goal[]? goals=item is {} id
                 ?StockItemExists(id)?[new(id,0)]:null
                 :StockIpc.Parse(json,StockItemExists,query);

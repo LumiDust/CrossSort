@@ -67,7 +67,7 @@ public sealed partial class Plugin
                    (!Visible("InventoryRetainer") && !Visible("InventoryRetainerLarge")))
                 {EndTour("重新规划时雇员身份或窗口发生变化。");return true;}
                 if(!SorterBusy(key))observed=Read(RetainerPages,175);
-                if(observed?.Count(x=>x!=null)!=active->ItemCount)observed=null;
+                if(observed?.Count(x=>x!=null)!=active->ItemCount || !RetainerInventoryOwner(rm,key,tour.Current.Name))observed=null;
             }
             else if(key=="bird")
             {
@@ -76,7 +76,8 @@ public sealed partial class Plugin
             }
             else if(BellOpen()?!Visible("RetainerList"):BlockingReason()!="")return true;
 
-            if(key!="bag" && !stableInventory.Accept(key,Ordered(key)?observed:null))return true;
+            if(key!="bag" && !stableInventory.Accept(key,Ordered(key)?observed:null,
+                key=="bird"?null:displayOrders.GetValueOrDefault(key)))return true;
             if(job.Recovery==RecoveryPhase.Settling)
             {
                 if(observed!=null)
@@ -117,8 +118,8 @@ public sealed partial class Plugin
                     var active=rm->GetActiveRetainer();
                     if(slots==null || !Ordered(row.Key) || active==null || !RetainerInventoryOwner(rm,row.Key,name) ||
                        slots.Count(x=>x!=null)!=active->ItemCount)
-                    {stableInventory.Clear();return true;}
-                    if(!stableInventory.Accept(row.Key,slots))return true;
+                    {bridgeReadings.Invalidate(row.Key);stableInventory.Clear();return true;}
+                    if(!stableInventory.Accept(row.Key,slots,displayOrders[row.Key]))return true;
                     if(job.TryResumeHere(bag,slots,now))
                     {
                         stableInventory.Clear();

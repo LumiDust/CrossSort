@@ -133,7 +133,7 @@ internal static class QuickStorage
             int Free(bool hq)=>group.Where(i=>bag[i]!.Hq==hq).Sum(i=>amounts[i]);
             int ah=Total(true),an=Total(false),h=ah-Free(true),n=an-Free(false);
             var desired=goal.Reserve((ah,an),(h,n),
-                limits==null && quality==Quality.Any && keep is not {Pin:>=0} && !group.Any(i=>held.Contains(new("bag",i))));
+                limits==null && quality==Quality.Any && keep is not {Pin:>=0} && !group.Any(i=>held.Contains(new("bag",i))),quality);
             foreach(bool hq in new[]{true,false})
             {
                 int extra=hq?desired.Hq-h:desired.Nq-n;

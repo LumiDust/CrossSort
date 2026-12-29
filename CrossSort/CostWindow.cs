@@ -47,7 +47,7 @@ public sealed partial class Plugin
         finally
         {
             ImGui.End();
-            if(!show && task==native)StopNative("已停止，已取物品留在背包。");
+            if(!show && task==native)StopTasks("已停止，已取物品留在背包。");
         }
     }
 

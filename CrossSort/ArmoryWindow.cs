@@ -36,7 +36,7 @@ public sealed partial class Plugin
                        Read(Bag,140) is not {} bag || !Ordered("bag"))
                         throw new InvalidOperationException("请结束其他交互，等待背包就绪。");
                     var scope=Scope().Where(s=>s.Key!="bag").Prepend(new Store("bag","背包",bag,DateTime.Now)).ToList();
-                    var path=pending.Recheck(character,client.TerritoryType,scope,settings,Info,GuardArmoryPiece);
+                    var path=pending.Recheck(character,client.TerritoryType,scope,settings,Info,ReadArmoryPiece);
                     ImGui.CloseCurrentPopup();ConfirmSort(path);
                 }
                 catch(InvalidOperationException e){armorRetryNotice=e.Message;}

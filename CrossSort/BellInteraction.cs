@@ -46,6 +46,9 @@ public sealed partial class Plugin
 
     private void StartBell(bool walk=true)
     {
+        // A confirmed inventory tour may acquire its own bell, including
+        // after a transfer. A separate button must not start a second task.
+        if(tour?.Running!=true && NewTaskBlocked)return;
         if(demo || !opened || error!="" || BellOpen()) return;
         if(!bellSession.Pending){ClearBellRoute();bellWalk.Arrival.Reset();bellMount.Reset();mountStatus="";}
         allowBellWalk=walk;

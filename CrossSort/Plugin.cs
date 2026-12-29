@@ -82,6 +82,8 @@ public sealed partial class Plugin : IDalamudPlugin
         this.data=data; this.client=client; this.player=player; this.gui=gui;
         this.condition=condition; this.menu=menu; this.log=log;
         this.framework=framework; this.objects=objects;
+        manual=new(bridgeReadings);
+        stableInventory=new(bridgeReadings);
         birdList=LoadBirdList();
         using var resource=typeof(Plugin).Assembly.GetManifestResourceStream("CrossSort.preset")!;
         groupMap=new byte[resource.Length];
@@ -96,7 +98,7 @@ public sealed partial class Plugin : IDalamudPlugin
             if(native!=null && !args.Trim().Equals("stop",StringComparison.OrdinalIgnoreCase))return;
             switch(args.Trim().ToLowerInvariant())
             {
-                case "stop": if(native!=null)StopNative("用户停止。");else {CancelProduction();EndTour("用户停止。");}break;
+                case "stop": StopTasks("用户停止。");break;
                 case "scope": if(!Running) OpenScope();break;
                 case "preview": EndTour();Open();section=0;break;
                 case "": OpenWithBell();break;
@@ -243,6 +245,7 @@ public sealed partial class Plugin : IDalamudPlugin
         gearSelected=0;gearRows=[];gearSnapshot=null;
         ResetNotebook();
         native=null;production=null;proposal=null;productionResult="";probeLinks=!example;nextNativeProbe=0;
+        bridgeReadings.Clear();
         demo=example; stores.Clear(); roster.Clear(); rosterVerified=false; manual.Clear();ClearDeposits();bagList=BagList.Favorites;onlyHandy=false;favoriteFilter="";manualStatus="";previewStores.Clear(); displayOrders.Clear();orderState.Clear();
         movingGroup=0;search=favoriteFilter=groupFilter="";changesOnly=false;sortDialog=false;
         selected.Clear();bagSelection.Clear();dropItems=[];editingDeposits=[];editRequested=false;collapseSlot=-1;
@@ -372,6 +375,7 @@ public sealed partial class Plugin : IDalamudPlugin
             log.Information($"CrossSort 仅排背包预估，已用 {slots.Count(x=>x!=null)} 格，最后占用格 {last} → {end}，提示 {local.Warnings.Count} 条。");
         }
         stores[key]=new(key,name,slots,observed??DateTime.Now);
+        bridgeReadings.Commit(stores[key]);
         if(Ordered(key) && !Moving)
         {
             if(key!="bag")JournalRead(key,slots,changed);

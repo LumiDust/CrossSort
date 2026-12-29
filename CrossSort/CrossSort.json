@@ -4,7 +4,7 @@
   "InternalName": "CrossSort",
   "Punchline": "整理背包、雇员、鸟包和兵装库，按清单补货，查看库存估值与制作成本。",
   "Description": "输入 /crosssort 打开，/crosssort stop 停止。支持背包整理、跨仓分配、按需合堆和快捷取货。兵装库需单独确认，默认只排内部顺序。可在收藏图鉴查看武器进度、投影台与收藏柜记录，统一确认后从投影台批量转存。可查看库存估值、制作备料和装备箱用途，按清单补货。基础整理无需额外插件，库存与规则按角色保存在本机。请在执行前核对物品、目标仓库和费用。已执行的操作不会自动撤回。",
-  "AssemblyVersion": "1.8.0.0",
+  "AssemblyVersion": "1.8.1.0",
   "ApplicableVersion": "any",
   "DalamudApiLevel": 15,
   "Tags": [
@@ -14,7 +14,7 @@
   ],
   "RepoUrl": "https://github.com/LumiDust/CrossSort",
   "IconUrl": "https://raw.githubusercontent.com/LumiDust/CrossSort/main/CrossSort/images/icon.png?v=4",
-  "Changelog": "1.8.0\n• 新增收藏图鉴，按职业和系列查看肝武、零式武器、绝武及生产采集工具的收藏进度和位置。\n• 投影台可多选转存收藏柜，整单确认后按背包空位分批往返，保护套装、染色和投影模板。\n• 物资清单支持组合、出发试算和按实取余量归还。库存建议增加消耗预测、仓库优化和闲置分析。\n• 完善 Vulcan 配方页与 Artisan 取料联动，新增可关闭的只读雇员库存兼容桥。\n• 优化地面骑乘时找铃和开铃失败后的换位重试，统一装备保护、取货预览和库存记录。",
+  "Changelog": "1.8.1\n• 加强兵装库续存核对，装备取件补记出入库流水。\n• 修复满包时组合试算缺口重复计算及品质限制下多留物品的问题。\n• 修复手动取货和跨页排序后的雇员库存同步，完善兼容桥释放与重载。\n• 保护待确认的操作，避免外部切页清空选择。完善制作接管、找铃和停止任务的互斥处理。",
   "IsHide": false,
   "IsTestingExclusive": false
 }

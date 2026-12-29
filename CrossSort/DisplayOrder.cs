@@ -9,6 +9,7 @@ internal sealed class DisplayOrder
     private readonly int[] displayAt;
     private readonly SourceSlot[] coordinates;
     public SourceSlot PhysicalAt(int displayed)=>coordinates[displayed];
+    internal bool SameAs(DisplayOrder? other)=>other!=null && coordinates.AsSpan().SequenceEqual(other.coordinates);
     public int Reordered=>sourceAt.Where((slot,index)=>slot!=index).Count();
     private DisplayOrder(int[] source,int[] display,SourceSlot[] slots) {sourceAt=source;displayAt=display;coordinates=slots;}
     public int DisplayAt(int physical)=>(uint)physical<displayAt.Length?displayAt[physical]:-1;

@@ -20,12 +20,27 @@ public sealed partial class Plugin
             path.Before.All(e=>Ordered(e.Key) && stores.TryGetValue(e.Key,out var cached) &&
                 cached.Slots.SequenceEqual(e.Value)));
     private readonly Dictionary<string,Store> staged=new();
-    private readonly BellScan stableInventory=new();
+    private readonly BellScan stableInventory;
     private long nextTour;
     private string tourNotice="";
     private int noticePage=-1;
     private bool tourFailed;
     private bool Running=>gearJob!=null || tour?.Running==true || run!=null || gate!=null;
+
+    // A standalone bell search has no tour. Keep it out of Running (which
+    // drives the tour UI), but reserve the inventory until opening is over.
+    private bool StockQueryConflict=>Running || native!=null || production!=null || pendingNote!=null ||
+        sortDialog || order!=null || ReviewingGear || repairUntil!=0 || specialDraft!=null ||
+        routeTrial!=null || presetReview!=null || (opened && section==1 && advice!=null) || bellSession.Pending;
+    private bool IpcConflict=>StockQueryConflict || transferReview!=null || armorReview || kitPreview!=null;
+    private bool NewTaskBlocked=>IpcConflict || ipcRequest?.Active==true;
+
+    private void StopTasks(string reason)
+    {
+        CancelProduction();
+        // EndTour releases the bell and also ends an intercepted native list.
+        EndTour(reason);
+    }
 
     private void EndTour(string reason="")
     {
@@ -229,6 +244,7 @@ public sealed partial class Plugin
             if(!names.TryGetValue(key,out var name))
             {
                 stores.Remove(key);displayOrders.Remove(key);orderState.Remove(key);
+                bridgeReadings.Invalidate(key);
             }
             else if(stores.TryGetValue(key,out var store) && store.Name!=name)
                 stores[key]=store with{Name=name};
@@ -427,9 +443,9 @@ public sealed partial class Plugin
             active!=null && id!=null && id==job.Current?.Key && RetainerInventoryOwner(manager,id,job.Current.Name))
         {
             snapshot=Read(RetainerPages,175);
-            if(snapshot==null || !Ordered(id) || !RetainerInventoryOwner(manager,id,job.Current.Name) ||
-               snapshot.Count(s=>s!=null)!=active->ItemCount) stableInventory.Clear();
-            else stable=stableInventory.Accept(id,snapshot);
+            bool valid=snapshot!=null && RetainerInventoryOwner(manager,id,job.Current.Name) &&
+                snapshot.Count(s=>s!=null)==active->ItemCount;
+            stable=stableInventory.Accept(id,valid?snapshot:null,displayOrders.GetValueOrDefault(id));
             nextTour=now+450;
         }
         else stableInventory.Clear();
@@ -440,11 +456,10 @@ public sealed partial class Plugin
                 if(id==null || job.Current?.Key!=id || !inv || !bell || !RetainerInventoryOwner(manager,id,job.Current.Name))
                 { EndTour("雇员库存不可用。");return; }
                 if(snapshot==null){RecoverOrStop(executing,"雇员库存未加载完整。");return;}
-                if(!TickBatch(executing,now,id,snapshot))
+                if(!TickBatch(executing,now,id,snapshot,stable))
                 {
                     job.HoldInventory(now);nextTour=now+executing.PollMs;return;
                 }
-                stable=true;
             }
         }
         var frame=new TourFrame(Visible("RetainerList"),bell,dialogueOwner,verifiedMenu || (job.Phase==TourPhase.List && menu!=null),

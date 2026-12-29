@@ -74,7 +74,7 @@ public sealed partial class Plugin
     }
     private void RequestOrder(PartnerOrder next,uint recipe)
     {
-        if(!next.Valid || demo || Running || sortDialog || production!=null)return;
+        if(!next.Valid || demo || NewTaskBlocked)return;
         proposal=null;
         if(next.Linked)
         {
@@ -99,7 +99,7 @@ public sealed partial class Plugin
         if(orderRecipe!=0 && (!Visible("RecipeNote") || SelectedFormula()?.Id!=orderRecipe))return "配方已改变，请重新选择。";
         if(orderRecipe!=0 && task.Craft && (task.Count!=noteTimes || task.Recipe!=orderRecipe))
             return "制作次数已改变，请重新选择。";
-        if(BellOpen() || UnsafeWindow() || BlockingReason()!="")return "请先结束当前操作。";
+        if(bellSession.Pending || BellOpen() || UnsafeWindow() || BlockingReason()!="")return "请先结束当前操作。";
         if(Environment.TickCount64<linkHoldUntil)return "已提交操作，请稍后再试。";
         var state=Partners(final);
         if(state.Block!="")return state.Block+"，请先确认其他插件空闲。";

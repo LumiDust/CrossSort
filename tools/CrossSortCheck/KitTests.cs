@@ -53,6 +53,37 @@ internal static class KitTests
         static Plan Quick(List<Store> scope,Options o,QuickGoal? goal,Dictionary<uint,List<Formula>>? recipes=null)=>
             QuickStorage.Build(scope,o,N,Schedule.Copy(scope.ToDictionary(x=>x.Key,x=>x.Slots)),[],[],recipes,null,goal);
         CheckBackpack(test);
+        {
+            var shared=new Options{Kits=[new(){Active=true,Items=new(){{201,new(10,10)}}},
+                new(){Active=true,Items=new(){{201,new(10)}}}]};
+            var tree=shared.KitBatch().DirectNeeds();
+            int Gap(Store pack,Store warehouse,int reserve=0)
+            {
+                var trial=Restock.Rehearse([pack,warehouse],shared,tree,N,reserve);
+                return Restock.ProjectedGaps(trial.Plan,shared,tree)[201];
+            }
+            var nq=S("A",M(201,10));var hq=S("A",M(201,10,true));
+            test(Gap(S("bag",M(600)),nq)==10 && Gap(S("bag",M(600),null),nq,1)==10 &&
+                Gap(S("bag",M(600),null),nq)==10 && Gap(S("bag",M(600),null),hq)==0 &&
+                Gap(S("bag",M(201,3,true),null),S("A",M(201,5,true)))==2,
+                "Trip rehearsal counts a shared HQ and any target once after blocked, partial or full pickup");
+        }
+        foreach(bool high in new[]{true,false})
+        {
+            var strict=new Options{Rules=new(){{201,new(1,high?Quality.HqOnly:Quality.NqOnly)}},
+                Kits=[new(){Active=true,Items=new(){{201,new(10)}}}]};
+            List<Store> input=[S("bag",M(201,10,!high),null,null),S("A",M(201,10,high),null,null)];
+            var strictPlan=Quick(input,strict,new(){Refill=true}).Result;
+            test(strictPlan["bag"].OfType<Stack>().SingleOrDefault(x=>x.Hq==high)?.Count==10 &&
+                 Count(strictPlan["bag"],201)==10 && strictPlan["A"].OfType<Stack>().Single()==M(201,10,!high),
+                 $"Strict common quality does not keep surplus of the other grade ({high})");
+            strict.Kits.Add(new(){Active=true,Items=new(){{201,new(5,high?0:5,high?5:0)}}});
+            var opposite=Quick([S("bag",M(201,12,!high),M(201,10,high),null),S("A",new Stack?[3])],
+                strict,new(){Refill=false}).Result;
+            test(opposite["bag"].OfType<Stack>().Single(x=>x.Hq==high).Count==10 &&
+                 opposite["bag"].OfType<Stack>().Single(x=>x.Hq!=high).Count==5,
+                $"An explicit opposite grade still protects its own minimum without absorbing surplus ({high})");
+        }
         var a=SupplyKit.Capture("raid",[M(100,4),M(100,3),M(100,6,true),M(10),M(101) with{Locked=true}]);
         test(!a.Active && a.Items.Count==1 && a.Items[100]==new KitAmount(13,6,7),"Kit capture preserves mixed grades and ignores protected slots");
         var capture=new Options{NoBag=[102]};

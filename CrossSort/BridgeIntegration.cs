@@ -6,6 +6,7 @@ namespace CrossSort;
 public sealed partial class Plugin
 {
     private RetainerBridge? retainerBridge;
+    private readonly RetainerReadings bridgeReadings=new();
     private BridgeReader? artisanReader,vulcanReader;
     private WeakReference<Assembly>? artisanReaderFailure,vulcanReaderFailure;
     private string bridgeStatus="",artisanReadIssue="",vulcanReadIssue="";
@@ -106,7 +107,7 @@ public sealed partial class Plugin
             {bus.Snapshot=null;return;}
             if(now<nextBridgeScan)return;
             nextBridgeScan=now+1000;
-            bus.Snapshot=BridgeStock.Read(character,InventoryView,displayOrders,settings);
+            bus.Snapshot=BridgeStock.Read(character,InventoryView,bridgeReadings,settings);
         }
         catch(RetainerBridge.ChannelBusy e)
         {

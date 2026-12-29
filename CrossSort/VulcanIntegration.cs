@@ -103,7 +103,7 @@ public sealed partial class Plugin
     {
         if(entry==null || demo || !client.IsLoggedIn || character==0 || character!=player.ContentId ||
            (entry is ArtisanEntry?!settings.LinkArtisan:!settings.LinkVulcan))return false;
-        if(native!=null || Running || ipcRequest?.Active==true || production!=null || order!=null || sortDialog)
+        if(NewTaskBlocked)
         {
             productionResult="已有任务，未重复启动清单。";return true;
         }

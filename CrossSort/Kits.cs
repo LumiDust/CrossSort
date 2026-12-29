@@ -64,6 +64,14 @@ public sealed record KitAmount(int Total,int Hq=0,int Nq=0)
     // A separate any-grade list still needs its full quantity even if
     // another list's required grade is unavailable. Derived, never saved.
     internal int AnyFloor {get;init;}=Total>Hq+Nq?Total:0;
+    // A separate flexible list must still be satisfied when the bag rule
+    // excludes another list's required grade. Preserve that overlapping floor.
+    internal KitAmount ForQuality(Quality? quality)=>quality switch
+    {
+        Quality.HqOnly=>new(Total,Total-Nq,Nq){AnyFloor=Nq>0?AnyFloor:0},
+        Quality.NqOnly=>new(Total,Hq,Total-Hq){AnyFloor=Hq>0?AnyFloor:0},
+        _=>this
+    };
     internal KitAmount Union(KitAmount other)
     {
         int h=Math.Max(Hq,other.Hq),n=Math.Max(Nq,other.Nq);
@@ -78,7 +86,7 @@ public sealed record KitAmount(int Total,int Hq=0,int Nq=0)
     internal bool Includes(bool hq)=>Total>Hq+Nq || (hq?Hq:Nq)>0;
     // For a quality-neutral keep, substitute local units of the required
     // grade before reserving extra slots. Never exchange pinned holdings.
-    internal (int Hq,int Nq) Reserve((int Hq,int Nq) available,(int Hq,int Nq) kept,bool share)
+    internal (int Hq,int Nq) Reserve((int Hq,int Nq) available,(int Hq,int Nq) kept,bool share,Quality quality)
     {
         var (ah,an)=available;
         var (h,n)=kept;
@@ -89,6 +97,8 @@ public sealed record KitAmount(int Total,int Hq=0,int Nq=0)
             h+=shift;n-=shift;
         }
         h=Math.Min(ah,Math.Max(Hq,h));n=Math.Min(an,Math.Max(Nq,n));
+        if(quality==Quality.HqOnly)return (Math.Min(ah,Math.Max(h,AnyFloor)),n);
+        if(quality==Quality.NqOnly)return (h,Math.Min(an,Math.Max(n,AnyFloor)));
         int extra=Math.Max(0,AnyFloor-h-n);
         // Keep NQ first for the flexible remainder, matching Restock.Count.
         return (Math.Min(ah,h+Math.Max(0,extra-(an-n))),Math.Min(an,n+extra));
@@ -153,15 +163,7 @@ public sealed partial class Options
             if(!NoBag.Contains(id))
                 result[id]=result.TryGetValue(id,out var old)?old.Union(amount):amount;
         foreach(uint id in result.Keys.ToArray())
-        {
-            var q=result[id];
-            result[id]=Rules.GetValueOrDefault(id)?.Quality switch
-            {
-                Quality.HqOnly=>q with{Hq=q.Total-q.Nq},
-                Quality.NqOnly=>q with{Nq=q.Total-q.Hq},
-                _=>q
-            };
-        }
+            result[id]=result[id].ForQuality(Rules.GetValueOrDefault(id)?.Quality);
         return result;
     }
     internal Dictionary<uint,KitAmount> KitQuantities(SupplyTree? supplies=null,Func<uint,ItemFacts>? facts=null)
@@ -171,8 +173,7 @@ public sealed partial class Options
             foreach(var (id,rule) in Rules)
             {
                 if(rule.Amount<=0 || !rule.Refill || !FoodRule(id,facts))continue;
-                var q=new KitAmount(rule.Amount,rule.Quality==Quality.HqOnly?rule.Amount:0,
-                    rule.Quality==Quality.NqOnly?rule.Amount:0);
+                var q=new KitAmount(rule.Amount).ForQuality(rule.Quality);
                 goals[id]=goals.TryGetValue(id,out var old)?old.Union(q):q;
             }
         if(KitTopUp)
@@ -180,7 +181,7 @@ public sealed partial class Options
             {
                 int total=Math.Max(Rules.GetValueOrDefault(id)?.Amount??0,
                     Math.Max(supplies?.Needs.GetValueOrDefault(id)??0,StockBands.GetValueOrDefault(id)?.High??0));
-                if(total>0)goals[id]=goals[id].Union(new(total));
+                if(total>0)goals[id]=goals[id].Union(new(total)).ForQuality(Rules.GetValueOrDefault(id)?.Quality);
             }
         return goals;
     }

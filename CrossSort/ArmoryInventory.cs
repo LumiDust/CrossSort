@@ -128,18 +128,14 @@ public sealed partial class Plugin
         return new(parts.ToArray(),items.ToArray(),reasons.ToArray());
     }
 
-    private void GuardArmoryDeposit(Transfer move)
+    private unsafe GearPiece ReadArmoryPiece(Cell cell,Stack item)
     {
-        ArmoryContinuation.GuardDestination(move,settings,Info(move.Item.Id));
-        GuardArmoryPiece(move);
-    }
-
-    private unsafe void GuardArmoryPiece(Transfer move)
-    {
-        var id=move.Item.Id;
+        var id=item.Id;
         var p=SingleGear(id,true);
-        if(p==null || !Bag.Contains((Inv)p->Container) || p->IsHighQuality()!=move.Item.Hq ||
+        if(p==null || p->Slot<0 || cell.Key!="bag" || LocatePhysical("bag",(int)p->Container,(ushort)p->Slot)!=cell.Slot ||
+            p->IsHighQuality()!=item.Hq ||
             ArmoryLayout.Registered(id,RegisteredGear()) || ReservedGear(id))
-            throw new InvalidOperationException("中转装备、套装或存放规则已变化，已停止入库。");
+            throw new InvalidOperationException("中转装备、套装或存放规则已变化，请重新选件。");
+        return new(id,(int)p->Container,p->Slot,p->IsHighQuality(),p->CrafterContentId,p->Condition,p->SpiritbondOrCollectability);
     }
 }

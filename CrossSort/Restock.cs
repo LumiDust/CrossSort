@@ -311,6 +311,15 @@ internal static class Restock
         catch(InvalidOperationException ex){return Blocked(ex.Message);}
     }
 
+    // Grade minima may overlap a separate any-grade floor. A blocked
+    // withdrawal cannot simply be added back to the remaining grade deficit.
+    internal static Dictionary<uint,int> ProjectedGaps(Plan plan,Options options,SupplyTree tree)
+    {
+        var bag=new StockIndex([new Store("bag","背包",plan.Result["bag"],default)],_=>true);
+        return tree.Needs.ToDictionary(p=>p.Key,p=>Count(bag,options,p.Key,p.Value,
+            tree.Mix?.GetValueOrDefault(p.Key)).Short);
+    }
+
     internal static Schedule ForNotebook(List<Store> scope,Options options,RecipeBatch batch,
         Func<uint,string> name,out List<string> warnings)
     {

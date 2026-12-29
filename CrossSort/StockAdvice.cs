@@ -34,7 +34,7 @@ internal static class StockAdvice
                 floor=Math.Max(floor,Math.Max(band?.High??0,supply.Needs.GetValueOrDefault(id)));
             var goal=kit??new KitAmount(0);
             if(floor>0)
-                goal=goal.Union(new(floor,rule?.Quality==Quality.HqOnly?floor:0,rule?.Quality==Quality.NqOnly?floor:0));
+                goal=goal.Union(new KitAmount(floor).ForQuality(rule?.Quality));
             var demand=Restock.Count(stock,rules,id,goal.Total,goal.Mix);
             bool excess=band!=null && held>Math.Max(band.High,Math.Max(goal.Total,supply.Needs.GetValueOrDefault(id))) &&
                 rule?.Amount!=0 && !rules.TransitOnly;

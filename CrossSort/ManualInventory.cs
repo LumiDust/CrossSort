@@ -8,7 +8,7 @@ namespace CrossSort;
 
 public sealed partial class Plugin
 {
-    private readonly ManualWatch manual=new();
+    private readonly ManualWatch manual;
     private int inventoryPulse;
     private long lastInventoryChange;
     private long manualRetry;
@@ -108,7 +108,8 @@ public sealed partial class Plugin
         if(!Ordered(key) || !saddle && (!RetainerInventoryOwner(rm,key,name) ||
             slots?.Count(x=>x!=null)!=active->ItemCount))
             slots=null;
-        if(!manual.Observe(now,slots) || slots==null){manualStatus=saddle?BirdWaiting:"正在核对"+name+"的库存";return;}
+        if(!manual.Observe(now,slots,saddle?null:displayOrders.GetValueOrDefault(key)) || slots==null)
+        {manualStatus=saddle?BirdWaiting:"正在核对"+name+"的库存";return;}
 
         if(!saddle)
         {

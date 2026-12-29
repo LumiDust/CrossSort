@@ -142,5 +142,65 @@ internal static class BellContract
         calls["vnavmesh.Path.IsRunning"]=(Func<bool>)(()=>true);
         Call("StopBellWalk");
         test(stops==1,"Bell vnavmesh short route does not stop another provider's task");
+
+        // Exercise admission and cancellation on the plugin, not a copy of its predicates.
+        Service("framework",(m,_)=>m.Name=="get_IsInFrameworkUpdateThread");
+        Field("error").SetValue(plugin,"");
+        Field("opened").SetValue(plugin,true);
+        foreach(var name in new[]{"sortChoice","stableInventory","manual","staged"})Init(name);
+        session=Init("bellSession");
+        object Blank(Type t)=>System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(t);
+        object? Get(string name)=>Field(name).GetValue(plugin);
+        bool Busy()=>(bool)type.GetProperty("IpcBusy",flags)!.GetValue(plugin)!;
+        var query=Enum.ToObject(type.GetMethod("StockQuery",flags)!.GetParameters()[3].ParameterType,0);
+        // An empty list reaches validation on the read path without loading item data.
+        string Query(bool submit)=>(string)Call("StockQuery","[]",submit,null,query)!;
+        bool Intercept(string name)=>(bool)Call("QueueNative",Blank(Field(name).FieldType),new object())!;
+        void Stop()=>Call("StopTasks","用户停止。");
+        test(!Busy(),"IPC idle before inventory review");
+        foreach(string name in new[]{"transferReview","armorReview","kitPreview"})
+        {
+            var field=Field(name);
+            object review=name=="armorReview"?true:Blank(field.FieldType);
+            field.SetValue(plugin,review);
+            test(Busy() && !(bool)Call("OpenStockPage",(object?)null)! && !(bool)Call("OpenStockPage",4552u)! &&
+                 Query(true).Contains("\"busy\"") && Query(false).Contains("\"invalidRequest\"") &&
+                 Intercept("vulcanEntry") && Get("native")==null && Equals(Get(name),review),
+                 "IPC protects "+name+" against navigation and new work while retaining read-only validation");
+            field.SetValue(plugin,null);
+        }
+
+        Call("StartBell",true);
+        test(Searching() && Busy() && Intercept("artisanEntry") && Get("native")==null,
+            "Standalone bell search rejects an Artisan list without passing through the start");
+        long now=Environment.TickCount64;
+        int SelectBell()=>(int)session.GetType().GetMethod("Step")!.Invoke(session,[now,9UL,137u,false,"",hits,null,true,false,null])!;
+        test(SelectBell()==0 && !Searching() && Busy() && Intercept("vulcanEntry") && Get("native")==null,
+            "A pending bell interaction also rejects Vulcan");
+        Stop();
+        session=Init("bellSession");
+        test(Intercept("vulcanEntry") && Get("native")!=null,"Vulcan accepted after stopping the bell");
+        Call("StartBell",true);
+        test(!Searching(),"A native list excludes an independent bell request");
+        // The list's own pickup still has to reach the bell.
+        Field("tour").SetValue(plugin,Activator.CreateInstance(Field("tour").FieldType,
+            [now,9UL,137u,new HashSet<string>(),null,null,null]));
+        Call("StartBell",true);
+        test(Searching(),"Native pickup may start a bell tour");
+        // Simulate an older overlapping state, with a route now owned by someone else.
+        Field("tour").SetValue(plugin,null);
+        Field("bellTransit").SetValue(plugin,Blank(Field("bellTransit").FieldType));
+        calls.Remove("vnavmesh.Path.IsRunning");navex=true;plan=0;
+        Call("StartGearPath",Get("bellWalk"),Enum.Parse(cross.GetType("CrossSort.GearNavigation",true)!,"Navex"),bell,"bell",1f);
+        plan=99;
+        Stop();Stop();
+        test(!Busy() && Get("native")==null && Get("bellTransit")==null && SelectBell()<0 && plan==99 && stops==1,
+            "Repeated stop clears the list, pending travel and interaction without stopping a replacement path");
+        plan=0;
+        Call("StartBell",true);
+        Call("StartGearPath",Get("bellWalk"),Enum.Parse(cross.GetType("CrossSort.GearNavigation",true)!,"Navex"),bell,"bell",1f);
+        Stop();Stop();
+        test(!Busy() && plan==0 && stops==2 && SelectBell()<0,
+            "Repeated stop cancels an owned bell path once and dispatches no new interaction");
     }
 }

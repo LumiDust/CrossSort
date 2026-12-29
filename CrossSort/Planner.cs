@@ -263,7 +263,8 @@ internal static class Planner
             int ah=Supply(true),an=Supply(false),h=Held(true),n=Held(false);
             var keep=settings.Rules.GetValueOrDefault(id);
             var desired=goal.Reserve((ah,an),(h,n),
-                (keep==null || keep is {Amount:>0,Pin:<0,Quality:Quality.Any}) && !keptInBag.Any(x=>x.Id==id));
+                (keep==null || keep is {Amount:>0,Pin:<0,Quality:Quality.Any}) && !keptInBag.Any(x=>x.Id==id),
+                keep?.Quality??Quality.Any);
             int shift=Math.Max(0,n-desired.Nq)-Math.Max(0,h-desired.Hq);
             if(shift!=0)
             {
