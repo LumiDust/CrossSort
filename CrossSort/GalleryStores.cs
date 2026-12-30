@@ -100,6 +100,8 @@ public sealed partial class Plugin
             ImGui.TextDisabled(cabinet && cabinetCache?.ReadAt==null?"未读取收藏柜，不能判断哪些已经收录。":"当前筛选下没有匹配的装备。");
             return;
         }
+        bool duplicates=galleryFilter==(cabinet?4:3);
+        if(duplicates || !cabinet && galleryFilter==6)DrawSpaceSummary(index,ids);
         var pageIds=ids.Skip(roomPage*pageSize).Take(pageSize).ToArray();
         if(!pageIds.Contains(galleryId))galleryId=pageIds[0];
         var panes=Panes(295,670,338,0.49f);
@@ -121,13 +123,14 @@ public sealed partial class Plugin
                     bool outfit=rows.Any(x=>x.Outfit!=0);
                     state=single && outfit?"独立及套装":outfit?"套装部件":"独立装备";
                 }
-                if(index.Multiple(id))state+=" · 多件";
+                if(duplicates && spaceCandidates.Contains(id))state="多件 · 预计腾 1 格";
+                else if(index.Multiple(id))state+=rows.Any(x=>x.Cached)?" · 疑似重复":" · 多件";
                 bool highlight=cabinet?cabinetCache?.Contains(id)==true:index.Multiple(id);
                 if(!cabinet && galleryFilter==6)
                 {
                     string why=DresserCheckbox(id,index.Dresser!);
-                    highlight=why=="";
-                    state=why==""?(cabinetCache?.Contains(id)==false?"可转存":"需开柜核实"):
+                    highlight=why=="" && spaceCandidates.Contains(id);
+                    state=why==""?(highlight?"预计腾 1 格":"待核对"):
                         FitDepotLabel(why,Math.Max(88*Scale,ImGui.GetContentRegionAvail().X*0.43f));
                 }
                 ExhibitRow(id,"",state,highlight);
@@ -162,8 +165,6 @@ public sealed partial class Plugin
         if(ImGui.IsItemHovered())ImGui.SetTooltip(Name(id));
         ItemGroupPopup(id,"exhibitDetail");
         GearProtection(id);
-        if(galleryTab==4 && galleryFilter==6 && transferBlocks.GetValueOrDefault(id) is {Length:>0} why)
-            ImGui.TextWrapped(why);
         ImGui.TextDisabled($"#{id}    装等 {Info(id).ItemLevel}    {GalleryState(index,id)}");
         ImGui.Separator();
         var rows=index.Find(id);
@@ -171,7 +172,7 @@ public sealed partial class Plugin
             ImGui.TextWrapped(index.State(id)==ExhibitState.History?"曾在库存中读到，最近的记录中未定位。":"已读库存未找到该装备。未读仓库和历史任务进度无法推断。");
         else
         {
-            if(index.Multiple(id))ImGui.TextColored(Amber,"多件记录 · 缓存可能滞后，请先核对");
+            if(DrawExhibitSpace(index,id,rows))return;
             DrawCollectionPlaces(id,rows,false);
             if(section!=GalleryPage)return;
         }
@@ -179,7 +180,8 @@ public sealed partial class Plugin
         {
             ImGui.TextDisabled(cabinetCache?.Contains(id) switch
             {
-                true=>"收藏柜已收录",false=>"可收入收藏柜 · 上次读取时未收录",_=>"可收入收藏柜 · 收录状态待核对"
+                true=>cabinetReady || FreshCabinetRead?"收藏柜已收录":"收藏柜缓存显示已收录",
+                false=>"收藏柜目录内 · 上次读取时未收录",_=>"收藏柜目录内 · 收录状态待核对"
             });
             if(cabinetCache?.Contains(id)!=true && rows.Any(x=>x.Storage?.Included==true))
             {
@@ -217,7 +219,7 @@ public sealed partial class Plugin
                         Select(id,l.Slot);return;
                     }
                     Flow(120*Scale);ImGui.TextDisabled($"{l.Item.Grade} ×{place.Count}"+(l.Included?"":" · 未参与"));
-                    ImGui.TextDisabled((place.Cached?"缓存 ":"读取 ")+$"{l.Store.Time:MM-dd HH:mm}"+(l.Item.Locked?" · 已保护":""));
+                    ImGui.TextDisabled((place.Cached?"缓存 ":"实读 ")+$"{l.Store.Time:MM-dd HH:mm}"+(l.Item.Locked?" · 已保护":""));
                 }
                 else if(place.Source==ExhibitSource.Equipment)
                 {
@@ -226,6 +228,7 @@ public sealed partial class Plugin
                         if(Button(place.Label)){Navigate(ArmoryPage);armorSearch=id.ToString();return;}
                     }
                     else Hint(place.Label);
+                    Flow("实读");ImGui.TextDisabled("实读");
                 }
                 else
                 {

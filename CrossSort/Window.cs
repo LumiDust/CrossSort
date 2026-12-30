@@ -134,6 +134,8 @@ public sealed partial class Plugin
             if((!opened || section!=1 && !InRoutes && !InClassic) &&
                (depotSelection.Count!=0 || movingGroup!=0))ClearDepotSelection();
             if(!opened && !Visible("RetainerList"))sortChoice.Reset();
+            if(ReviewingExchangeKit && (!opened || section!=GalleryPage || galleryTab!=ExchangePage || !GalleryReady))
+                ResetExchangeKitReview();
             if(gearJob is {} gear){Style();DrawGearRun(gear);return;}
             if(native!=null && !Running)
             {

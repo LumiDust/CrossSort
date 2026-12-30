@@ -16,6 +16,8 @@ Test(CabinetDurability.NeedsRepair(10000) && CabinetDurability.NeedsRepair(29999
 Test(CabinetDurability.Percent(29999)==99 && CabinetDurability.Percent(30000)==100 && CabinetDurability.Percent(45600)==152,
     "cabinet durability display never rounds a worn item up to full");
 ApproachTests.Run(Test);
+CompanyExchangeTests.Run();
+CompanyTaskTests.Run(Test);
 PresetTests.Run(Test);
 DistributionTests.Run(Test);
 TourTests.Run(Test);
@@ -32,6 +34,9 @@ JournalTests.Run(Test);
 DresserTests.Run(Test);
 DresserTransferTests.Run(Test);
 GalleryTests.Run(Test);
+ExchangePlanTests.Run(Test);
+ExchangeKitTests.Run(Test);
+CollectionSpaceTests.Run(Test);
 StockAdviceTests.Run(Test);
 CapacityTests.Run(Test);
 StockIpcTests.Run(Test);
@@ -447,6 +452,7 @@ if(args.Length==1)
         e=>throw e);
     ItemFacts Facts(uint id)=>liveRules.Read(items.GetRow(id),masks);
     WeaponCatalogTests.Run(items,Facts,Test);
+    ExchangeCatalogTests.Run(liveRules,Test);
     {
         ItemFacts New(uint id)=>liveRules.Read(items.GetRow(id),[]);
         PresetTests.ClassTree(Test,Facts,New);

@@ -208,6 +208,11 @@ public sealed partial class Plugin
         ItemGroupPopup(id,"detail");
         var rule=settings.Rules.GetValueOrDefault(id);
         Flow("背包设置");if(Button("背包设置")){EditBagPreference(id);return;}
+        if(liveRules.Exchanges.ForToken(id).Count!=0)
+        {
+            Flow("可兑换装备");
+            if(Button("可兑换装备")){OpenExchangeToken(id);return;}
+        }
         if(!demo && id>19 && stockIndex.Find(id).Any(x=>x.Store.Key!="bag"))
         {
             Flow("快捷取货…");

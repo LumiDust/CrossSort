@@ -13,6 +13,7 @@ namespace CrossSort;
 
 public sealed class Config : IPluginConfiguration
 {
+    public Dictionary<ulong,CompanyPermissions> CompanyAccess {get;set;}=new();
     public Dictionary<uint,Dictionary<uint,MarketQuote>> MarketPrices {get;set;}=new();
     public AdvisorSettings Advisor {get;set;}=new();
     public int Version { get; set; } = 1;
@@ -94,17 +95,19 @@ public sealed partial class Plugin : IDalamudPlugin
         config=pi.GetPluginConfig() as Config ?? new();
         config.Advisor??=new();
         config.MarketPrices??=new();
+        config.CompanyAccess??=new();
         commands.AddHandler(Command,new CommandInfo((_,args)=>{
             if(native!=null && !args.Trim().Equals("stop",StringComparison.OrdinalIgnoreCase))return;
             switch(args.Trim().ToLowerInvariant())
             {
-                case "stop": StopTasks("用户停止。");break;
+                case "stop": EndCompanyTask("用户停止。");StopTasks("用户停止。");break;
+                case "duty": companyWindow=true;break;
                 case "scope": if(!Running) OpenScope();break;
                 case "preview": EndTour();Open();section=0;break;
                 case "": OpenWithBell();break;
                 default: Open();break;
             }
-        }){HelpMessage="优先使用缓存预览，缺少库存时自动读取。参数 scope 选范围，stop 停止，preview 只看预览"});
+        }){HelpMessage="参数 duty 设置副本维护授权，scope 选范围，stop 停止，preview 只看预览"});
         this.chat=chat;
         chat.ChatMessage+=OnCofferMessage;
         this.toasts=toasts;
@@ -115,6 +118,7 @@ public sealed partial class Plugin : IDalamudPlugin
         framework.Update+=PollProduction;
         RegisterNative();
         pi.UiBuilder.Draw+=Draw;
+        pi.UiBuilder.Draw+=DrawCompanyWindow;
         pi.UiBuilder.OpenMainUi+=Open;
         pi.UiBuilder.OpenConfigUi+=OpenDefaults;
         menu.OnMenuOpened+=OnMenu;
@@ -142,6 +146,8 @@ public sealed partial class Plugin : IDalamudPlugin
         framework.Update-=PollProduction;
         menu.OnMenuOpened-=OnMenu;
         pi.UiBuilder.Draw-=Draw;
+        pi.UiBuilder.Draw-=DrawCompanyWindow;
+        EndCompanyTask("插件卸载。");
         pi.UiBuilder.OpenMainUi-=Open;
         pi.UiBuilder.OpenConfigUi-=OpenDefaults;
         commands.RemoveHandler(Command);
@@ -228,6 +234,10 @@ public sealed partial class Plugin : IDalamudPlugin
     }
     private void Reset(bool example)
     {
+        EndCompanyTask("角色或模式变更。");
+        companyWindow=false;
+        companyEntry=0;
+        companyNotice="";
         ResetBridge();
         armorPending=null;ResetArmory();
         ResetJournal(example);

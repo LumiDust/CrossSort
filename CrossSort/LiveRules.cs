@@ -45,7 +45,9 @@ internal sealed class LiveRules(Func<uint,ItemFood?> food,Func<IEnumerable<Recip
             return 0;
         }
     }
-    private Dictionary<uint,int>? exchange;
+    private Dictionary<uint,int>? gearSources;
+    private ExchangeCatalog exchanges=new();
+    internal ExchangeCatalog Exchanges { get { ReadShops();return exchanges; } }
     private HashSet<uint>? products,culinary;
     private void ReadRecipes()
     {
@@ -74,11 +76,12 @@ internal sealed class LiveRules(Func<uint,ItemFood?> food,Func<IEnumerable<Recip
          name.StartsWith("德尔塔") || name.StartsWith("西格玛") || name.StartsWith("阿尔法")) &&
         (name.EndsWith("透镜") || name.EndsWith("长杆") || name.EndsWith("弹簧") || name.EndsWith("螺栓") ||
          name.EndsWith("曲柄") || name.EndsWith("踏板") || name.EndsWith("锁链"));
-    private int GearSource(uint id)
+    private void ReadShops()
     {
-        if(exchange==null)
+        if(gearSources==null)
         {
-            exchange=[];
+            gearSources=[];
+            var offers=new ExchangeCatalog();
             try
             {
                 foreach(var shop in shops())
@@ -94,8 +97,13 @@ internal sealed class LiveRules(Func<uint,ItemFood?> food,Func<IEnumerable<Recip
                         if(c.CostType==3){if(currency is 2 or 4 or 6 or 7)source=210;continue;}
                         if(currency==0 || c.ItemCost.ValueNullable is not {} item)continue;
                         var n=item.Name.ToString();
-                        if(Savage(n)){source=173;break;}
-                        if(UltimateToken(currency,n)){source=172;break;}
+                        bool savage=Savage(n);
+                        if(savage || UltimateToken(currency,n))
+                        {
+                            source=savage?173:172;
+                            offers.Add(shop.RowId,row,item);
+                            break;
+                        }
                         if(n.EndsWith("图腾"))
                         {
                             // Future ultimate tokens do not necessarily carry a
@@ -113,13 +121,20 @@ internal sealed class LiveRules(Func<uint,ItemFood?> food,Func<IEnumerable<Recip
                     }
                     if(source==0)continue;
                     foreach(var result in row.ReceiveItems)
-                        if(result.Item.RowId!=0 && (source is 172 or 173 or 174 || !exchange.ContainsKey(result.Item.RowId)))
-                            exchange[result.Item.RowId]=source;
+                        if(result.Item.RowId!=0 && (source is 172 or 173 or 174 || !gearSources.ContainsKey(result.Item.RowId)))
+                            gearSources[result.Item.RowId]=source;
                 }
+                // Never expose a partial list of alternatives after a failed scan.
+                exchanges=offers;
             }
             catch(Exception e){warn?.Invoke(e);}
         }
-        if(exchange.TryGetValue(id,out int known))return known;
+    }
+
+    private int GearSource(uint id)
+    {
+        ReadShops();
+        if(gearSources!.TryGetValue(id,out int known))return known;
         ReadRecipes();
         return products!.Contains(id)?179:0;
     }

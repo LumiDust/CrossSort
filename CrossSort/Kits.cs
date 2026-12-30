@@ -128,6 +128,8 @@ public sealed partial class Options
 
     internal void NormalizeKits()
     {
+        TrackedWeapons??=[];
+        TrackedWeapons.RemoveWhere(id=>id is <=19 or >=1000000);
         StockBands??=[];
         foreach(var id in StockBands.Where(x=>x.Key<=19 || x.Value is not {Valid:true}).Select(x=>x.Key).ToList())
             StockBands.Remove(id);
@@ -155,12 +157,12 @@ public sealed partial class Options
             if(!NoBag.Contains(id))yield return (id,Rules.GetValueOrDefault(id),goals.GetValueOrDefault(id),Handy.Contains(id));
     }
 
-    internal Dictionary<uint,KitAmount> KitGoals()
+    internal Dictionary<uint,KitAmount> KitGoals(bool excludeExchange=false)
     {
         Dictionary<uint,KitAmount> result=[];
         foreach(var kit in Kits.Where(Enabled))
         foreach(var (id,amount) in kit.Items)
-            if(!NoBag.Contains(id))
+            if(!NoBag.Contains(id) && !(excludeExchange && IsExchangeKitRow(kit,id)))
                 result[id]=result.TryGetValue(id,out var old)?old.Union(amount):amount;
         foreach(uint id in result.Keys.ToArray())
             result[id]=result[id].ForQuality(Rules.GetValueOrDefault(id)?.Quality);

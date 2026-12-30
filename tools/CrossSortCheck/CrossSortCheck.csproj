@@ -24,6 +24,10 @@
     <Compile Include="../../CrossSort/DresserTransfer.cs" Link="DresserTransfer.cs"/>
     <Compile Include="../../CrossSort/DresserCache.cs" Link="DresserCache.cs"/>
     <Compile Include="../../CrossSort/CollectionIndex.cs" Link="CollectionIndex.cs"/>
+    <Compile Include="../../CrossSort/ExchangeCatalog.cs" Link="ExchangeCatalog.cs"/>
+    <Compile Include="../../CrossSort/ExchangePlan.cs" Link="ExchangePlan.cs"/>
+    <Compile Include="../../CrossSort/ExchangeKits.cs" Link="ExchangeKits.cs"/>
+    <Compile Include="../../CrossSort/CollectionSpace.cs" Link="CollectionSpace.cs"/>
     <Compile Include="../../CrossSort/CabinetCache.cs" Link="CabinetCache.cs"/>
     <Compile Include="../../CrossSort/RepairPlan.cs" Link="RepairPlan.cs"/>
     <Compile Include="../../CrossSort/CabinetBatch.cs" Link="CabinetBatch.cs"/>
@@ -64,6 +68,8 @@
     <Compile Include="../../CrossSort/AdvisorProviders.cs" Link="AdvisorProviders.cs"/>
     <Compile Include="../../CrossSort/LiveRules.cs" Link="LiveRules.cs"/>
     <Compile Include="../../CrossSort/RelicWeapons.cs" Link="RelicWeapons.cs"/>
+    <Compile Include="../../CrossSort/CompanyExchangeRules.cs" Link="CompanyExchangeRules.cs"/>
+    <Compile Include="../../CrossSort/CompanyPermissions.cs" Link="CompanyPermissions.cs"/>
     <Compile Include="../../CrossSort/SortingPresets.cs" Link="SortingPresets.cs"/>
     <Compile Include="../../CrossSort/BellScan.cs" Link="BellScan.cs"/>
     <Compile Include="../../CrossSort/ManualWatch.cs" Link="ManualWatch.cs"/>

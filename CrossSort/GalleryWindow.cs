@@ -6,7 +6,8 @@ namespace CrossSort;
 
 public sealed partial class Plugin
 {
-    private static readonly string[] GalleryTabs=["战斗肝武","零式武器","绝武","生产采集","投影台","收藏柜"];
+    private const int ExchangePage=6;
+    private static readonly string[] GalleryTabs=["战斗肝武","零式武器","绝武","生产采集","投影台","收藏柜","兑换筹备"];
     private int galleryTab,galleryFilter,roomPage;
     private string gallerySearch="",gallerySeries="";
     private bool galleryHistory=true,resetGalleryScroll;
@@ -15,6 +16,7 @@ public sealed partial class Plugin
     private void SelectGalleryTab(int tab)
     {
         ResetDresserReview();
+        ResetExchangeView();
         galleryTab=tab;galleryId=lastGalleryDetail=0;gallerySearch=gallerySeries="";
         galleryFilter=roomPage=0;resetGalleryScroll=true;
     }
@@ -31,19 +33,22 @@ public sealed partial class Plugin
         var index=GalleryInventory();
         for(int i=0;i<GalleryTabs.Length;i++)
         {
-            if(i!=0)Flow(GalleryTabs[i]);
-            if(ViewTab(GalleryTabs[i],galleryTab==i) && i!=galleryTab)SelectGalleryTab(i);
+            string label=i==ExchangePage && settings.TrackedWeapons.Count>0
+                ?$"兑换筹备  {settings.TrackedWeapons.Count}":GalleryTabs[i];
+            if(i!=0)Flow(label);
+            if(ViewTab(label,galleryTab==i) && i!=galleryTab)SelectGalleryTab(i);
         }
         ImGui.Separator();
         if(collectionWarning!="")ImGui.TextColored(Amber,collectionWarning);
         if(demo)ImGui.TextDisabled("示例库存 · 不写入角色收藏记录");
-        if(galleryTab>=4){DrawGalleryStore(index,galleryTab==5);return;}
+        if(galleryTab is 4 or 5){DrawGalleryStore(index,galleryTab==5);return;}
         if(!ReadWeaponCatalog())
         {
             Hint($"正在建立武器图鉴…  已识别 {galleryWeapons.Count:N0} 件");
             return;
         }
-        DrawWeaponGallery(index);
+        if(galleryTab==ExchangePage)DrawExchangeView(index);
+        else DrawWeaponGallery(index);
     }
 
     private bool GallerySearchBox(float width,string hint)
@@ -87,11 +92,17 @@ public sealed partial class Plugin
         if(ViewTab("收藏记录",galleryHistory)){galleryHistory=true;resetGalleryScroll=true;}
         Flow("最近位置");
         if(ViewTab("最近位置",!galleryHistory)){galleryHistory=false;resetGalleryScroll=true;}
+        if(gallerySeries!="" || gallerySearch!="")
+        {
+            Flow("关注筛选结果…");
+            if(Button("关注筛选结果…"))ImGui.OpenPopup("##trackVisible");
+        }
         var query=new WeaponQuery(family,gallerySeries,gallerySearch,galleryFilter,galleryHistory);
         if(galleryMatches!=null && galleryMatches.Query!=query)galleryId=0;
         if(galleryMatches?.Index!=index || galleryMatches.Query!=query)
             galleryMatches=new WeaponPage(index,query).Build(galleryTracks,Name,settings.ProtectedGear.Contains);
         var result=galleryMatches;
+        DrawTrackGroup(result,index);
         Hint(result.Summary);
         if(ImGui.IsItemHovered())ImGui.SetTooltip("按当前筛选的系列和职业统计。骑士最高阶需剑盾齐全。\n各阶段按独立物品计数，不推定已获得前置阶段。");
         ImGui.TextDisabled(galleryHistory?"含历史和缓存，未记录不代表从未获得。":"仅按最近一次读取的位置统计，含缓存。");
@@ -118,7 +129,9 @@ public sealed partial class Plugin
                 foreach(var card in g.Cards)
                 {
                     if(n++%cols!=0)Same();
-                    if(GalleryCard(card.Item.Id,width,card.Track.Job,card.State,card.Track==active,card.Complete,card.Seen))
+                    string title=card.Track.Entries.Any(x=>settings.TrackedWeapons.Contains(x.Id))?
+                        "★ "+card.Track.Job:card.Track.Job;
+                    if(GalleryCard(card.Item.Id,width,title,card.State,card.Track==active,card.Complete,card.Seen))
                     {active=card.Track;galleryId=card.Item.Id;}
                 }
             }
@@ -129,6 +142,8 @@ public sealed partial class Plugin
             if(lastGalleryDetail!=galleryId){ImGui.SetScrollY(0);lastGalleryDetail=galleryId;}
             var chosen=active.Entries.First(x=>x.Id==galleryId);
             ImGui.TextColored(Gold,$"{active.Job}  ·  {chosen.Stage}"+(chosen.Replica?"  ·  复制品":""));
+            DrawWeaponGoal(chosen);
+            if(galleryTab==ExchangePage){EndPanel();return;}
             DrawExhibit(index,galleryId);
             if(section==GalleryPage && galleryTab<4 && active.Entries.Length>1)
             {
