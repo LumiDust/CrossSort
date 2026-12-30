@@ -18,6 +18,8 @@ public sealed partial class Plugin
     // Keep terminal states available to the caller until a new request is accepted.
     private void PollStockReview(IFramework _)
     {
+        if(loopTask!=null && (!LoopSafe || Environment.TickCount64>=loopDeadline))
+            EndLoopTask("副本维护已中断或轮询超时，已停止。");
         if(companyTask!=null && (!CompanySafe || Environment.TickCount64>=companyDeadline))
             EndCompanyTask("副本维护已中断或轮询超时，已停止。");
         if(ipcRequest is {Active:true} request)
@@ -41,6 +43,9 @@ public sealed partial class Plugin
         try
         {
             Getter("IsBusy",()=>IpcBusy);
+            Call<string,string>("Duty.V2.Begin",BeginLoopTask);
+            Call<string,string>("Duty.V2.Poll",id=>PollLoopTask(id,false));
+            Call<string,string>("Duty.V2.Cancel",id=>PollLoopTask(id,true));
             Call<string,string>("Duty.V1.Check",raw=>BeginCompanyTask(raw,false));
             Call<string,string>("Duty.V1.Begin",raw=>BeginCompanyTask(raw,true));
             Call<string,string>("Duty.V1.Poll",id=>PollCompanyTask(id,false));

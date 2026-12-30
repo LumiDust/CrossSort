@@ -14,7 +14,7 @@
   ],
   "RepoUrl": "https://github.com/LumiDust/CrossSort",
   "IconUrl": "https://raw.githubusercontent.com/LumiDust/CrossSort/main/CrossSort/images/icon.png?v=4",
-  "Changelog": "1.9.0\n• 收藏图鉴新增兑换筹备，可按代币反查装备、关注目标、汇总缺口，确认后更新物资清单。\n• 投影台新增重复收藏筛选和可释放格数估算。\n• 新增 /crosssort duty，按角色分别授权外部插件交纳白名单装备和兑换指定军票商品。两项默认关闭，可设军票保留量和单笔上限。\n• /crosssort stop 可中止维护，已完成的交纳和消费无法撤回。",
+  "Changelog": "1.9.0\n• 收藏图鉴新增兑换筹备，可按代币反查装备、关注目标、汇总缺口，确认后更新物资清单。\n• 投影台新增重复收藏筛选和可释放格数估算。\n• 支持副本循环中精炼魔晶石、开指定装备箱、分解指定装备，以及在雇员铃旁按清单补货。\n• 支持交纳白名单装备和兑换指定军票商品，可设军票保留量和单笔上限。\n• 输入 /crosssort duty 按角色分别授权，所有维护操作默认关闭。/crosssort stop 可停止后续操作，已经执行的操作无法撤回。",
   "IsHide": false,
   "IsTestingExclusive": false
 }

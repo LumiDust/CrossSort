@@ -9,6 +9,7 @@ public sealed class CompanyPermissions
     public uint Product {get;set;}
     public int Reserve {get;set;}=50000;
     public int Limit {get;set;}=20;
+    public LoopAccess Maintenance {get;set;}=new();
 }
 
 internal sealed record CompanyTask(string Id,ulong Owner,byte Company,bool Purchase,uint Product,

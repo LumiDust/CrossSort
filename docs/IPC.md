@@ -125,3 +125,15 @@ static string? Submit(IDalamudPluginInterface pi)
 static string Poll(IDalamudPluginInterface pi, string requestId) =>
     pi.GetIpcSubscriber<string, string>("CrossSort.GetRequestStatus").InvokeFunc(requestId);
 ```
+
+## 副本物品维护
+
+在框架线程调用以下 `string → string` 接口。通过 `/crosssort duty` 为当前角色授权，调用方不能指定或覆盖物品、数量和补货清单。军团交纳与兑换沿用独立的 `CrossSort.Duty.V1`，库存查询版本不变。
+
+| 接口 | 参数 |
+| --- | --- |
+| `CrossSort.Duty.V2.Begin` | 用竖线依次连接新的 GUID（N 格式）、当前角色的十进制 ContentId 和动作编号。2 精炼，3 开箱，4 分解，5 雇员补货。 |
+| `CrossSort.Duty.V2.Poll` | 原请求 GUID。建议间隔 150 毫秒，持续轮询直到终态。 |
+| `CrossSort.Duty.V2.Cancel` | 原请求 GUID。停止后续动作，已完成的操作无法撤回。 |
+
+收到 `running` 后只轮询，避免重复提交。`succeeded` 表示完成，`failed:` 后附原因。切换角色或区域、撤销授权、超过 5 秒没有轮询都会停止。不确定执行结果时先核对实际库存，避免自动重试。

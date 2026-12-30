@@ -70,6 +70,11 @@
     <Compile Include="../../CrossSort/RelicWeapons.cs" Link="RelicWeapons.cs"/>
     <Compile Include="../../CrossSort/CompanyExchangeRules.cs" Link="CompanyExchangeRules.cs"/>
     <Compile Include="../../CrossSort/CompanyPermissions.cs" Link="CompanyPermissions.cs"/>
+    <Compile Include="../../CrossSort/LoopAccess.cs" Link="LoopAccess.cs"/>
+    <Compile Include="../../CrossSort/LoopRequest.cs" Link="LoopRequest.cs"/>
+    <Compile Include="../../CrossSort/LoopRestockPlan.cs" Link="LoopRestockPlan.cs"/>
+    <Compile Include="../../CrossSort/LoopMateriaRules.cs" Link="LoopMateriaRules.cs"/>
+    <Compile Include="../../CrossSort/LoopItemsRules.cs" Link="LoopItemsRules.cs"/>
     <Compile Include="../../CrossSort/SortingPresets.cs" Link="SortingPresets.cs"/>
     <Compile Include="../../CrossSort/BellScan.cs" Link="BellScan.cs"/>
     <Compile Include="../../CrossSort/ManualWatch.cs" Link="ManualWatch.cs"/>

@@ -32,7 +32,7 @@ public sealed partial class Plugin
     private bool StockQueryConflict=>Running || native!=null || production!=null || pendingNote!=null ||
         sortDialog || order!=null || ReviewingGear || repairUntil!=0 || specialDraft!=null ||
         routeTrial!=null || presetReview!=null || (opened && section==1 && advice!=null) || bellSession.Pending;
-    private bool IpcConflict=>companyTask!=null || InventoryTaskActive;
+    private bool IpcConflict=>companyTask!=null || loopTask!=null || InventoryTaskActive;
     private bool InventoryTaskActive=>StockQueryConflict || transferReview!=null || armorReview || kitPreview!=null || ReviewingExchangeKit;
     private bool NewTaskBlocked=>IpcConflict || ipcRequest?.Active==true;
 

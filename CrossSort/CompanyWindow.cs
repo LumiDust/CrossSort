@@ -6,6 +6,7 @@ namespace CrossSort;
 public sealed partial class Plugin
 {
     private bool companyWindow;
+    private bool showCompanyPermissions;
     private int companyEntry;
 
     private void PickDeliveryItem(CompanyPermissions access)
@@ -60,15 +61,20 @@ public sealed partial class Plugin
     private void DrawCompanyWindow()
     {
         if(!companyWindow)return;
-        ImGui.SetNextWindowSize(new(520*Scale,490*Scale),ImGuiCond.FirstUseEver);
+        ImGui.SetNextWindowSize(new(540*Scale,590*Scale),ImGuiCond.FirstUseEver);
         bool show=ImGui.Begin("副本维护授权###CrossSortDuty",ref companyWindow);
         try
         {
             if(!show)return;
             if(!IpcReady){ImGui.TextUnformatted("请先登录角色并退出演示模式。");return;}
             ImGui.TextUnformatted($"当前角色 · {objects.LocalPlayer?.Name.TextValue}");
-            ImGui.TextWrapped("本页允许其他插件通过 IPC 发起操作。交装和消费无法撤销。整理预设不会修改这里的授权。");
+            ImGui.TextWrapped("仅允许其他插件通过 IPC 发起已勾选的操作。开箱、分解、交装和消费无法撤销。整理预设不会修改授权。");
             if(companyNotice!="")ImGui.TextWrapped(companyNotice);
+            if(loopTask!=null)
+            {
+                if(ImGui.Button("停止副本维护"))EndLoopTask("手动停止。");
+                return;
+            }
             if(companyTask!=null)
             {
                 if(ImGui.Button("停止副本维护"))EndCompanyTask("手动停止。");
@@ -76,6 +82,15 @@ public sealed partial class Plugin
             }
             var access=CompanyAccess??new();
             access.DeliveryIds??=[];
+            access.Maintenance??=new();
+            if(Button("物品维护",!showCompanyPermissions))showCompanyPermissions=false;
+            Same();
+            if(Button("军团交纳与兑换",showCompanyPermissions))showCompanyPermissions=true;
+            if(!showCompanyPermissions)
+            {
+                if(DrawLoopAccess(access.Maintenance))SaveCompanyAccess(access);
+                return;
+            }
             bool changed=false;
             ImGui.Separator();
             bool turn=access.AllowDelivery;
@@ -126,13 +141,15 @@ public sealed partial class Plugin
                 access.AllowPurchase=false;
                 changed=true;
             }
-            if(changed)
-            {
-                config.CompanyAccess[character]=access;
-                pi.SavePluginConfig(config);
-                companyNotice="当前角色的授权已保存。";
-            }
+            if(changed)SaveCompanyAccess(access);
         }
         finally{ImGui.End();}
+    }
+
+    private void SaveCompanyAccess(CompanyPermissions access)
+    {
+        config.CompanyAccess[character]=access;
+        pi.SavePluginConfig(config);
+        companyNotice="当前角色的授权已保存。";
     }
 }

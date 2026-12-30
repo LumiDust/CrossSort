@@ -100,7 +100,7 @@ public sealed partial class Plugin : IDalamudPlugin
             if(native!=null && !args.Trim().Equals("stop",StringComparison.OrdinalIgnoreCase))return;
             switch(args.Trim().ToLowerInvariant())
             {
-                case "stop": EndCompanyTask("用户停止。");StopTasks("用户停止。");break;
+                case "stop": EndLoopTask("用户停止。");EndCompanyTask("用户停止。");StopTasks("用户停止。");break;
                 case "duty": companyWindow=true;break;
                 case "scope": if(!Running) OpenScope();break;
                 case "preview": EndTour();Open();section=0;break;
@@ -147,6 +147,7 @@ public sealed partial class Plugin : IDalamudPlugin
         menu.OnMenuOpened-=OnMenu;
         pi.UiBuilder.Draw-=Draw;
         pi.UiBuilder.Draw-=DrawCompanyWindow;
+        EndLoopTask("插件卸载。");
         EndCompanyTask("插件卸载。");
         pi.UiBuilder.OpenMainUi-=Open;
         pi.UiBuilder.OpenConfigUi-=OpenDefaults;
@@ -234,6 +235,7 @@ public sealed partial class Plugin : IDalamudPlugin
     }
     private void Reset(bool example)
     {
+        EndLoopTask("角色或模式变更。");
         EndCompanyTask("角色或模式变更。");
         companyWindow=false;
         companyEntry=0;

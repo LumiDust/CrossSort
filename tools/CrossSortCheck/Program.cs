@@ -18,6 +18,10 @@ Test(CabinetDurability.Percent(29999)==99 && CabinetDurability.Percent(30000)==1
 ApproachTests.Run(Test);
 CompanyExchangeTests.Run();
 CompanyTaskTests.Run(Test);
+LoopMateriaTests.Run();
+LoopItemsTests.Run(Test);
+LoopRequestTests.Run(Test);
+LoopRestockTests.Run(Test);
 PresetTests.Run(Test);
 DistributionTests.Run(Test);
 TourTests.Run(Test);
