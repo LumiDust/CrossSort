@@ -14,7 +14,7 @@
   ],
   "RepoUrl": "https://github.com/LumiDust/CrossSort",
   "IconUrl": "https://raw.githubusercontent.com/LumiDust/CrossSort/main/CrossSort/images/icon.png?v=4",
-  "Changelog": "1.9.0\n• 收藏图鉴新增副本套装和兑换筹备，可按职业组查看缺件，按代币反查装备。投影台支持筛选重复收藏并估算可释放格数。\n• /crosssort company 可按角色设置交装黑名单、装备品级、件数及军票兑换限额。装备和商品支持汉字和拼音搜索。旧版交装仍使用白名单。\n• 副本插件可查询收藏进度和主背包、兵装库里的升级装备，并按自己的规则提交分解、雇员补货和军团事务。\n• /crosssort duty 可设置精炼、开箱、分解和补货。分解可保护当前职业的推荐装备。\n• 升级前请核对副本插件中已勾选的维护动作，跨仓整理不再要求重复授权。/crosssort stop 可停止后续操作，已经执行的操作无法撤回。",
+  "Changelog": "1.9.0\n升级前请核对副本插件已勾选的维护动作，联动请求无需再次授权。新版交装黑名单为空时，所有符合条件且未受保护的装备都可交纳，旧接口仍用白名单。\n• 收藏图鉴新增副本套装，支持拼音搜索、按职业组查看缺件。兑换筹备可按代币反查装备并汇总物资缺口，投影台可估算释放格数。\n• /crosssort company 可独立交装、兑换军票商品和探险币，按角色设置黑名单及限额。\n• /crosssort duty 可设置精炼、开箱、分解和雇员补货。支持查询收藏进度和升级装备，分解可保护当前职业推荐装备。\n• 新版交装与兑换尚待实机验证。已执行的交易、开箱和分解无法撤销。",
   "IsHide": false,
   "IsTestingExclusive": false
 }
