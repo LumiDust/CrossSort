@@ -119,7 +119,7 @@ public sealed partial class Plugin
         menu->FireCallback(2,args,action==2);
     }
 
-    private unsafe string TickLoopMateria()
+    private unsafe string TickLoopMateria(LoopAccess access)
     {
         if(!framework.IsInFrameworkUpdateThread || !IpcReady || gui.GameUiHidden ||
             condition.Any(ConditionFlag.InCombat,ConditionFlag.BoundByDuty,ConditionFlag.BoundByDuty56,
@@ -177,7 +177,7 @@ public sealed partial class Plugin
         if(run.Step==MateriaStep.Scan)
         {
             if(!ActionIdle() || CofferInventoryBusy())return "running";
-            if(!HasBondedGear(equipped))
+            if(!access.CanExtract(run.CompletedSlots) || !HasBondedGear(equipped))
             {
                 run.Enter(MateriaStep.Closing,now);
                 menu->Close(true);
@@ -206,7 +206,8 @@ public sealed partial class Plugin
             var dialog=(AddonMaterializeDialog*)Ready("MaterializeDialog");
             if(dialog==null || dialog->ItemName==null || dialog->ItemName->GetText().Value==null ||
                 dialog->YesButton==null || !dialog->YesButton->IsEnabled)return "running";
-            if(current!=selected || !MateriaDialogMatches(dialog,agent,selected) || manager->GetEmptySlotsInBag() is 0 or >140)
+            if(!access.CanExtract(run.CompletedSlots) || current!=selected || !MateriaDialogMatches(dialog,agent,selected) ||
+                manager->GetEmptySlotsInBag() is 0 or >140)
                 return "failed:精炼确认页、装备、精炼度或空位不符，未确认。";
             if(CofferInventoryBusy())return "running";
             run.Before=ReadLoopMateria(manager);

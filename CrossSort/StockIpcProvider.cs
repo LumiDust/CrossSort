@@ -26,6 +26,22 @@ public sealed partial class Plugin
             request.Poll(character,client.TerritoryType,Environment.TickCount64,!IpcReady || IpcConflict,Running);
     }
 
+    // 只读查询。读档、过图或无可靠目录时不能把 0/0 当作已集齐。
+    private string QueryDutyCollection(string request)
+    {
+        if(!framework.IsInFrameworkUpdateThread)return DutyCollectionIpc.Unknown;
+        var owner=character;
+        if(!IpcReady || !DutyCollectionIpc.TryParse(request,owner,out var conditionId))
+            return DutyCollectionIpc.Unknown;
+        try
+        {
+            if(TryDutyCollection(conditionId,out int collected,out int total) && IpcReady && owner==character)
+                return DutyCollectionIpc.Progress(collected,total);
+        }
+        catch(Exception ex){log.Warning(ex,"无法核实副本装备收藏进度");}
+        return DutyCollectionIpc.Unknown;
+    }
+
     private void RegisterStockIpc()
     {
         void Getter<T>(string channel,Func<T> get)
@@ -43,13 +59,31 @@ public sealed partial class Plugin
         try
         {
             Getter("IsBusy",()=>IpcBusy);
-            Call<string,string>("Duty.V2.Begin",BeginLoopTask);
-            Call<string,string>("Duty.V2.Poll",id=>PollLoopTask(id,false));
-            Call<string,string>("Duty.V2.Cancel",id=>PollLoopTask(id,true));
+            void RegisterLoop(string prefix,LoopChannel channel)
+            {
+                Call<string,string>(prefix+".Begin",raw=>BeginLoopTask(raw,channel));
+                Call<string,string>(prefix+".Poll",id=>PollLoopTask(id,false,channel));
+                Call<string,string>(prefix+".Cancel",id=>PollLoopTask(id,true,channel));
+            }
+            RegisterLoop("Duty.V2",LoopChannel.Duty);
+            RegisterLoop("Inventory.V1",LoopChannel.Inventory);
+            RegisterLoop("Inventory.V2",LoopChannel.Desynth);
+            Call<string,string>("Gear.V1.Recommend",RecommendGear);
+            Call<string,string>("Collection.V1.Duty",QueryDutyCollection);
             Call<string,string>("Duty.V1.Check",raw=>BeginCompanyTask(raw,false));
             Call<string,string>("Duty.V1.Begin",raw=>BeginCompanyTask(raw,true));
             Call<string,string>("Duty.V1.Poll",id=>PollCompanyTask(id,false));
             Call<string,string>("Duty.V1.Cancel",id=>PollCompanyTask(id,true));
+            Call<string,string>("Duty.V1.OpenSettings",OpenDutySettings);
+            Call<string,string>("Duty.V1.ExchangeDefaults",input=>ReadExchangeDefaults(input,false));
+            Call<string,string>("Company.V1.Check",raw=>BeginCompanyTask(raw,false,true));
+            Call<string,string>("Company.V1.Begin",raw=>BeginCompanyTask(raw,true,true));
+            Call<string,string>("Company.V1.Poll",id=>PollCompanyTask(id,false,true));
+            Call<string,string>("Company.V1.Cancel",id=>PollCompanyTask(id,true,true));
+            Call<string,string>("Company.V1.BagGear",CompanyBagGear);
+            Call<string,string>("Company.V1.Offers",input=>
+                input=="" && framework.IsInFrameworkUpdateThread && CurrentCompanyOffers().Count>0?companyOffersPayload:"");
+            Call<string,string>("Company.V1.ExchangeDefaults",input=>ReadExchangeDefaults(input,true));
             Call<uint,string>("GetStock",id=>StockQuery(null,false,id));
             Call<string,string>("PlanRestock",json=>StockQuery(json,false));
             Call<string,string>("RequestRestock",json=>StockQuery(json,true));
@@ -84,6 +118,59 @@ public sealed partial class Plugin
     }
     private bool StockItemExists(uint id)=>id is >19 and <1000000 &&
         data.GetExcelSheet<Item>().GetRowOrDefault(id) is {} item && !item.Name.IsEmpty && item.Icon!=0;
+
+    private string OpenDutySettings(string key)
+    {
+        try
+        {
+            return DutySettingsIpc.OpenSettings(key,!IpcBusy && !gui.GameUiHidden,tab=>
+            {
+                requestedDutyTab=tab;
+                companyWindow=true;
+            });
+        }
+        catch(Exception e){log.Warning(e,"无法打开副本维护设置。");return "unavailable";}
+    }
+
+    // 仅供选择黑名单，不以当前是否可交纳过滤。装备保护仍在选择行和确认报酬时复核。
+    private string CompanyBagGear(string input)
+    {
+        try
+        {
+            if(input!="" || !framework.IsInFrameworkUpdateThread || !IpcReady)return "";
+            var sheet=data.GetExcelSheet<Item>();
+            SortedSet<uint> ids=[];
+            foreach(var page in Bag)
+            foreach(ref readonly var slot in inventory.GetInventoryItems(page))
+            {
+                if(slot.IsEmpty || slot.IsHq || slot.IsCollectable)continue;
+                uint id=slot.BaseItemId;
+                if(id is 0 or >999999 || sheet.GetRowOrDefault(id) is not {} item ||
+                   item.Name.IsEmpty || item.EquipSlotCategory.RowId==0 || RelicWeapons.Identify(item,item.Name.ToString())!=0)continue;
+                ids.Add(id);
+            }
+            return string.Join(',',ids);
+        }
+        catch(Exception e){log.Warning(e,"无法读取主背包装备。");return "";}
+    }
+
+    private string ReadExchangeDefaults(string input,bool general)
+    {
+        try
+        {
+            if(!framework.IsInFrameworkUpdateThread || !IpcReady)return "";
+            bool Available(uint id)
+            {
+                if(player.GrandCompany.ValueNullable is not {} company || company.RowId is <1 or >3)return false;
+                var rank=player.GetGrandCompanyRank(company);
+                return rank>0 && FindCompanyOffer(id,(byte)company.RowId,rank).Id==id;
+            }
+            return general ? DutySettingsIpc.CompanyDefaults(input,CurrentCompanyProfile,Available)
+                           : DutySettingsIpc.ExchangeDefaults(input,CompanyAccess,Available);
+        }
+        catch(InvalidOperationException){return "";}
+        catch(Exception e){log.Warning(e,"无法核实军票商品设置。");return "";}
+    }
 
     private bool OpenStockPage(uint? item)
     {

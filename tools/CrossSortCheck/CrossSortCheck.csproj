@@ -8,8 +8,10 @@
     <OutputType>Exe</OutputType>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="TinyPinyin" Version="1.1.0" />
     <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
     <Reference Include="Lumina" HintPath="$(Lib)\Lumina.dll"/>
+    <Reference Include="FFXIVClientStructs" HintPath="$(Lib)\FFXIVClientStructs.dll"/>
     <Reference Include="Newtonsoft.Json" HintPath="$(Lib)\Newtonsoft.Json.dll"/>
     <Reference Include="Lumina.Excel" HintPath="$(Lib)\Lumina.Excel.dll"/>
     <Reference Include="CommunityToolkit.HighPerformance" HintPath="$(Lib)\CommunityToolkit.HighPerformance.dll"/>
@@ -24,6 +26,9 @@
     <Compile Include="../../CrossSort/DresserTransfer.cs" Link="DresserTransfer.cs"/>
     <Compile Include="../../CrossSort/DresserCache.cs" Link="DresserCache.cs"/>
     <Compile Include="../../CrossSort/CollectionIndex.cs" Link="CollectionIndex.cs"/>
+    <Compile Include="../../CrossSort/DutyGearCatalog.g.cs" Link="DutyGearCatalog.g.cs"/>
+    <Compile Include="../../CrossSort/DutyCollection.cs" Link="DutyCollection.cs"/>
+    <Compile Include="../../CrossSort/DutyCollectionIpc.cs" Link="DutyCollectionIpc.cs"/>
     <Compile Include="../../CrossSort/ExchangeCatalog.cs" Link="ExchangeCatalog.cs"/>
     <Compile Include="../../CrossSort/ExchangePlan.cs" Link="ExchangePlan.cs"/>
     <Compile Include="../../CrossSort/ExchangeKits.cs" Link="ExchangeKits.cs"/>
@@ -70,8 +75,15 @@
     <Compile Include="../../CrossSort/RelicWeapons.cs" Link="RelicWeapons.cs"/>
     <Compile Include="../../CrossSort/CompanyExchangeRules.cs" Link="CompanyExchangeRules.cs"/>
     <Compile Include="../../CrossSort/CompanyPermissions.cs" Link="CompanyPermissions.cs"/>
+    <Compile Include="../../CrossSort/CompanyProfile.cs" Link="CompanyProfile.cs"/>
+    <Compile Include="../../CrossSort/CompanySearch.cs" Link="CompanySearch.cs"/>
+    <Compile Include="../../CrossSort/CompanyOfferCatalog.cs" Link="CompanyOfferCatalog.cs"/>
+    <Compile Include="../../CrossSort/DutySettingsIpc.cs" Link="DutySettingsIpc.cs"/>
     <Compile Include="../../CrossSort/LoopAccess.cs" Link="LoopAccess.cs"/>
     <Compile Include="../../CrossSort/LoopRequest.cs" Link="LoopRequest.cs"/>
+    <Compile Include="../../CrossSort/DesynthOptions.cs" Link="DesynthOptions.cs"/>
+    <Compile Include="../../CrossSort/DesynthRecommendation.cs" Link="DesynthRecommendation.cs"/>
+    <Compile Include="../../CrossSort/GearUpgradePlan.cs" Link="GearUpgradePlan.cs"/>
     <Compile Include="../../CrossSort/LoopRestockPlan.cs" Link="LoopRestockPlan.cs"/>
     <Compile Include="../../CrossSort/LoopMateriaRules.cs" Link="LoopMateriaRules.cs"/>
     <Compile Include="../../CrossSort/LoopItemsRules.cs" Link="LoopItemsRules.cs"/>

@@ -141,7 +141,7 @@ public sealed partial class Plugin
         EndPanel();
     }
 
-    private void ExhibitRow(uint id,string prefix,string status,bool highlight)
+    private void ExhibitRow(uint id,string prefix,string status,bool highlight,bool collapsible=false)
     {
         ImGui.PushID((int)id);
         StockIcon(id,"exhibitRow");
@@ -151,7 +151,7 @@ public sealed partial class Plugin
         string title=(prefix==""?"":prefix+"  ")+Name(id);
         var start=ImGui.GetCursorScreenPos();
         if(ImGui.Selectable(FitDepotLabel(title,width-badge-13*Scale)+"###entry",galleryId==id,
-            ImGuiSelectableFlags.None,new Vector2(0,ImGui.GetFrameHeight())))galleryId=id;
+            ImGuiSelectableFlags.None,new Vector2(0,ImGui.GetFrameHeight())))galleryId=collapsible && galleryId==id?0:id;
         if(ImGui.IsItemHovered())ImGui.SetTooltip($"{title}   #{id}\n右键加入自定义分组");
         ItemGroupPopup(id,"gallery");
         ImGui.GetWindowDrawList().AddText(new(right-badge-3*Scale,start.Y),ImGui.GetColorU32(highlight?Aqua:Rgb(colors.Muted)),status);

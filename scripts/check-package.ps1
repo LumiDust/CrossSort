@@ -17,8 +17,11 @@ $hash = (Get-FileHash $archivePath -Algorithm SHA256).Hash
 if ((Get-Content "$Package/SHA256SUMS.txt" -Raw).Trim() -ne "$hash  latest.zip") { throw 'ZIP hash mismatch' }
 $archive = [IO.Compression.ZipFile]::OpenRead($archivePath)
 try {
-    if (($archive.Entries.FullName | Sort-Object) -join ',' -cne 'CrossSort.dll,CrossSort.json') {
+    if (($archive.Entries.FullName | Sort-Object) -join ',' -cne 'CrossSort.dll,CrossSort.json,TinyPinyin.dll,TinyPinyin.LICENSE.txt') {
         throw 'Unexpected package contents'
+    }
+    if (!$archive.GetEntry('TinyPinyin.dll').Length -or !$archive.GetEntry('TinyPinyin.LICENSE.txt').Length) {
+        throw 'Missing TinyPinyin runtime or license'
     }
     $reader = [IO.StreamReader]::new($archive.GetEntry('CrossSort.json').Open())
     try { $local = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }

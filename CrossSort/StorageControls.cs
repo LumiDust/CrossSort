@@ -150,6 +150,27 @@ public sealed partial class Plugin
     }
     private bool InClassic=>section==SettingsPage && preferenceTab==5 && classicView;
 
+    private void PreferenceRow(string name,string detail,Action control)
+    {
+        ImGui.PushID(name);
+        float w=ImGui.GetContentRegionAvail().X;
+        var layout=WorkspaceLayout.Preference(w/Scale);
+        float left=ImGui.GetCursorPosX();
+        ImGui.BeginGroup();
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextColored(Gold,name);
+        ImGui.PushTextWrapPos(left+layout.Label*Scale);
+        ImGui.TextDisabled(detail);
+        ImGui.PopTextWrapPos();
+        ImGui.EndGroup();
+        if(!layout.Stacked)ImGui.SameLine(left+w-layout.Control*Scale);
+        ImGui.BeginGroup();
+        control();
+        ImGui.EndGroup();
+        ImGui.Spacing();ImGui.Separator();ImGui.Spacing();
+        ImGui.PopID();
+    }
+
     private void DefaultsPage()
     {
         for(int i=0;i<PreferenceTabs.Length;i++)
@@ -163,26 +184,7 @@ public sealed partial class Plugin
         }
         ImGui.Separator();
         ImGui.Spacing();
-        void Row(string name,string detail,Action control)
-        {
-            ImGui.PushID(name);
-            float w=ImGui.GetContentRegionAvail().X;
-            var layout=WorkspaceLayout.Preference(w/Scale);
-            float left=ImGui.GetCursorPosX();
-            ImGui.BeginGroup();
-            ImGui.AlignTextToFramePadding();
-            ImGui.TextColored(Gold,name);
-            ImGui.PushTextWrapPos(left+layout.Label*Scale);
-            ImGui.TextDisabled(detail);
-            ImGui.PopTextWrapPos();
-            ImGui.EndGroup();
-            if(!layout.Stacked)ImGui.SameLine(left+w-layout.Control*Scale);
-            ImGui.BeginGroup();
-            control();
-            ImGui.EndGroup();
-            ImGui.Spacing();ImGui.Separator();ImGui.Spacing();
-            ImGui.PopID();
-        }
+        void Row(string name,string detail,Action control)=>PreferenceRow(name,detail,control);
         void Toggle(string name,string detail,bool value,Action<bool> set)
         {
             Row(name,detail,()=>

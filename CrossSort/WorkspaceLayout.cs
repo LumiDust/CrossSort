@@ -127,6 +127,9 @@ internal static class WorkspaceLayout
         return (true,width,top,Math.Max(240,height-top-6));
     }
 
+    internal static (bool Stacked,float Width,float Height,float Detail) Company(float width,float height)=>
+        Split(width,height,430,840,385,0.54f);
+
     internal static bool SideBySideRules(float width)=>width>=1060;
     internal static bool StackInspector(float width)=>width<713;
     internal static float Sidebar(float width)=>width<895?113:132;
@@ -154,5 +157,5 @@ internal static class WorkspaceLayout
             $"{page} · 第 {slot%35+1} 格":$"{page} {slot%35+1} 格";
     }
 
-    internal static float NavigationRow(float height)=>Math.Clamp((height-135)/10,26,36);
+    internal static float NavigationRow(float height)=>Math.Clamp((height-135)/11,26,36);
 }

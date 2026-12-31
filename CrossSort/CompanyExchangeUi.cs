@@ -47,7 +47,7 @@ public sealed partial class Plugin
             if(found!=-1 || values[n+50].Type!=AtkValueType.UInt || values[n+50].UInt!=offer.Price ||
                values[n+150].Type!=AtkValueType.UInt || values[n+150].UInt!=offer.Icon ||
                values[n+250].Type!=AtkValueType.Bool ||
-               values[n+400].Type!=AtkValueType.UInt || values[n+400].UInt!=offer.Rank ||
+               values[n+400].Type!=AtkValueType.UInt || !CompanyExchangeRules.MatchesRank(values[n+400].UInt,offer.Rank) ||
                values[n+450].Type!=AtkValueType.Bool || values[n+450].Bool!=(offer.Id==CompanyExchangeRules.Venture))
                 throw new InvalidOperationException("商品、军衔、价格或兑换方式与国服数据不符。");
             found=i;
@@ -137,8 +137,24 @@ public sealed partial class Plugin
         if(balance!=run.Before)return "failed:确认前军票或库存发生变化，已停止。";
         if(run.Step==CompanyStep.Choose)
         {
-            if(!CompanyTab(shop,(uint)(37+offer.Tier)) || !CompanyTab(shop,(uint)(44+offer.Tab)))
+            // 国服切页后 RadioButton.IsSelected 可能仍为 false。按实际军衔页和商品列判断，
+            // 未出现目标时才请求切页，真正提交前仍须通过 CompanyRow 全部字段校验。
+            var values=shop->AtkValuesSpan;
+            if(shop->AtkValues==null || values.Length<3 || values[2].Type!=AtkValueType.UInt ||
+               values[1].Type!=AtkValueType.UInt || values[1].UInt>50 || values.Length<317+values[1].UInt)
+                return "failed:军票商店分页数据不完整。";
+            if(values[2].UInt!=offer.Tier)
             {
+                CompanyTab(shop,(uint)(37+offer.Tier));
+                run.Next=now+500;
+                return "running";
+            }
+            bool present=false;
+            for(int i=0;i<values[1].UInt;i++)
+                if(values[317+i].Type==AtkValueType.UInt && values[317+i].UInt==offer.Id)present=true;
+            if(!present)
+            {
+                CompanyTab(shop,(uint)(44+offer.Tab));
                 run.Next=now+500;
                 return "running";
             }

@@ -14,7 +14,9 @@ namespace CrossSort;
 public sealed partial class Plugin
 {
     private enum CompanyStep { Open,Choose,SetAmount,SubmitAmount,Confirm,Verify,Close }
-    private sealed record CompanyOffer(uint Id,string Name,uint Icon,int Price,int Rank,int Tier,int Tab,int StackSize,bool Unique);
+    private (ulong Owner,byte Company,int Rank) companyOffersKey;
+    private CompanyOffer[] companyOffers=[];
+    private string companyOffersPayload="";
     private sealed class CompanyPurchase(ulong owner,byte company,CompanyOffer offer,int keep,int limit,CompanyBalance before,int quantity)
     {
         internal readonly ulong Owner=owner;
@@ -69,30 +71,32 @@ public sealed partial class Plugin
         return "";
     }
 
-    private CompanyOffer FindCompanyOffer(uint itemId,byte gc,int rank)
+    private CompanyOffer[] ReadCompanyOffers(byte gc,int rank,uint? requested=null)=>
+        CompanyOfferCatalog.Read(data.GetExcelSheet<GCScripShopCategory>(),data.GetSubrowExcelSheet<GCScripShopItem>(),
+            gc,rank,requested);
+
+    private CompanyOffer FindCompanyOffer(uint itemId,byte gc,int rank)=>
+        ReadCompanyOffers(gc,rank,itemId).SingleOrDefault()??
+            throw new InvalidOperationException("当前阵营军票商店未找到指定物品。");
+
+    private IReadOnlyList<CompanyOffer> CurrentCompanyOffers()
     {
-        CompanyOffer? result=null;
-        var stock=data.GetSubrowExcelSheet<GCScripShopItem>();
-        foreach(var group in data.GetExcelSheet<GCScripShopCategory>())
+        try
         {
-            if(group.GrandCompany.RowId!=gc)continue;
-            foreach(var row in stock.GetRow(group.RowId))
+            if(!IpcReady || player.GrandCompany.ValueNullable is not {} company || company.RowId is <1 or >3)return [];
+            int rank=player.GetGrandCompanyRank(company);
+            if(rank is <1 or >18)return [];
+            var key=(character,(byte)company.RowId,rank);
+            if(companyOffersKey!=key)
             {
-                if(row.Item.RowId!=itemId)continue;
-                if(result!=null || row.Item.ValueNullable is not {} item || item.Name.IsEmpty || item.StackSize==0 ||
-                   row.CostGCSeals is 0 or >100000 || row.RequiredGrandCompanyRank.RowId==0 ||
-                   group.Tier is <1 or >3 || group.SubCategory is <1 or >4)
-                    throw new InvalidOperationException("无法唯一核实军票兑换商品或价格。");
-                if(row.RequiredGrandCompanyRank.RowId>rank)throw new InvalidOperationException("军衔不足。");
-                // 装备可能进入兵装库，无法用背包增量核销。
-                if(item.EquipSlotCategory.RowId!=0 || item.IsCollectable)
-                    throw new InvalidOperationException("军票自动兑换仅支持背包普通物品和探险币。");
-                int tab=group.SubCategory switch{1=>2,2=>0,3=>1,_=>3};
-                result=new(itemId,item.Name.ToString(),item.Icon,(int)row.CostGCSeals,(int)row.RequiredGrandCompanyRank.RowId,
-                    group.Tier-1,tab,checked((int)item.StackSize),item.IsUnique);
+                var offers=ReadCompanyOffers((byte)company.RowId,rank);
+                companyOffersPayload=CompanyOfferCatalog.Encode(offers);
+                companyOffers=offers;
+                companyOffersKey=key;
             }
+            return companyOffers;
         }
-        return result??throw new InvalidOperationException("当前阵营军票商店未找到指定物品。");
+        catch(Exception e){log.Warning(e,"无法读取军票商品目录。");return [];}
     }
 
     private unsafe CompanyBalance ReadCompanyBalance(byte company,CompanyOffer offer,out int room)

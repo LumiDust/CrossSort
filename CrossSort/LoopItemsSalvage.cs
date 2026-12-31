@@ -10,10 +10,10 @@ namespace CrossSort;
 
 public sealed partial class Plugin
 {
-    private static unsafe int DesynthRow(AgentSalvage* agent,AddonSalvageItemSelector* menu,LoopItemSlot target)
+    private static unsafe int DesynthRow(AgentSalvage* agent,AddonSalvageItemSelector* menu,LoopItemRun run)
     {
-        const AgentSalvage.SalvageItemCategory bag=AgentSalvage.SalvageItemCategory.InventoryEquipment;
-        if(agent->SelectedCategory!=bag || menu->SelectedCategory!=bag || agent->ItemList==null ||
+        var target=run.Selected;
+        if(agent->SelectedCategory!=run.Category || menu->SelectedCategory!=run.Category || agent->ItemList==null ||
            agent->ItemCount is 0 or >140 || menu->ItemCount!=agent->ItemCount)return -1;
         var state=PlayerState.Instance();
         int found=-1;
@@ -29,7 +29,7 @@ public sealed partial class Plugin
         return found;
     }
 
-    private unsafe string LoopDesynth(InventoryManager* inv,LoopItemRun run,long now)
+    private unsafe string LoopDesynth(InventoryManager* inv,LoopItemRun run,LoopAccess access,long now)
     {
         var agent=AgentSalvage.Instance();
         if(agent==null)return "failed:分解接口不可用。";
@@ -51,20 +51,46 @@ public sealed partial class Plugin
             return "failed:分解列表已关闭或替换。";
         if(run.Step is LoopItemStep.Prepare or LoopItemStep.Selector)
         {
-            agent->SelectedCategory=AgentSalvage.SalvageItemCategory.InventoryEquipment;
+            agent->SelectedCategory=run.Category;
             agent->ItemListRefresh(false);
             run.Enter(LoopItemStep.Select,now);
             return "running";
         }
-        if(!ActionIdle() || CofferInventoryBusy() || BlockingReason()!="" || InventoryConflict()!="" ||
-           inv->GetEmptySlotsInBag()<3 || SelectLoopItem(inv,run)!=run.Selected)
+        if(!ActionIdle() || CofferInventoryBusy() || BlockingReason()!="" || InventoryConflict()!="")
             return "failed:分解前角色、物品、物理槽位或保护规则已变化。";
-        var row=DesynthRow(agent,menu,run.Selected);
+        if(run.Options is {} options)
+        {
+            if(!menu->IsReady || agent->SelectedCategory!=run.Category || menu->SelectedCategory!=run.Category ||
+               agent->ItemCount!=menu->ItemCount || agent->ItemCount>140)
+                return run.Step==LoopItemStep.Select?"running":"failed:分解分类或列表已切换。";
+            var selectedItem=ReadDesynthTarget(inv,agent,run,access);
+            if((nint)Ready("SalvageItemSelector")!=run.Menu || menu->Id!=run.MenuId ||
+               agent->GetAddonId()!=menu->Id || agent->ItemCount!=menu->ItemCount)
+                return "failed:分解列表已被替换。";
+            if(run.Step==LoopItemStep.Select)
+            {
+                if(selectedItem.Id==0)
+                {
+                    if(options.Next((int)run.Category) is not {} next)return CloseLoopSelector(run,now);
+                    run.Category=next;
+                    run.Enter(LoopItemStep.Prepare,now);
+                    return "running";
+                }
+                run.Selected=selectedItem;
+                run.Before=LoopItemCounts(inv);
+            }
+            else if(selectedItem!=run.Selected)return "failed:分解目标、来源或保护规则已变化，未确认。";
+        }
+        else if(SelectLoopItem(inv,run)!=run.Selected)return "failed:分解目标或保护规则已变化，未确认。";
+        if(inv->GetEmptySlotsInBag()<3)return "failed:分解需预留三格。";
+        var row=DesynthRow(agent,menu,run);
         if(run.Step==LoopItemStep.Select)
         {
             if(row<0)return "running";
             run.Row=row;
             run.WarningDialog=0;
+            run.SentQuality=false;
+            run.Dialog=0;
             run.Enter(LoopItemStep.Confirm,now);
             AtkValue* args=stackalloc AtkValue[2];
             args[0]=default;args[1]=default;
@@ -81,12 +107,16 @@ public sealed partial class Plugin
         if(run.Step!=LoopItemStep.Confirm || run.Row!=row ||
            selected->ItemId!=run.Id || (int)selected->Container!=run.Selected.Bag || selected->Slot!=run.Selected.Slot ||
            selected->Quantity!=1 || selected->Flags!=0 || selected->IsSymbolic ||
-           run.WarningDialog!=0 && run.WarningDialog!=dialog->Id ||
+           run.Dialog!=0 && (run.Dialog!=(nint)dialog || run.DialogId!=dialog->Id) ||
            name==null || name->GetText().Value==null ||
            MemoryHelper.ReadSeStringNullTerminated((nint)name->GetText().Value).TextValue!=Name(run.Id) ||
            button==null || button->OwnerNode==null || button->OwnerNode->NodeId!=25)
             return "failed:分解确认窗口、物品或单件模式不符，未确认。";
+        run.Dialog=(nint)dialog;
+        run.DialogId=dialog->Id;
         AtkComponentNode* warning=null;
+        bool foundQuality=false;
+        var quality=run.Options?.Quality(false,false,false,false,run.SentQuality)??DesynthQuality.Ready;
         foreach(ref readonly var option in dialog->Checkboxes)
         {
             var box=option.Checkbox;
@@ -102,14 +132,32 @@ public sealed partial class Plugin
                 if(Info(run.Id).Rarity is not (2 or 3) || box->ButtonTextNode==null ||
                    box->ButtonTextNode->GetText().Value==null ||
                    MemoryHelper.ReadSeStringNullTerminated((nint)box->ButtonTextNode->GetText().Value).TextValue!="分解珍稀及独占道具")
-                    return "failed:出现未授权的分解警告。";
+                    return "failed:游戏提示分解风险，已停止。";
                 if(!option.IsCheckedCached || !box->IsChecked)
                 {
                     if(!box->IsEnabled || warning!=null || run.WarningDialog!=0)return "failed:未能核实单件掉落提示。";
                     warning=box->OwnerNode;
                 }
             }
-            else if(option.Type!=SalvageDialogCheckboxType.GuaranteeNQ)return "failed:未知的分解选项。";
+            else if(option.Type==SalvageDialogCheckboxType.GuaranteeNQ)
+            {
+                if(run.Options==null)continue;
+                if(foundQuality)return "failed:分解产物品质选项重复。";
+                foundQuality=true;
+                quality=run.Options.Quality(true,box->IsEnabled,option.IsCheckedCached,box->IsChecked,run.SentQuality);
+            }
+            else return "failed:未知的分解选项。";
+        }
+        if(quality==DesynthQuality.Wait)return "running";
+        if(quality==DesynthQuality.Stop)return "failed:无法核实分解产物品质，未确认分解。";
+        if(quality==DesynthQuality.Change)
+        {
+            run.SentQuality=true;
+            AtkValue* args=stackalloc AtkValue[2];
+            args[0]=default;args[1]=default;
+            args[0].SetInt(15);args[1].SetBool(run.Options!.GuaranteeNq);
+            dialog->FireCallback(2,args,true);
+            return "running";
         }
         if(warning!=null)
         {
@@ -171,6 +219,8 @@ public sealed partial class Plugin
             {
                 if(entry.ItemId==0 || entry.Quantity==0)continue;
                 if(entry.Quantity<0 || entry.ItemId>=2000000)return "failed:分解产物数量或编号异常。";
+                if(run.Options is {GuaranteeNq:true} && entry.ItemId>=1000000)
+                    return "failed:分解产物品质与设置不符，已停止后续操作。";
                 uint id=entry.ItemId%1000000;
                 drops[id]=checked(drops.GetValueOrDefault(id)+entry.Quantity);
             }
@@ -179,7 +229,7 @@ public sealed partial class Plugin
         run.Completed++;
         run.Enter(LoopItemStep.Settling,now);
         if(!run.Open)result->Close(true);
-        log.Information($"CrossSort 循环已核实{(run.Open?"开箱":"分解")} #{run.Id} · {run.Completed}/{run.Limit}");
+        log.Information($"CrossSort 循环已核实{(run.Open?"开箱":"分解")} #{run.Id} · {run.Completed}/{(run.Limit==0?"全部":run.Limit.ToString())}");
         return "running";
     }
 }

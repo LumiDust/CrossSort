@@ -10,7 +10,7 @@ namespace CrossSort;
 
 public sealed partial class Plugin
 {
-    private enum DeliveryStep { Menu,List,Scan,Reward,Verify,Close,Leave }
+    private enum DeliveryStep { Menu,List,Scan,Reward,Verify,Reopen,Close,Leave }
     private sealed record DeliveryItem(int Row,uint Id,InventoryType Page,int Slot,int Reward,int Seals,int Free,string Name);
     private sealed class DeliveryRun
     {
@@ -27,8 +27,10 @@ public sealed partial class Plugin
     }
     private DeliveryRun? companyDelivery;
 
-    private unsafe DeliveryItem? DeliveryCandidate(AddonGrandCompanySupplyList* list,CompanyPermissions access,byte gc)
+    private unsafe DeliveryItem? DeliveryCandidate(AddonGrandCompanySupplyList* list,DeliveryRules access,byte gc,
+        out bool capacityBlocked)
     {
+        capacityBlocked=false;
         var agent=AgentGrandCompanySupply.Instance();
         var inv=InventoryManager.Instance();
         if(inv==null || agent==null || !agent->IsAgentActive() || agent->ItemArray==null ||
@@ -39,6 +41,8 @@ public sealed partial class Plugin
         if(rows<0 || rows>140 || rows>agent->NumItems)throw new InvalidOperationException("筹备列表长度异常。");
         int balance=checked((int)inv->GetCompanySeals(gc)),cap=checked((int)inv->GetMaxCompanySeals(gc));
         int free=checked((int)inv->GetEmptySlotsInBag());
+        if(!access.RequireWhitelist && (!access.Valid || free is <0 or >140 || cap is <=0 or >100000 || balance>=cap))
+            throw new InvalidOperationException("无法核实装备限制、背包或军票容量。");
         var registered=RegisteredGear();
         int row=0;
         DeliveryItem? candidate=null;
@@ -50,18 +54,34 @@ public sealed partial class Plugin
             ref var entry=ref agent->ItemArraySpan[index];
             if(index<11 || entry.ItemLocation!=1)continue;
             int visibleRow=row++;
-            if(candidate!=null || !access.DeliveryIds.Contains(entry.ItemId) || entry.IsHighQuality ||
+            if(!access.RequireWhitelist && (entry.ItemId is 0 or >999999 || entry.Slot>=35 || (uint)entry.Inventory>3))
+                throw new InvalidOperationException("筹备列表装备或格位无效。");
+            if(candidate!=null || !access.Listed(entry.ItemId) || entry.IsHighQuality ||
                entry.IsArmouryGearsetItem || entry.Slot>=35 || (uint)entry.Inventory>3)continue;
             var item=data.GetExcelSheet<Item>().GetRowOrDefault(entry.ItemId);
-            if(item is not {} info || info.Name.IsEmpty || info.EquipSlotCategory.RowId==0 ||
+            if(item is not {} info || info.Name.IsEmpty)
+            {
+                if(access.RequireWhitelist)continue;
+                throw new InvalidOperationException("无法读取筹备装备数据。");
+            }
+            if(info.EquipSlotCategory.RowId==0 || !access.Target(entry.ItemId,info.LevelItem.RowId) ||
                RelicWeapons.Identify(info,info.Name.ToString())!=0)continue;
             InventoryItem* slot;
             try{slot=SingleGear(entry.ItemId,true);}
-            catch(InvalidOperationException){continue;} // 包含重复件、已穿戴、染色、投影、镶嵌或受保护装备。
-            if(slot==null || slot->ItemId!=entry.ItemId || slot->Container!=entry.Inventory || slot->Slot!=entry.Slot)continue;
-            if(!CompanyTask.CanDeliver(access,entry.ItemId,(int)entry.Inventory,entry.Slot,slot->Quantity,
+            catch(InvalidOperationException e) when(access.RequireWhitelist || e is ProtectedGearException){continue;}
+            if(slot==null || slot->ItemId!=entry.ItemId || slot->Container!=entry.Inventory || slot->Slot!=entry.Slot)
+            {
+                if(access.RequireWhitelist)continue;
+                throw new InvalidOperationException("筹备装备和背包格位不一致。");
+            }
+            if(!CompanyTask.Eligible(access,entry.ItemId,info.LevelItem.RowId,(int)entry.Inventory,entry.Slot,slot->Quantity,
                ReservedGear(entry.ItemId) || ArmoryLayout.Registered(entry.ItemId,registered),
-               slot->Flags!=0 || slot->SpiritbondOrCollectability!=0,entry.SealReward,balance,cap))continue;
+               slot->Flags!=0 || slot->SpiritbondOrCollectability!=0))continue;
+            if(!CompanyTask.RewardFits(entry.SealReward,balance,cap))
+            {
+                capacityBlocked=true;
+                continue;
+            }
             candidate=new(visibleRow,entry.ItemId,entry.Inventory,entry.Slot,entry.SealReward,balance,free,info.Name.ToString());
         }
         if(rows!=row)throw new InvalidOperationException("背包和筹备列表不一致，未交装。");
@@ -80,8 +100,31 @@ public sealed partial class Plugin
         return false;
     }
 
-    private unsafe string TickCompanyDelivery(CompanyTask task,CompanyPermissions access)
+    private unsafe bool VerifyDeliveryReward(AddonGrandCompanySupplyReward* dialog,DeliveryItem selected,
+        DeliveryRules access,byte gc)
     {
+        var values=dialog->AtkValuesSpan;
+        var inv=InventoryManager.Instance();
+        if(inv==null || dialog->AtkValues==null || values.Length<12 || values[9].Type!=AtkValueType.UInt ||
+           values[11].Type!=AtkValueType.Bool || values[11].Bool || !DeliveryMatches(dialog,selected.Name))
+            return false;
+        var info=data.GetExcelSheet<Item>().GetRowOrDefault(selected.Id);
+        if(info is not {} row || row.Name.ToString()!=selected.Name || row.EquipSlotCategory.RowId==0 ||
+           RelicWeapons.Identify(row,selected.Name)!=0)return false;
+        var slot=SingleGear(selected.Id,true);
+        int seals=checked((int)inv->GetCompanySeals(gc));
+        return slot!=null && CompanyTask.SameDelivery(selected.Id,(int)selected.Page,selected.Slot,
+            selected.Seals,selected.Free,selected.Reward,slot->ItemId,(int)slot->Container,slot->Slot,
+            seals,checked((int)inv->GetEmptySlotsInBag()),values[9].UInt) &&
+            CompanyTask.CanDeliver(access,selected.Id,row.LevelItem.RowId,(int)slot->Container,slot->Slot,slot->Quantity,
+                ReservedGear(selected.Id) || ArmoryLayout.Registered(selected.Id,RegisteredGear()),
+                slot->Flags!=0 || slot->SpiritbondOrCollectability!=0,selected.Reward,seals,
+                checked((int)inv->GetMaxCompanySeals(gc)));
+    }
+
+    private unsafe string TickCompanyDelivery(CompanyTask task,CompanyPermissions? legacy)
+    {
+        var access=task.Delivery(legacy);
         const string supply="GrandCompanySupplyList",reward="GrandCompanySupplyReward",menu="SelectString";
         var state=PlayerState.Instance();
         var inv=InventoryManager.Instance();
@@ -133,14 +176,29 @@ public sealed partial class Plugin
             return "running";
         }
         if(run.Step==DeliveryStep.Leave)return !Visible(menu) && BlockingReason()=="" && ActionIdle()?"succeeded":"running";
-        if(list==null || list->Id!=run.Window)return "failed:筹备窗口已切换。";
+        // 国服交纳后会重建列表并分配新 ID。先核实到账，再重新绑定，不能复用上一行。
+        if(run.Step==DeliveryStep.Reopen)
+        {
+            if(list==null || !CompanyTask.CanResumeDelivery(run.Count,(int)list->SelectedTab,
+                (int)list->SelectedFilter,Visible(reward)))return "running";
+            run.Window=list->Id;
+            run.Wait(DeliveryStep.Scan);
+            return "running";
+        }
+        if(run.Step!=DeliveryStep.Verify && list!=null && list->Id!=run.Window)
+            return "failed:筹备窗口已切换。";
         if(run.Step==DeliveryStep.Scan)
         {
+            if(list==null)return "running";
             if(list->SelectedTab!=2)return "running";
             if(Visible(reward))return "failed:出现非本次选择的筹备窗口。";
-            if(inv->GetEmptySlotsInBag()>=task.Slots || DeliveryCandidate(list,access,task.Company) is not {} next)
+            bool scan=task.NeedsDelivery(legacy,run.Count,checked((int)inv->GetEmptySlotsInBag()));
+            bool capacityBlocked=false;
+            if(!scan || DeliveryCandidate(list,access,task.Company,out capacityBlocked) is not {} next)
             {
-                if(run.Count==0)return "failed:没有可安全交纳的白名单装备，或军票剩余容量不足。";
+                if(!task.CanFinishDelivery(run.Count,scan,capacityBlocked))return task.IsGeneral
+                    ? "failed:请核对背包空格、筹备报酬和军票容量。"
+                    : "failed:没有可交装备。请核对白名单、排除清单、品级和军票容量。";
                 run.Wait(DeliveryStep.Close);
                 SelectEntry(&list->AtkUnitBase,-1);
                 return "running";
@@ -158,8 +216,10 @@ public sealed partial class Plugin
         {
             var dialog=(AddonGrandCompanySupplyReward*)Ready(reward);
             if(dialog==null || dialog->DeliverButton==null || !dialog->DeliverButton->IsEnabled)return "running";
-            if(dialog->DeliverButton->OwnerNode==null || dialog->DeliverButton->OwnerNode->NodeId!=38 ||
-               !DeliveryMatches(dialog,selected.Name) || selected!=DeliveryCandidate(list,access,task.Company))
+            if(!task.NeedsDelivery(legacy,run.Count,checked((int)inv->GetEmptySlotsInBag())) ||
+               dialog->DeliverButton->OwnerNode==null || dialog->DeliverButton->OwnerNode->NodeId!=38 ||
+               !VerifyDeliveryReward(dialog,selected,access,task.Company) ||
+               (list!=null && selected!=DeliveryCandidate(list,access,task.Company,out _)))
                 return "failed:筹备确认页、装备、保护规则或余额不符，未确认交纳。";
             run.Wait(DeliveryStep.Verify);
             CompanyClick(&dialog->AtkUnitBase,dialog->DeliverButton->OwnerNode);
@@ -172,8 +232,9 @@ public sealed partial class Plugin
         if(inv->GetEmptySlotsInBag()!=selected.Free+1 || seals<selected.Seals+selected.Reward ||
            seals>selected.Seals+(selected.Reward*3+1)/2)return "failed:交装后数量或军票变化异常。";
         run.Count++;
+        run.Selected=null;
         log.Information($"CrossSort 已核实交装 {selected.Id} · 收到 {seals-selected.Seals} 军票");
-        run.Wait(DeliveryStep.Scan);
+        run.Wait(DeliveryStep.Reopen);
         return "running";
     }
 }

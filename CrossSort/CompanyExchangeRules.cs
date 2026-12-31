@@ -8,6 +8,9 @@ internal enum CompanySettlement { Pending,Exact,Invalid }
 internal static class CompanyExchangeRules
 {
     internal const uint Venture=21072;
+
+    // 国服商店按 0 起算的军衔索引存储，GCScripShopItem 的军衔行号从 1 开始。
+    internal static bool MatchesRank(uint index,int rank)=>rank is >=1 and <=18 && index==(uint)(rank-1);
     internal static int Quantity(CompanyBalance before,int keep,int limit,int price,int room)
     {
         if(keep<0 || before.Seals<=keep || before.Items<0 || price<=0 || room<=0 || limit is <1 or >99)return 0;

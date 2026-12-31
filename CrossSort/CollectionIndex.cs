@@ -11,6 +11,7 @@ internal sealed class CollectionBook(string directory,ulong owner)
     private readonly HashSet<uint> known=[];
     private string FileName=>Path.Combine(directory,"collections",owner+".json");
     internal bool Dirty {get;private set;}
+    internal ulong Owner=>owner;
     internal int Count=>known.Count;
     internal bool Has(uint id)=>known.Contains(id);
     internal void Record(IEnumerable<uint> ids)

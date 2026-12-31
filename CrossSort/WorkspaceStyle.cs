@@ -70,6 +70,9 @@ public sealed partial class Plugin
                 Line(6,2,2,5);Line(2,5,1,9);Line(1,9,5,9);Line(5,9,5,16);Line(5,16,13,16);
                 Line(13,16,13,9);Line(13,9,17,9);Line(17,9,16,5);Line(16,5,12,2);
                 Line(12,2,9,6);Line(9,6,6,2);break;
+            case CompanyPage:
+                Ring(9,6,5);Ring(9,6,2);Line(6,10,4,17);Line(4,17,9,14);
+                Line(9,14,14,17);Line(14,17,12,10);break;
             case GalleryPage:
                 Line(2,2,9,4);Line(9,4,16,2);Line(16,2,16,14);Line(16,14,9,16);
                 Line(9,16,2,14);Line(2,14,2,2);Line(9,4,9,16);break;

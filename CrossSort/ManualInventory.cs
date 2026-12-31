@@ -60,6 +60,7 @@ public sealed partial class Plugin
         {
             journalBag.Clear();manual.Clear();manualStatus="";ClearSuggestion();
             if(collectionEquipment.Observe(null,null))galleryIndex=null;
+            dutyObservation.Reset();
             nextCollectionPoll=0;
             return;
         }

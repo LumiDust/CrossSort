@@ -7,7 +7,8 @@ namespace CrossSort;
 public sealed partial class Plugin
 {
     private const int ExchangePage=6;
-    private static readonly string[] GalleryTabs=["战斗肝武","零式武器","绝武","生产采集","投影台","收藏柜","兑换筹备"];
+    private const int DutyGalleryPage=7;
+    private static readonly string[] GalleryTabs=["战斗肝武","零式武器","绝武","生产采集","投影台","收藏柜","兑换筹备","副本套装"];
     private int galleryTab,galleryFilter,roomPage;
     private string gallerySearch="",gallerySeries="";
     private bool galleryHistory=true,resetGalleryScroll;
@@ -19,6 +20,7 @@ public sealed partial class Plugin
         ResetExchangeView();
         galleryTab=tab;galleryId=lastGalleryDetail=0;gallerySearch=gallerySeries="";
         galleryFilter=roomPage=0;resetGalleryScroll=true;
+        dutyFocus=0;dutyCategory=dutyGearFilter=0;
     }
     private void OpenGalleryStore(bool cabinet,uint id=0)
     {
@@ -42,6 +44,7 @@ public sealed partial class Plugin
         if(collectionWarning!="")ImGui.TextColored(Amber,collectionWarning);
         if(demo)ImGui.TextDisabled("示例库存 · 不写入角色收藏记录");
         if(galleryTab is 4 or 5){DrawGalleryStore(index,galleryTab==5);return;}
+        if(galleryTab==DutyGalleryPage){DrawDutyGallery(index);return;}
         if(!ReadWeaponCatalog())
         {
             Hint($"正在建立武器图鉴…  已识别 {galleryWeapons.Count:N0} 件");

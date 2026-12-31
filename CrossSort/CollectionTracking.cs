@@ -29,6 +29,8 @@ public sealed partial class Plugin
     private void ResetCollection(bool example)
     {
         SaveCollection();
+        dutyObservation.Reset();
+        dutyRows=null;
         collectionBook=null;collectionWarning="";seenEvents=0;seenRevision=-1;
         lastSeenEvent=null;galleryMatches=null;roomMatches=null;
         seenDresser=null;seenCabinet=null;galleryIndex=null;galleryKey=null;
@@ -78,17 +80,7 @@ public sealed partial class Plugin
             bool read=TryReadCollectionEquipment(out var current);
             if(collectionEquipment.Observe(read?current:null,collectionBook))galleryIndex=null;
             if(read && !collectionEquipment.Ready)nextCollectionPoll=now+250;
-            if(journal is {} j && j.Owner==character && j.Revision!=seenRevision)
-            {
-                RecordGear(j.Latest.Values.SelectMany(s=>s.Items).Where(x=>x.Count>0).Select(x=>x.Id));
-                // The journal occasionally trims its oldest rows.
-                bool contiguous=seenEvents>0 && seenEvents<=j.Events.Count &&
-                    ReferenceEquals(lastSeenEvent,j.Events[seenEvents-1]);
-                RecordGear(j.Events.Skip(contiguous?seenEvents:0)
-                    .Where(e=>e.Before>0 || e.After>0).Select(e=>e.Id));
-                seenEvents=j.Events.Count;seenRevision=j.Revision;lastSeenEvent=j.Events.LastOrDefault();
-            }
-            RecordCabinets();
+            RecordKnownGear();
             if(collectionBook?.Count>known)galleryMatches=null;
             if(now>=nextCollectionSave){nextCollectionSave=now+10000;SaveCollection();}
         }
@@ -98,6 +90,20 @@ public sealed partial class Plugin
             nextCollectionPoll=now+15000;
             log.Warning(ex,"CrossSort 暂缓同步收藏记录");
         }
+    }
+    private void RecordKnownGear()
+    {
+        if(journal is {} j && j.Owner==character && j.Revision!=seenRevision)
+        {
+            RecordGear(j.Latest.Values.SelectMany(s=>s.Items).Where(x=>x.Count>0).Select(x=>x.Id));
+            // The journal occasionally trims its oldest rows.
+            bool contiguous=seenEvents>0 && seenEvents<=j.Events.Count &&
+                ReferenceEquals(lastSeenEvent,j.Events[seenEvents-1]);
+            RecordGear(j.Events.Skip(contiguous?seenEvents:0)
+                .Where(e=>e.Before>0 || e.After>0).Select(e=>e.Id));
+            seenEvents=j.Events.Count;seenRevision=j.Revision;lastSeenEvent=j.Events.LastOrDefault();
+        }
+        RecordCabinets();
     }
     private void RecordCabinets()
     {

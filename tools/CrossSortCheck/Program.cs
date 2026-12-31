@@ -18,9 +18,13 @@ Test(CabinetDurability.Percent(29999)==99 && CabinetDurability.Percent(30000)==1
 ApproachTests.Run(Test);
 CompanyExchangeTests.Run();
 CompanyTaskTests.Run(Test);
+CompanyProfileTests.Run(Test);
+CompanySearchTests.Run(Test);
 LoopMateriaTests.Run();
 LoopItemsTests.Run(Test);
 LoopRequestTests.Run(Test);
+DesynthTests.Run(Test);
+GearUpgradeTests.Run(Test);
 LoopRestockTests.Run(Test);
 PresetTests.Run(Test);
 DistributionTests.Run(Test);
@@ -38,6 +42,9 @@ JournalTests.Run(Test);
 DresserTests.Run(Test);
 DresserTransferTests.Run(Test);
 GalleryTests.Run(Test);
+DutyGearCatalogTests.Run(Test);
+DutyCollectionTests.Run(Test);
+DutyCollectionIpcTests.Run(Test);
 ExchangePlanTests.Run(Test);
 ExchangeKitTests.Run(Test);
 CollectionSpaceTests.Run(Test);
@@ -348,7 +355,11 @@ context.Resolving+=(_,name)=>{
     var path=Path.Combine(host,name.Name+".dll");
     return File.Exists(path)?context.LoadFromAssemblyPath(path):null;
 };
+var pinyin=context.LoadFromAssemblyPath(Path.Combine(folder,"TinyPinyin.dll"));
 var assembly=context.LoadFromAssemblyPath(Path.Combine(folder,"CrossSort.dll"));
+Test(pinyin.GetName().Version==new Version(1,1,0,0) &&
+    assembly.GetReferencedAssemblies().Any(r=>r.FullName==pinyin.FullName),
+    "packaged pinyin library matches the plugin dependency");
 var manifest=JsonDocument.Parse(File.ReadAllText(Path.Combine(folder,"CrossSort.json"))).RootElement;
 Test(manifest.GetProperty("InternalName").GetString()==assembly.GetName().Name &&
 manifest.GetProperty("AssemblyVersion").GetString()==assembly.GetName().Version!.ToString() &&
@@ -371,8 +382,22 @@ context.Unload();
 if(args.Length==1)
 {
     using var sheets=new Lumina.GameData(Path.Combine(args[0],"sqpack"),new Lumina.LuminaOptions{DefaultExcelLanguage=Lumina.Data.Language.ChineseSimplified});
+    CompanyTaskTests.Offers(sheets,Test);
     BellRouteTests.CheckMaps(sheets,Test);
     var items=sheets.GetExcelSheet<Lumina.Excel.Sheets.Item>()!;
+    GearUpgradeTests.Rows(Test,items);
+    DutyGearCatalogTests.Rows(Test,sheets);
+    Test(LoopItemsRules.Housing(items.GetRow(6347)) && !LoopItemsRules.Candidate(items.GetRow(6347),false) &&
+         !LoopItemsRules.Housing(items.GetRow(34815)) && !LoopItemsRules.Housing(items.GetRow(10146)) &&
+         items.Any(x=>x.ItemUICategory.RowId==57 && LoopItemsRules.Housing(x)) &&
+         items.Any(x=>x.ItemUICategory.RowId==76 && LoopItemsRules.Housing(x)),
+         "CN housing desynth distinguishes furnishings and housing exteriors from gear and materials");
+    Test(LoopItemsRules.RestockCandidate(items.GetRow(4552),false) &&
+         !LoopItemsRules.RestockCandidate(items.GetRow(20),false) &&
+         !LoopItemsRules.RestockCandidate(items.GetRow(2),false) &&
+         !LoopItemsRules.RestockCandidate(items.GetRow(21800),true) &&
+         LoopItemsRules.RestockCandidate(items.GetRow(21800),false),
+         "CN inventory restock validates main-bag items, excludes seals and crystals and verifies HQ support");
     var messages=sheets.GetExcelSheet<Lumina.Excel.Sheets.LogMessage>()!;
     var bellError=new BellSession();
     bellError.Start(0,9,129);

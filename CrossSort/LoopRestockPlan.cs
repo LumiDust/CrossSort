@@ -9,9 +9,12 @@ internal sealed class LoopRestockPlan
     private readonly Dictionary<uint,KitAmount> items;
     private readonly Dictionary<uint,(Quality Quality,bool CanRefill)> policy;
     private readonly HashSet<string> excluded;
+    private readonly int reserve;
 
-    internal LoopRestockPlan(SupplyKit kit,Options settings)
+    internal LoopRestockPlan(SupplyKit kit,Options settings,int reserve=0)
     {
+        if(reserve is <0 or >140)throw new InvalidOperationException("补货预留空格必须为 0–140。");
+        this.reserve=reserve;
         if(kit.Id==Guid.Empty || kit.Items.Count==0 || kit.Items.Any(p=>p.Key<=19 ||
             p.Value.Total is <=0 or >999999 || p.Value.Hq<0 || p.Value.Nq<0 ||
             (long)p.Value.Hq+p.Value.Nq>p.Value.Total))
@@ -46,6 +49,8 @@ internal sealed class LoopRestockPlan
         // Do not start a partial trip. Restock also validates the identities
         // of both sides of every move, including temporary stack splits.
         if(warnings.Count>0)throw new InvalidOperationException(warnings[0]);
+        if(path.Count>0 && path.MinimumFree<reserve)
+            throw new InvalidOperationException($"补货期间背包至少需留 {reserve} 格，预计最少只剩 {path.MinimumFree} 格，未开始取货。");
         if(path.Visits.SelectMany(v=>v.Moves).Any(m=>!Allowed(m.Item) || m.Other!=null && !Allowed(m.Other)))
             throw new InvalidOperationException("取货需要移动清单外品质的物品。");
         return path;

@@ -14,6 +14,7 @@ namespace CrossSort;
 public sealed class Config : IPluginConfiguration
 {
     public Dictionary<ulong,CompanyPermissions> CompanyAccess {get;set;}=new();
+    public Dictionary<ulong,CompanyProfile> CompanyProfiles {get;set;}=new();
     public Dictionary<uint,Dictionary<uint,MarketQuote>> MarketPrices {get;set;}=new();
     public AdvisorSettings Advisor {get;set;}=new();
     public int Version { get; set; } = 1;
@@ -96,18 +97,20 @@ public sealed partial class Plugin : IDalamudPlugin
         config.Advisor??=new();
         config.MarketPrices??=new();
         config.CompanyAccess??=new();
+        config.CompanyProfiles??=new();
         commands.AddHandler(Command,new CommandInfo((_,args)=>{
             if(native!=null && !args.Trim().Equals("stop",StringComparison.OrdinalIgnoreCase))return;
             switch(args.Trim().ToLowerInvariant())
             {
-                case "stop": EndLoopTask("用户停止。");EndCompanyTask("用户停止。");StopTasks("用户停止。");break;
+                case "stop": StopManualCompany();EndLoopTask("用户停止。");EndCompanyTask("用户停止。");StopTasks("用户停止。");break;
+                case "company": Open();Navigate(CompanyPage);break;
                 case "duty": companyWindow=true;break;
                 case "scope": if(!Running) OpenScope();break;
                 case "preview": EndTour();Open();section=0;break;
                 case "": OpenWithBell();break;
                 default: Open();break;
             }
-        }){HelpMessage="参数 duty 设置副本维护授权，scope 选范围，stop 停止，preview 只看预览"});
+        }){HelpMessage="参数 company 军团交装与兑换，duty 设置副本维护，scope 选范围，stop 停止，preview 只看预览"});
         this.chat=chat;
         chat.ChatMessage+=OnCofferMessage;
         this.toasts=toasts;
@@ -123,6 +126,7 @@ public sealed partial class Plugin : IDalamudPlugin
         pi.UiBuilder.OpenConfigUi+=OpenDefaults;
         menu.OnMenuOpened+=OnMenu;
         RegisterStockIpc();
+        framework.Update+=PollManualCompany;
         RegisterStockDetail(interop);
     }
 
@@ -133,6 +137,7 @@ public sealed partial class Plugin : IDalamudPlugin
         SaveJournal();
         StopQuotes();marketHttp.Dispose();
         ResetAdvisor();advisorHttp.Dispose();
+        framework.Update-=PollManualCompany;
         UnregisterStockIpc();
         shelfItemReader?.Dispose();
         galleryReader?.Dispose();SaveCollection();
@@ -237,7 +242,9 @@ public sealed partial class Plugin : IDalamudPlugin
     {
         EndLoopTask("角色或模式变更。");
         EndCompanyTask("角色或模式变更。");
+        ResetManualCompany();
         companyWindow=false;
+        requestedDutyTab=null;
         companyEntry=0;
         companyNotice="";
         ResetBridge();

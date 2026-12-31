@@ -8,6 +8,14 @@
 
 [安装与更新](#安装与更新) · [第一次使用](#第一次使用) · [装备与装备箱](#装备与装备箱) · [设置](#设置) · [反馈问题](https://github.com/LumiDust/CrossSort/issues)
 
+## 1.9.0 开发版
+
+- 「装备 → 收藏图鉴 → 副本套装」可按副本或装备名称搜索，按职业组查看已收和缺少的装备。
+- 「装备 → 军团事务」或 `/crosssort company` 可独立交装和兑换军票，按角色保存交装黑名单及限额。装备和军票商品支持汉字、拼音全拼和首字母搜索。
+- 副本插件可查询当前职业在主背包和兵装库中的升级装备，传入自己的分解、补货和军团规则。**升级前请核对副本插件中勾选的动作，跨仓整理不再要求重复授权。**
+
+[完整更新说明](docs/releases/v1.9.0.md) · [插件接口](docs/IPC.md)
+
 ## 1.8.1 修复更新
 
 兵装库续存会重新核对中转装备。组合试算按实际能取到的数量计算缺口，背包整理和清单补货共用品质限制。装备取件补记流水，雇员库存兼容桥只发布已核对的库存与页序。制作、寻路及外部插件切页遇到待确认操作时会让出控制。
@@ -450,6 +458,7 @@ https://raw.githubusercontent.com/LumiDust/CrossSort/main/pluginmaster.json
 ```powershell
 dotnet run --project tools/Catalog -- "$env:FFXIV_GAME" ./design
 node ./tools/Catalog/duty-items.cjs "$env:LUMINA_GENERATED"
+node ./tools/Catalog/duty-gear.cjs
 node ./CrossSort/preset.cjs
 ./scripts/build.ps1 -GameDirectory "$env:FFXIV_GAME"
 ```

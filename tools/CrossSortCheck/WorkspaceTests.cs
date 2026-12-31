@@ -57,8 +57,13 @@ internal static class WorkspaceTests
             test(board==(width<=886?2:4) && (body-7*(board-1))/board>=210,
                 $"UI layout {width} retainer cards");
             float available=height-60;
-            test(WorkspaceLayout.NavigationRow(available)*10+135<=available,
-                $"UI layout {width} all ten navigation rows");
+            test(WorkspaceLayout.NavigationRow(available)*11+135<=available,
+                $"UI layout {width} all eleven navigation rows including company actions");
+            var company=WorkspaceLayout.Company(body,available-100);
+            test(company.Stacked==(width<=886) && (company.Stacked ||
+                company.Width>=430 && body-company.Width-7>=385 &&
+                company.Height==company.Detail && company.Height<=available-100),
+                $"UI layout {width} company search, settings and action bar");
             var gear=WorkspaceLayout.Split(body,available-100,304,525,461,0.39f);
             test(gear.Stacked==(width<=886) && (gear.Stacked?
                 gear.Width==body && gear.Height>=206 && gear.Detail>=240:

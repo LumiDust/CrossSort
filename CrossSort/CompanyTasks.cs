@@ -11,17 +11,22 @@ public sealed partial class Plugin
     private string companyNotice="";
     private CompanyPermissions? CompanyAccess=>config.CompanyAccess.GetValueOrDefault(character);
     private bool CompanySafe=>IpcReady && !InventoryTaskActive && ipcRequest?.Active!=true &&
-        !condition.Any(ConditionFlag.InCombat,ConditionFlag.BoundByDuty,ConditionFlag.BoundByDuty56) &&
-        !gui.GameUiHidden && companyTask!=null && companyTask.Allowed(CompanyAccess,character,player.GrandCompany.RowId) &&
+        !client.IsGPosing && !client.IsPvP && loopTask==null &&
+        !condition.Any(ConditionFlag.InCombat,ConditionFlag.BoundByDuty,ConditionFlag.BoundByDuty56,
+            ConditionFlag.BoundByDuty95,ConditionFlag.Unconscious) &&
+        !gui.GameUiHidden && companyTask!=null && CompanyMatches(companyTask) &&
         client.TerritoryType==CompanyDesk(companyTask.Company).City;
 
-    private unsafe string BeginCompanyTask(string raw,bool submit)
+    private bool CompanyMatches(CompanyTask task)=>
+        task.Allowed(task.IsGeneral?null:CompanyAccess,character,player.GrandCompany.RowId);
+
+    private unsafe string BeginCompanyTask(string raw,bool submit,bool general=false)
     {
         if(IpcBusy)return "failed:CrossSort 忙碌或角色未就绪。";
-        var request=CompanyTask.Parse(raw);
-        if(request==null || companyRequests.Contains(request.Id))return "failed:副本请求无效或已处理。";
-        if(!request.Allowed(CompanyAccess,character,player.GrandCompany.RowId))
-            return "failed:请用 /crosssort duty 核实角色授权、白名单、兑换物品及军票保留值。";
+        var request=general?CompanyTask.ParseGeneral(raw):CompanyTask.Parse(raw);
+        if(request==null || companyRequests.Contains(request.Id))return "failed:军团请求无效或已处理。";
+        if(!CompanyMatches(request))
+            return general?"failed:角色或军团与本次请求不符。":"failed:请用 /crosssort duty 核实当前角色、装备白名单、兑换物品及军票保留值。";
         if(!submit)return "ready";
         var inv=InventoryManager.Instance();
         if(inv==null || (request.Purchase?inv->GetCompanySeals(request.Company)<request.Threshold:
@@ -34,10 +39,10 @@ public sealed partial class Plugin
         return "running";
     }
 
-    private string PollCompanyTask(string id,bool cancel)
+    private string PollCompanyTask(string id,bool cancel,bool general=false)
     {
-        if(!framework.IsInFrameworkUpdateThread || companyTask is not {} task || task.Id!=id)
-            return "failed:副本维护已结束或请求编号无效。";
+        if(!framework.IsInFrameworkUpdateThread || companyTask is not {} task || task.Id!=id || task.IsGeneral!=general)
+            return "failed:军团操作已结束或请求编号无效。";
         string result;
         try
         {
@@ -46,10 +51,13 @@ public sealed partial class Plugin
             else
             {
                 companyDeadline=Environment.TickCount64+5000;
-                var access=CompanyAccess!;
-                result=task.Purchase
-                    ? TickCompanyExchange(task.Product,Math.Max(task.Reserve,access.Reserve),Math.Min(task.Quantity,access.Limit),task.Threshold)
-                    : TickCompanyDelivery(task,access);
+                var access=task.IsGeneral?null:CompanyAccess;
+                if(task.Purchase)
+                {
+                    var terms=task.ExchangeTerms(access);
+                    result=TickCompanyExchange(task.Product,terms.Reserve,terms.Limit,task.Threshold);
+                }
+                else result=TickCompanyDelivery(task,access);
             }
         }
         catch(Exception e)
@@ -57,7 +65,7 @@ public sealed partial class Plugin
             log.Warning(e,"CrossSort 副本维护已停止");
             result="failed:无法核验交互窗口或库存。";
         }
-        if(result!="running")EndCompanyTask(result=="succeeded"?"本次军团维护已完成。":result);
+        if(result!="running")EndCompanyTask(result=="succeeded"?task.CompletionNotice(companyDelivery?.Count??0):result);
         return result;
     }
 

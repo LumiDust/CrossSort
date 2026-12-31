@@ -6,10 +6,10 @@ namespace CrossSort;
 public sealed partial class Plugin
 {
     private bool companyWindow;
-    private bool showCompanyPermissions;
+    private DutySettingsTab? requestedDutyTab;
     private int companyEntry;
 
-    private void PickDeliveryItem(CompanyPermissions access)
+    private void PickDeliveryItem(HashSet<uint> listed,ref int entry,bool skipReserved)
     {
         if(!ImGui.BeginCombo("##companyBag","从主背包选择装备…"))return;
         try
@@ -22,53 +22,41 @@ public sealed partial class Plugin
             {
                 if(slot.IsEmpty || slot.IsHq || slot.IsCollectable)continue;
                 uint id=slot.BaseItemId;
-                if(!seen.Add(id) || access.DeliveryIds.Contains(id) || ReservedGear(id) ||
+                if(!seen.Add(id) || listed.Contains(id) || skipReserved && ReservedGear(id) ||
                    sheet.GetRowOrDefault(id) is not {} row || row.EquipSlotCategory.RowId==0 ||
                    RelicWeapons.Identify(row,row.Name.ToString())!=0)continue;
                 any=true;
-                if(ImGui.Selectable($"{row.Name} · {id}"))companyEntry=(int)id;
+                if(ImGui.Selectable($"{row.Name} · 品级 {row.LevelItem.RowId}##bag{id}"))entry=(int)id;
             }
             if(!any)ImGui.TextDisabled("没有新的候选装备");
         }
         finally{ImGui.EndCombo();}
     }
 
-    private bool PickCompanyProduct(ref int product)
-    {
-        if(!ImGui.BeginCombo("##companyProducts","按本军团商品和单价选择…"))return false;
-        try
-        {
-            var stock=data.GetSubrowExcelSheet<GCScripShopItem>();
-            foreach(var group in data.GetExcelSheet<GCScripShopCategory>())
-            {
-                if(group.GrandCompany.RowId!=player.GrandCompany.RowId)continue;
-                foreach(var row in stock.GetRow(group.RowId))
-                {
-                    if(row.Item.ValueNullable is not {} item || item.Name.IsEmpty || item.EquipSlotCategory.RowId!=0 ||
-                       item.IsCollectable || row.CostGCSeals==0)continue;
-                    if(ImGui.Selectable($"{item.Name} · {row.CostGCSeals} 军票 · ID {item.RowId}",product==item.RowId))
-                    {
-                        product=(int)item.RowId;
-                        return true;
-                    }
-                }
-            }
-        }
-        finally{ImGui.EndCombo();}
-        return false;
-    }
-
     private void DrawCompanyWindow()
     {
         if(!companyWindow)return;
-        ImGui.SetNextWindowSize(new(540*Scale,590*Scale),ImGuiCond.FirstUseEver);
-        bool show=ImGui.Begin("副本维护授权###CrossSortDuty",ref companyWindow);
+        if(requestedDutyTab!=null && (!IpcReady || companyTask!=null || loopTask!=null))requestedDutyTab=null;
+        if(requestedDutyTab!=null)
+        {
+            ImGui.SetNextWindowCollapsed(false,ImGuiCond.Always);
+            ImGui.SetNextWindowFocus();
+        }
+        ImGui.SetNextWindowSize(new(620*Scale,600*Scale),ImGuiCond.FirstUseEver);
+        bool show=ImGui.Begin("副本维护设置###CrossSortDuty",ref companyWindow);
         try
         {
             if(!show)return;
             if(!IpcReady){ImGui.TextUnformatted("请先登录角色并退出演示模式。");return;}
-            ImGui.TextUnformatted($"当前角色 · {objects.LocalPlayer?.Name.TextValue}");
-            ImGui.TextWrapped("仅允许其他插件通过 IPC 发起已勾选的操作。开箱、分解、交装和消费无法撤销。整理预设不会修改授权。");
+            ImGui.TextColored(Gold,$"{objects.LocalPlayer?.Name.TextValue}  ·  副本维护");
+            if(ImGui.SmallButton("打开军团交装与兑换"))
+            {
+                Open();
+                Navigate(CompanyPage);
+                if(section==CompanyPage)companyWindow=false;
+                return;
+            }
+            ImGui.TextWrapped("在副本插件中选择动作和时机。这里按角色自动保存，修改设置不会启动任务。");
             if(companyNotice!="")ImGui.TextWrapped(companyNotice);
             if(loopTask!=null)
             {
@@ -77,79 +65,88 @@ public sealed partial class Plugin
             }
             if(companyTask!=null)
             {
-                if(ImGui.Button("停止副本维护"))EndCompanyTask("手动停止。");
+                if(companyTask.IsGeneral)
+                    ImGui.TextDisabled(companyTask.Id==manualCompanyId
+                        ?"请在「军团事务」页停止手动操作。":"请在发起军团任务的插件中停止。");
+                else if(ImGui.Button("停止副本维护"))EndCompanyTask("手动停止。");
                 return;
             }
             var access=CompanyAccess??new();
             access.DeliveryIds??=[];
             access.Maintenance??=new();
-            if(Button("物品维护",!showCompanyPermissions))showCompanyPermissions=false;
-            Same();
-            if(Button("军团交纳与兑换",showCompanyPermissions))showCompanyPermissions=true;
-            if(!showCompanyPermissions)
+            if(!ImGui.BeginTabBar("##dutyTabs"))return;
+            try
             {
-                if(DrawLoopAccess(access.Maintenance))SaveCompanyAccess(access);
-                return;
+                Tab(DutySettingsTab.Coffer,"开箱",()=>DrawLoopItemAccess(access.Maintenance,true));
+                Tab(DutySettingsTab.Desynth,"分解",()=>DrawLoopItemAccess(access.Maintenance,false));
+                Tab(DutySettingsTab.Materia,"精炼",()=>DrawMateriaSettings(access.Maintenance));
+                Tab(DutySettingsTab.Restock,"雇员补货",()=>DrawRestockSettings(access.Maintenance));
+                Tab(DutySettingsTab.Delivery,"旧版交装",()=>DrawDeliverySettings(access));
+                Tab(DutySettingsTab.Exchange,"旧版兑换",()=>DrawExchangeSettings(access));
             }
-            bool changed=false;
-            ImGui.Separator();
-            bool turn=access.AllowDelivery;
-            if(ImGui.Checkbox("允许交纳下列装备",ref turn)){access.AllowDelivery=turn;changed=true;}
-            ImGui.TextWrapped("仅处理主背包中唯一、未改造且精炼度为零的普通品质装备。跳过套装、兵装库、已识别的古武及整理规则保留品。请先将游戏筹备列表设置为「隐去兵装库中的物品」。");
-            PickDeliveryItem(access);
-            ImGui.SetNextItemWidth(110*Scale);
-            if(ImGui.InputInt("装备 ID",ref companyEntry,0))companyEntry=Math.Clamp(companyEntry,0,999999);
-            if(companyEntry>0 && data.GetExcelSheet<Item>().GetRowOrDefault((uint)companyEntry) is {} row &&
-               row.EquipSlotCategory.RowId!=0 && RelicWeapons.Identify(row,row.Name.ToString())==0)
+            finally{ImGui.EndTabBar();}
+
+            void Tab(DutySettingsTab page,string label,Func<bool> draw)
             {
-                ImGui.SameLine();
-                if(ImGui.Button("添加 "+row.Name.ToString()) && access.DeliveryIds.Add(row.RowId))
-                {access.AllowDelivery=false;changed=true;}
-            }
-            foreach(var id in access.DeliveryIds)
-            {
-                if(ImGui.SmallButton($"移除##company{id}"))
+                bool select=requestedDutyTab==page;
+                if(!ImGui.BeginTabItem(label,select?ImGuiTabItemFlags.SetSelected:ImGuiTabItemFlags.None))return;
+                try
                 {
-                    access.DeliveryIds.Remove(id);
-                    if(access.DeliveryIds.Count==0)access.AllowDelivery=false;
-                    changed=true;
-                    break;
+                    if(select)requestedDutyTab=null;
+                    ImGui.Spacing();
+                    if(draw())SaveCompanyAccess(access);
                 }
-                ImGui.SameLine();
-                ImGui.TextUnformatted($"{Name(id)} · {id}");
+                finally{ImGui.EndTabItem();}
             }
-            ImGui.Separator();
-            bool spend=access.AllowPurchase;
-            if(ImGui.Checkbox("允许用军票兑换指定物品",ref spend)){access.AllowPurchase=spend;changed=true;}
-            ImGui.TextWrapped("支持普通背包物品和探险币。物品必须与 AE 一致。两边取较高的保留值和较低的单笔上限。修改商品或限额后需要重新勾选。");
-            int product=(int)access.Product,reserve=access.Reserve,limit=access.Limit;
-            bool edited=PickCompanyProduct(ref product);
-            ImGui.SetNextItemWidth(110*Scale);
-            edited|=ImGui.InputInt("物品 ID",ref product,0);
-            ImGui.SameLine();
-            if(ImGui.SmallButton("填入探险币")){product=21072;edited=true;}
-            if(product>0)ImGui.TextUnformatted(Name((uint)product));
-            ImGui.SetNextItemWidth(110*Scale);
-            edited|=ImGui.InputInt("保留军票",ref reserve,0);
-            ImGui.SetNextItemWidth(110*Scale);
-            edited|=ImGui.InputInt("每笔最多（1–99）",ref limit,0);
-            if(edited)
-            {
-                access.Product=(uint)Math.Clamp(product,0,999999);
-                access.Reserve=Math.Clamp(reserve,0,99999);
-                access.Limit=Math.Clamp(limit,1,99);
-                access.AllowPurchase=false;
-                changed=true;
-            }
-            if(changed)SaveCompanyAccess(access);
         }
-        finally{ImGui.End();}
+        finally
+        {
+            if(!companyWindow)requestedDutyTab=null;
+            ImGui.End();
+        }
+    }
+
+    private bool DrawExchangeSettings(CompanyPermissions access)
+    {
+        ImGui.TextWrapped("仅兼容旧版副本接口。新版调用使用调用方指定的商品和限额。");
+        if(!ImGui.CollapsingHeader("旧版军票兑换设置"))return false;
+        ImGui.TextColored(Gold,"指定商品");
+        ImGui.TextWrapped("支持普通背包物品和探险币。商品必须与副本插件中的选择一致。军票兑换无法撤销。");
+        int product=(int)access.Product,reserve=access.Reserve,limit=access.Limit;
+        bool edited=DrawCompanyProduct(ref product,legacy:true);
+        ImGui.Separator();
+        ImGui.TextColored(Gold,"交易限制");
+        edited|=DutyNumber("保留军票（0–99999）",ref reserve,0,99999);
+        edited|=DutyNumber("每笔最多（1–99）",ref limit,1,99);
+        ImGui.TextWrapped("交装前后可能各兑换一笔。两边取较高的军票保留量和较低的单笔上限。");
+        if(!edited)return false;
+        access.Product=product is >=0 and <1000000?(uint)product:0;
+        access.Reserve=reserve;
+        access.Limit=limit;
+        return true;
+    }
+
+    private bool DutyNumber(string label,ref int value,int min,int max)
+    {
+        ImGui.SetNextItemWidth(104*Scale);
+        if(!ImGui.InputInt(label,ref value,0))return false;
+        value=Math.Clamp(value,min,max);
+        return true;
+    }
+
+    private bool DutyLevels(ref int min,ref int max)
+    {
+        bool edited=DutyNumber("最低品级",ref min,1,9999);
+        ImGui.SameLine();
+        edited|=DutyNumber("最高品级",ref max,1,9999);
+        if(!LoopAccess.ValidRange(min,max))ImGui.TextColored(Amber,"品级范围无效，当前动作不会执行。");
+        return edited;
     }
 
     private void SaveCompanyAccess(CompanyPermissions access)
     {
         config.CompanyAccess[character]=access;
         pi.SavePluginConfig(config);
-        companyNotice="当前角色的授权已保存。";
+        companyNotice="当前角色的维护设置已保存。";
     }
 }

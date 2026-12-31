@@ -108,7 +108,7 @@ public sealed partial class Plugin
         ImGui.GetWindowDrawList().AddLine(line-new Vector2(3*Scale,0),line+new Vector2(-3*Scale,ImGui.GetContentRegionAvail().Y),ImGui.GetColorU32(Rgb(colors.Edge)));
         ImGui.SetCursorPosX(ImGui.GetCursorPosX()+5*Scale);
         int active=section;
-        bool footer=section!=SettingsPage && section!=3 && section!=ArmoryPage && section!=GalleryPage && !(EquipmentPage && ReviewingGear);
+        bool footer=section!=SettingsPage && section!=3 && section!=ArmoryPage && section!=GalleryPage && section!=CompanyPage && !(EquipmentPage && ReviewingGear);
         float body=footer?Math.Max(100*Scale,ImGui.GetContentRegionAvail().Y-ImGui.GetFrameHeight()-18*Scale):0;
         ImGui.BeginGroup();
         ImGui.PushStyleColor(ImGuiCol.ChildBg,Rgb(colors.Base));
@@ -208,6 +208,7 @@ public sealed partial class Plugin
     private void Workspace()
     {
         if(section==SettingsPage){DefaultsPage();return;}
+        if(section==CompanyPage){DrawCompanyPage();return;}
         if(error!="") {ImGui.TextColored(Amber,error);Same();if(Button("重试")) Open();return;}
         if(!stores.ContainsKey("bag")) {BellBar();ImGui.TextDisabled("登录后读取背包，也可查看四雇员示例。");return;}
         if(tourFailed)

@@ -7,7 +7,7 @@ internal static class LoopItemsTests
         var clean=new LoopItemSlot(26825,1,34,1,0,0,0,false);
         test(clean.Allowed(26825,false,false,false) && !clean.Allowed(26824,false,false,false) &&
              !clean.Allowed(26825,true,false,false) && !clean.Allowed(26825,false,true,false) &&
-             !clean.Allowed(26825,false,false,true),"循环物品只接受授权编号，锁定留存、套装与同款已穿装备");
+             !clean.Allowed(26825,false,false,true),"循环物品仅匹配目标编号，锁定留存、套装与同款已穿装备");
         LoopItemSlot[] invalid=[clean with{Bag=4},clean with{Bag=-1},clean with{Slot=35},clean with{Slot=-1},
                     clean with{Quantity=2},clean with{Modified=true},clean with{Bond=1}];
         test(invalid.All(slot=>!slot.Allowed(clean.Id,false,false,false)),"循环物品拒绝非背包格、越界、堆叠、绑定和改造");

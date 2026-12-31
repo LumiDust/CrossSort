@@ -5,7 +5,7 @@ namespace CrossSort;
 
 public sealed partial class Plugin
 {
-    private const int SpacePage=7,GearPage=8,LevePage=9,CabinetPage=10,SettingsPage=11,ArmoryPage=12,GalleryPage=13;
+    private const int SpacePage=7,GearPage=8,LevePage=9,CabinetPage=10,SettingsPage=11,ArmoryPage=12,GalleryPage=13,CompanyPage=14;
     private bool EquipmentPage=>section is GearPage or LevePage or CabinetPage;
     private bool ReviewingGear=>repairReview!=null || gearPending!=null || cabinetReview!=null || levePreview!=null;
     private bool showWarnings;
@@ -15,6 +15,7 @@ public sealed partial class Plugin
         if(Running || sortDialog)return;
         if(section!=id){ClearDepotSelection();specialDraft=null;routeTrial=null;kitCopy=null;kitPreview=null;tripEditor=null;ResetArmory();}
         if(section==GalleryPage && id!=section){ResetDresserReview();ResetExchangeView();}
+        if(section==CompanyPage && id!=section)StopManualCompany();
         if(section==SettingsPage && id!=section){presetReview=null;presetFiles=null;LeaveAdvisorSettings();}
         if(id!=section && bellSession.Searching)StopBell();
         if(id!=CabinetPage && repairUntil!=0){repairUntil=0;repairNotice="已取消打开修理。";}
@@ -91,6 +92,8 @@ public sealed partial class Plugin
         Group("装备");
         Link(GalleryPage,"收藏图鉴");Link(ArmoryPage,"兵装库");
         Link(GearPage,"装备用途");Link(LevePage,"制作理符",leveChoices.Count);Link(CabinetPage,"收藏柜",cabinetChoices.Count);
+        Link(CompanyPage,"军团事务");
+        if(ImGui.IsItemHovered())ImGui.SetTooltip("军团交装与兑换");
         ImGui.SetCursorPosY(ImGui.GetCursorPosY()+Math.Max(0,ImGui.GetContentRegionAvail().Y-row-9*Scale));
         ImGui.Separator();
         Link(SettingsPage,"设置");

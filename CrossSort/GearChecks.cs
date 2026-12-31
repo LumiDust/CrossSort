@@ -49,6 +49,9 @@ public sealed partial class Plugin
         InventoryType.ArmoryHands,InventoryType.ArmoryLegs,InventoryType.ArmoryFeets,InventoryType.ArmoryEar,
         InventoryType.ArmoryNeck,InventoryType.ArmoryWrist,InventoryType.ArmoryRings,InventoryType.EquippedItems];
 
+    // 交装扫描可跳过已确认受保护的装备，但库存或套装不可读时必须中止。
+    private sealed class ProtectedGearException(string message):InvalidOperationException(message) { }
+
     // Inspect both possible destinations of a coffer. Reject duplicate copies,
     // equipped/registered gear and modified pieces before any hand-in.
     private static unsafe InventoryItem* SingleGear(uint id,bool gear,bool validate=true)
@@ -65,20 +68,21 @@ public sealed partial class Plugin
                 var p=container->GetInventorySlot(i);
                 if(p==null || p->ItemId==0 || p->GetBaseItemId()!=id)continue;
                 if(found!=null || p->Quantity!=1 || page==InventoryType.EquippedItems || p->IsSymbolic)
-                    throw new InvalidOperationException($"物品 #{id} 有重复、已穿戴或数量不符。");
+                    throw new ProtectedGearException($"物品 #{id} 有重复、已穿戴或数量不符。");
                 found=p;
             }
         }
         if(found==null || !validate)return found;
         if((found->Flags & ~InventoryItem.ItemFlags.HighQuality)!=0)
-            throw new InvalidOperationException("物品有特殊标记，已保护。");
+            throw new ProtectedGearException("物品有特殊标记，已保护。");
         if(!gear)return found;
         var sets=RaptureGearsetModule.Instance();
-        if(sets==null || sets->IsItemRegisteredToGearset(found) || found->GetMateriaCount()!=0 ||
+        if(sets==null)throw new InvalidOperationException("无法核对装备套装。");
+        if(sets->IsItemRegisteredToGearset(found) || found->GetMateriaCount()!=0 ||
            found->GetGlamourId()!=0 || found->GetStain(0)!=0 || found->GetStain(1)!=0)
-            throw new InvalidOperationException("装备已登记套装、有魔晶石、投影或染色，已保护。");
+            throw new ProtectedGearException("装备已登记套装、有魔晶石、投影或染色，已保护。");
         if(found->SpiritbondOrCollectability>=10000)
-            throw new InvalidOperationException("装备精炼度已满，请先提取魔晶石。");
+            throw new ProtectedGearException("装备精炼度已满，请先提取魔晶石。");
         return found;
     }
 

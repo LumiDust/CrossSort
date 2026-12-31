@@ -57,9 +57,12 @@ public sealed partial class Plugin
             opened=false;
     }
 
-    private string TickLoopRestock(string kit)
+    private string TickLoopRestock(LoopRequest task)
     {
-        if(LoopSupplyKit(kit) is not {} list)return "failed:请先为当前角色选择有效的物资清单。";
+        var access=task.Access;
+        // 临时清单不会写入角色存档，也不按同名或相同编号回退到保存的清单。
+        var list=task.IsInventory?task.RestockKit:LoopSupplyKit(access.Kit);
+        if(list==null)return "failed:请先选择有效的物资清单。";
         if(condition.Any(ConditionFlag.BoundByDuty,ConditionFlag.BoundByDuty56,ConditionFlag.BoundByDuty95,
             ConditionFlag.InCombat,ConditionFlag.Unconscious) || gui.GameUiHidden || client.IsGPosing || client.IsPvP)
             return "failed:请在副本外、非战斗状态下补货。";
@@ -67,7 +70,7 @@ public sealed partial class Plugin
             return "failed:其他任务正在使用库存。";
         try
         {
-            if(loopPickup is not {} pickup)return BeginLoopPickup(list);
+            if(loopPickup is not {} pickup)return BeginLoopPickup(list,access.RestockFreeSlots);
             if(pickup.Owner!=character || pickup.Zone!=client.TerritoryType || !pickup.Plan.Matches(list,settings))
                 return "failed:角色、区域或清单已改变。";
             if(Environment.TickCount64>=pickup.Deadline)return "failed:雇员补货超时，请核对背包。";
@@ -80,17 +83,18 @@ public sealed partial class Plugin
                 if(!transfer.Done || transfer.Pending!=null || transfer.TotalConfirmed!=transfer.Path.Count)
                     return "failed:未确认全部补货步骤，请核对背包。";
                 var bag=Read(Bag,140);
-                return bag!=null && pickup.Plan.Missing(new("bag","背包",bag,DateTime.Now),settings)==0
-                    ?"succeeded":"failed:背包实读未达到清单要求。";
+                return bag!=null && bag.Count(slot=>slot==null)>=access.RestockFreeSlots &&
+                    pickup.Plan.Missing(new("bag","背包",bag,DateTime.Now),settings)==0
+                    ?"succeeded":"failed:背包实读未达到清单要求或预留空格不足。";
             }
             return StartLoopTransfers(pickup);
         }
         catch(InvalidOperationException e){return "failed:"+e.Message;}
     }
 
-    private string BeginLoopPickup(SupplyKit list)
+    private string BeginLoopPickup(SupplyKit list,int reserve)
     {
-        var plan=new LoopRestockPlan(list,settings);
+        var plan=new LoopRestockPlan(list,settings,reserve);
         var slots=Read(Bag,140);
         if(slots==null || !Ordered("bag"))return "failed:无法核实背包，请稍后重试。";
         if(plan.Missing(new("bag","背包",slots,DateTime.Now),settings)==0)return "succeeded";

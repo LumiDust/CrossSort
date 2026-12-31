@@ -10,8 +10,10 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
     <PackageReference Update="DotNet.ReproducibleBuilds" Version="2.0.5" />
+    <PackageReference Include="TinyPinyin" Version="1.1.0" GeneratePathProperty="true" />
     <Reference Include="0Harmony" HintPath="$(DalamudLibPath)0Harmony.dll" Private="false" />
     <None Include="CrossSort.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(PkgTinyPinyin)/LICENSE" Link="TinyPinyin.LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="CofferHints.csv" LogicalName="CrossSort.CofferHints" />
     <EmbeddedResource Include="preset.bin" LogicalName="CrossSort.preset" />
   </ItemGroup>

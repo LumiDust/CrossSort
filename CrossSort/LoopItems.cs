@@ -10,10 +10,15 @@ namespace CrossSort;
 public sealed partial class Plugin
 {
     private enum LoopItemStep { Prepare,Selector,Select,Confirm,Result,Settling,Closing }
-    private sealed class LoopItemRun(ulong owner,uint zone,uint job,bool open,uint id,int limit)
+    private sealed class LoopItemRun(ulong owner,uint zone,uint job,bool open,uint id,int limit,DesynthOptions? options,
+        bool protectRecommended)
     {
         internal readonly ulong Owner=owner;
-        internal readonly uint Zone=zone,Job=job,Id=id;
+        internal readonly uint Zone=zone,Job=job,Target=id;
+        internal uint Id=>Target!=0?Target:Selected.Id;
+        internal readonly DesynthOptions? Options=options;
+        internal readonly DesynthRecommendation? Recommended=protectRecommended?new():null;
+        internal AgentSalvage.SalvageItemCategory Category=options?.Next(-1)??AgentSalvage.SalvageItemCategory.InventoryEquipment;
         internal readonly bool Open=open;
         internal readonly int Limit=limit;
         internal int Completed;
@@ -23,10 +28,14 @@ public sealed partial class Plugin
         internal ushort MenuId;
         internal int Row;
         internal ushort WarningDialog;
+        internal bool SentQuality;
+        internal ushort DialogId;
+        internal nint Dialog;
         internal LoopItemSlot Selected;
         internal Dictionary<uint,int> Before=[];
         internal void Enter(LoopItemStep step,long now)
         {
+            if(step is LoopItemStep.Prepare or LoopItemStep.Confirm)Recommended?.Reset();
             Step=step;Deadline=now+15000;Next=now+200;
         }
     }
@@ -46,10 +55,10 @@ public sealed partial class Plugin
         if(menu!=null && (nint)menu==run.Menu && menu->Id==run.MenuId)menu->Close(true);
     }
 
-    private bool LoopItemAllowed(bool open,uint itemId)
+    private bool LoopItemAllowed(bool open,uint itemId,bool housing=false)
     {
         if(itemId is 0 or >=1000000 || data.GetExcelSheet<Item>().GetRowOrDefault(itemId) is not {} row ||
-           !LoopItemsRules.Candidate(row,open) || ReservedGear(itemId))return false;
+           !(housing?LoopItemsRules.Housing(row):LoopItemsRules.Candidate(row,open)) || ReservedGear(itemId))return false;
         var info=Info(itemId);
         return info.Icon!=0 && !info.Shop && !info.Ultimate && !info.Glamour &&
             RelicWeapons.Identify(row,info.Name)==0;
@@ -86,7 +95,8 @@ public sealed partial class Plugin
 
     private unsafe LoopItemSlot SelectLoopItem(InventoryManager* inv,LoopItemRun run)
     {
-        if(!LoopItemAllowed(run.Open,run.Id))throw new InvalidOperationException("授权物品不符合装备箱或分解保护规则。");
+        if(run.Recommended?.Protects(run.Id)==true)return default;
+        if(!LoopItemAllowed(run.Open,run.Id))throw new InvalidOperationException("所选物品不符合装备箱或分解保护规则。");
         var sets=RaptureGearsetModule.Instance();
         if(sets==null)throw new InvalidOperationException("无法检查套装。");
         bool registered=ArmoryLayout.Registered(run.Id,RegisteredGear());
@@ -111,12 +121,12 @@ public sealed partial class Plugin
         return default;
     }
 
-    private string TickLoopItems(bool open,uint itemId,int limit)
+    private string TickLoopItems(bool open,LoopAccess access,DesynthOptions? options=null)
     {
         if(loopItemsResult!=null)return loopItemsResult;
         try
         {
-            var result=AdvanceLoopItems(open,itemId,limit);
+            var result=AdvanceLoopItems(open,access,options);
             if(result!="running")loopItemsResult=result;
             return result;
         }
@@ -128,7 +138,7 @@ public sealed partial class Plugin
         }
     }
 
-    private unsafe string AdvanceLoopItems(bool open,uint itemId,int limit)
+    private unsafe string AdvanceLoopItems(bool open,LoopAccess access,DesynthOptions? options)
     {
         if(!framework.IsInFrameworkUpdateThread || !IpcReady || gui.GameUiHidden || client.IsGPosing || client.IsPvP ||
            condition.Any(ConditionFlag.InCombat,ConditionFlag.BoundByDuty,ConditionFlag.BoundByDuty56,
@@ -137,18 +147,29 @@ public sealed partial class Plugin
            typeof(InventoryManager).Assembly.GetName().Version is not {Major:7,Minor:58})
             return "failed:角色、客户端版本或副本状态不允许处理物品。";
         uint job=player.ClassJob.RowId;
-        if(job==0 || itemId==0 || limit is <1 or >99)return "failed:物品编号、职业或处理上限无效。";
+        uint itemId=open?access.CofferId:access.DesynthId;
+        int limit=open?access.CofferLimit:access.DesynthLimit;
+        bool byCategory=!open && options is {Mask:>0};
+        bool protectRecommended=!open && (options?.ProtectRecommended??access.DesynthProtectRecommended);
+        if(job==0 || (itemId==0)!=byCategory || limit<(byCategory?0:1) || limit>99)
+            return "failed:物品编号、职业或处理上限无效。";
+        if(open && !access.CanOpen(job))return "failed:当前职业与指定开箱职业不符，未开箱。";
+        if(!open && !byCategory && (data.GetExcelSheet<Item>().GetRowOrDefault(itemId) is not {} item ||
+            !access.CanDesynth(item.LevelItem.RowId,item.Rarity)))
+            return "failed:指定装备不符合分解的品级或稀有度限制。";
         long now=Environment.TickCount64;
         if(loopItems==null)
         {
             if(Visible("SalvageItemSelector") || Visible("SalvageDialog") || Visible("SalvageResult") ||
                BellOpen() || UnsafeWindow() || BlockingReason()!="")return "failed:请先关闭当前交互窗口。";
-            loopItems=new(player.ContentId,client.TerritoryType,job,open,itemId,limit);
+            loopItems=new(player.ContentId,client.TerritoryType,job,open,itemId,limit,options,protectRecommended);
             loopItems.Enter(LoopItemStep.Prepare,now);
         }
         var run=loopItems;
         if(run.Owner!=player.ContentId || run.Zone!=client.TerritoryType || run.Job!=job ||
-           run.Open!=open || run.Id!=itemId || run.Limit!=limit)return "failed:角色、区域、职业或授权参数发生变化。";
+           run.Open!=open || run.Target!=itemId || run.Limit!=limit || run.Options!=options ||
+           (run.Recommended!=null)!=protectRecommended)
+            return "failed:角色、区域、职业或物品设置发生变化。";
         if(now>=run.Deadline)return $"failed:等待物品操作超时（{run.Step}），请核实库存，未重试。";
         if(now<run.Next)return "running";
         run.Next=now+150;
@@ -167,26 +188,33 @@ public sealed partial class Plugin
                now-Interlocked.Read(ref lastInventoryChange)<600)return "running";
             run.Enter(LoopItemStep.Prepare,now);
         }
-        if(run.Step!=LoopItemStep.Prepare)return LoopDesynth(inv,run,now);
-        if(!ActionIdle() || CofferInventoryBusy() || BlockingReason()!="" || InventoryConflict()!="")return "running";
-        if(run.Completed>=limit || (run.Selected=SelectLoopItem(inv,run)).Id==0)
+        if(run.Step==LoopItemStep.Prepare)
         {
-            if(open || run.Menu==0)return "succeeded";
-            var menu=Ready("SalvageItemSelector");
-            if(menu==null || (nint)menu!=run.Menu || menu->Id!=run.MenuId)return "failed:分解列表已切换。";
-            run.Enter(LoopItemStep.Closing,now);
-            menu->Close(true);
-            return "running";
+            if(!ActionIdle() || CofferInventoryBusy() || BlockingReason()!="" || InventoryConflict()!="")return "running";
+            if(limit>0 && run.Completed>=limit)return CloseLoopSelector(run,now);
         }
+        if(run.Recommended is {} recommendation && !CheckRecommended(inv,run,recommendation,now))return "running";
+        if(run.Step!=LoopItemStep.Prepare || options!=null)return LoopDesynth(inv,run,access,now);
+        if((run.Selected=SelectLoopItem(inv,run)).Id==0)return CloseLoopSelector(run,now);
         if(inv->GetEmptySlotsInBag()<(open?2u:3u))return "failed:开箱需留两格，分解需留三格。";
         run.Before=LoopItemCounts(inv);
-        if(!open)return LoopDesynth(inv,run,now);
+        if(!open)return LoopDesynth(inv,run,access,now);
         var context=AgentInventoryContext.Instance();
         var actions=ActionManager.Instance();
         if(context==null || actions==null || actions->GetActionStatus(ActionType.Item,itemId)!=0)
             return "failed:当前职业或状态无法使用该装备箱。";
         run.Enter(LoopItemStep.Result,now);
         context->UseItem(itemId,(InventoryType)run.Selected.Bag,(uint)run.Selected.Slot);
+        return "running";
+    }
+
+    private unsafe string CloseLoopSelector(LoopItemRun run,long now)
+    {
+        if(run.Open || run.Menu==0)return "succeeded";
+        var menu=Ready("SalvageItemSelector");
+        if(menu==null || (nint)menu!=run.Menu || menu->Id!=run.MenuId)return "failed:分解列表已切换。";
+        run.Enter(LoopItemStep.Closing,now);
+        menu->Close(true);
         return "running";
     }
 }

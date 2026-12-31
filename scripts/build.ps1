@@ -41,7 +41,7 @@ try {
     $zip = "$dest/latest.zip"
     $archive = [IO.Compression.ZipArchive]::new([IO.File]::Create($zip),[IO.Compression.ZipArchiveMode]::Create)
     try {
-        foreach ($name in 'CrossSort.dll','CrossSort.json') {
+        foreach ($name in 'CrossSort.dll','CrossSort.json','TinyPinyin.dll','TinyPinyin.LICENSE.txt') {
             [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,"$bin/$name",$name)
         }
     } finally { $archive.Dispose() }

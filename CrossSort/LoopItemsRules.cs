@@ -5,13 +5,19 @@ namespace CrossSort;
 internal readonly record struct LoopItemSlot(uint Id,int Bag,int Slot,int Quantity,ushort Condition,
     ushort Bond,ulong Crafter,bool Modified)
 {
-    internal bool Allowed(uint authorized,bool reserved,bool registered,bool equipped)=>
-        Id!=0 && Id==authorized && Bag is >=0 and <4 && Slot is >=0 and <35 && Quantity==1 &&
+    internal bool Allowed(uint targetId,bool reserved,bool registered,bool equipped)=>
+        Id!=0 && Id==targetId && Bag is >=0 and <4 && Slot is >=0 and <35 && Quantity==1 &&
         !Modified && Bond==0 && !reserved && !registered && !equipped;
 }
 
 internal static class LoopItemsRules
 {
+    // 只接受主背包物品，排除货币、灵魂水晶、专用库存及仅限收藏品的条目。
+    internal static bool RestockCandidate(Item item,bool requireHq)=>
+        item.RowId is >19 and <1000000 && !item.Name.IsEmpty && item.Icon!=0 && item.StackSize>0 &&
+        !item.AlwaysCollectable && (!requireHq || item.CanBeHq) &&
+        item.ItemUICategory.RowId is not (0 or 39 or 59 or 62 or 100) && item.ItemSortCategory.RowId is not (0 or 3);
+
     // 白装只接受普通可交易件。蓝绿装须同时带副本分配、独占及不可交易标记。
     internal static bool Equipment(int rarity,bool lot,bool unique,bool untradable)=>rarity switch
     {
@@ -19,6 +25,12 @@ internal static class LoopItemsRules
         2 or 3=>lot && unique && untradable,
         _=>false
     };
+
+    // 国服物品表的家具、房屋外装建材、内装建材与庭具。水产品和其他材料不属于这一类。
+    internal static bool Housing(Item item)=>item.RowId is >19 and <1000000 && !item.Name.IsEmpty &&
+        item.EquipSlotCategory.RowId==0 && item.ItemUICategory.RowId is 57 or >=65 and <=80 &&
+        item.StackSize==1 && !item.IsCollectable && !item.AlwaysCollectable && !item.IsIndisposable &&
+        item.Desynth>0 && item.LevelItem.RowId>0 && item.Rarity==1 && !item.IsUnique && !item.IsUntradable;
 
     internal static int BoxSlot(string name)
     {
