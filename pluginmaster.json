@@ -5,7 +5,7 @@
     "InternalName": "CrossSort",
     "Punchline": "整理背包、雇员、鸟包和兵装库，按清单补货，查看库存估值与制作成本。",
     "Description": "输入 /crosssort 打开，/crosssort stop 停止。支持背包整理、跨仓分配、按需合堆和快捷取货。兵装库需单独确认，默认只排内部顺序。可在收藏图鉴查看武器进度、投影台与收藏柜记录，统一确认后从投影台批量转存。可查看库存估值、制作备料和装备箱用途，按清单补货。基础整理无需额外插件，库存与规则按角色保存在本机。请在执行前核对物品、目标仓库和费用。已执行的操作不会自动撤回。",
-    "AssemblyVersion": "1.8.1.0",
+    "AssemblyVersion": "1.9.0.0",
     "ApplicableVersion": "any",
     "DalamudApiLevel": 15,
     "Tags": [
@@ -15,12 +15,12 @@
     ],
     "RepoUrl": "https://github.com/LumiDust/CrossSort",
     "IconUrl": "https://raw.githubusercontent.com/LumiDust/CrossSort/main/CrossSort/images/icon.png?v=4",
-    "Changelog": "1.8.1\n• 加强兵装库续存核对，装备取件补记出入库流水。\n• 修复满包时组合试算缺口重复计算及品质限制下多留物品的问题。\n• 修复手动取货和跨页排序后的雇员库存同步，完善兼容桥释放与重载。\n• 保护待确认的操作，避免外部切页清空选择。完善制作接管、找铃和停止任务的互斥处理。",
+    "Changelog": "1.9.0\n升级前请核对副本插件已勾选的维护动作，联动请求无需再次授权。新版交装黑名单为空时，所有符合条件且未受保护的装备都可交纳，旧接口仍用白名单。\n• 收藏图鉴新增副本套装，支持拼音搜索、按职业组查看缺件。兑换筹备可按代币反查装备并汇总物资缺口，投影台可估算释放格数。\n• /crosssort company 可独立交装、兑换军票商品和探险币，按角色设置黑名单及限额。\n• /crosssort duty 可设置精炼、开箱、分解和雇员补货。支持查询收藏进度和升级装备，分解可保护当前职业推荐装备。\n• 新版交装与兑换尚待实机验证。已执行的交易、开箱和分解无法撤销。",
     "IsHide": false,
     "IsTestingExclusive": false,
     "DownloadCount": 0,
-    "DownloadLinkInstall": "https://github.com/LumiDust/CrossSort/releases/download/v1.8.1/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/LumiDust/CrossSort/releases/download/v1.8.1/latest.zip",
-    "LastUpdate": 1798552875
+    "DownloadLinkInstall": "https://github.com/LumiDust/CrossSort/releases/download/v1.9.0/latest.zip",
+    "LastUpdate": 1798751343,
+    "DownloadLinkUpdate": "https://github.com/LumiDust/CrossSort/releases/download/v1.9.0/latest.zip"
   }
 ]
