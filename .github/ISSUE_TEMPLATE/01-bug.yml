@@ -1,0 +1,64 @@
+name: 问题反馈
+description: 整理结果异常、交互中断、插件兼容或安装更新问题
+title: "[问题] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        如果物品或数量不符，请先用 `/crosssort stop` 停止后续操作，核对实际库存。已执行的操作不会自动撤回。
+        这是公开页面，请隐藏角色名、雇员名、角色 ID 和本机路径。不要上传完整配置、完整日志、令牌或 API 密钥。
+  - type: input
+    id: version
+    attributes:
+      label: CrossSort 版本
+      description: 可在 Dalamud 插件安装器中查看，无法加载时可填写安装包版本。
+      placeholder: "例如 1.9.0，正式库链"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 出现问题的功能
+      options:
+        - 整理预览、仓库分配与分类
+        - 库存读取、合堆与估值
+        - 物资清单、取货与制作备料
+        - 寻路、传送与雇员铃
+        - 装备、收藏柜、投影台与理符
+        - 军团事务与副本维护
+        - 安装、更新与界面
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 从哪个入口开始，做了哪些操作？
+      description: 写明当时的设置和最后成功的一步。涉及消耗物品的操作无需再次尝试。
+      placeholder: |
+        1. 在整理预览中勾选背包和两名雇员
+        2. 在雇员铃旁点击开始整理
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 预期结果与实际结果
+      description: 涉及物品时请写明物品名、品质、数量、来源和去向，并区分预览与实际变动。
+      value: |
+        预期结果
+
+        实际结果
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: 环境与其他插件（选填）
+      description: 例如游戏版本、Dalamud 版本、鸟包格数、雇员数量、寻路或制作插件名称与版本。
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 出错时间、提示或截图（选填）
+      description: 可粘贴出错前后几行带有 [CrossSort] 的脱敏日志。

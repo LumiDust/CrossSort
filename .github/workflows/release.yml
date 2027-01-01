@@ -19,22 +19,49 @@ jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 30
+    env:
+      TAG: ${{ github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name || inputs.tag || '' }}
+    concurrency:
+      group: crosssort-build-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.number) || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Include the base parent of GitHub's synthetic PR merge.
+          fetch-depth: 2
+      - name: Check repository and highlight review areas
+        shell: pwsh
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          ./scripts/test-version-policy.ps1
+          $releaseTag = if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF_TYPE -eq 'tag') { $env:TAG }
+          ./scripts/review.ps1 -Base $env:PR_BASE -ReleaseTag $releaseTag
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: '10.0.x'
-      - name: Build, test extracted package and check release metadata
+      - name: Install pinned CN Dalamud
         shell: pwsh
-        env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || '' }}
         run: |
           ./scripts/install-dalamud.ps1
-          ./scripts/build.ps1 -Tag $env:TAG
-          $package = (Get-ChildItem dist -Directory -Filter 'v*' -ErrorAction Stop).FullName
-          ./scripts/check-package.ps1 -Package $package
+          "DALAMUD_HOME=$env:DALAMUD_HOME" >> $env:GITHUB_ENV
+      - name: Build and run offline tests on the extracted package
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'crosssort-build.log'
+          ./scripts/build.ps1 -Tag $env:TAG | Tee-Object -FilePath $log
+          $passed = @(Select-String -Path $log -Pattern '^OK  ').Count
+          if (!$passed) { throw 'CrossSortCheck reported no checks' }
+          "### 安装包验证" >> $env:GITHUB_STEP_SUMMARY
+          "- 解压成品后通过 $passed 项离线检查。游戏内操作仍需实机确认。" >> $env:GITHUB_STEP_SUMMARY
+      - name: Verify archive, hash and feed
+        shell: pwsh
+        run: |
+          $packages = @(Get-ChildItem dist -Directory -Filter 'v*' -ErrorAction Stop)
+          if ($packages.Count -ne 1) { throw 'Expected a single package' }
+          ./scripts/check-package.ps1 -Package $packages[0].FullName -Tag $env:TAG
+          "- ZIP 内容、SHA256 和库链元数据校验通过。" >> $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: CrossSort
