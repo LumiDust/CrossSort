@@ -27,3 +27,4 @@ $version = (Get-Content CrossSort/CrossSort.json -Raw | ConvertFrom-Json).Assemb
 - 变更提示按文件路径生成。重点核对库存守恒、物品保护、执行前复核和中断恢复，详见 [审查规则](AGENTS.md)。涉及游戏内操作时请单独说明实机测试结果。
 - PR 不应包含本机配置、原始日志、游戏数据、构建产物或根目录的 `pluginmaster.json`。Dependabot 每月只检查 GitHub Actions 依赖，更新由维护者审查后合并。
 - 合并到 `main` 和手动预演只运行检查。只有主仓库推送正式版本标签才会发布，详见[维护者发布](README.md#维护者发布)。发布任务会将核验后的库链直接写回 `main`，修改分支规则时需保留该权限。
+- 开发与测试沿用当前版本。准备正式发布时按[版本规则](README.md#版本规则)选择版本。运行 `./scripts/version-policy.ps1` 查看默认建议，运行 `./scripts/test-version-policy.ps1` 离线验证规则。

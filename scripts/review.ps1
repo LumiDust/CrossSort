@@ -1,6 +1,6 @@
 #requires -Version 7.4
 [CmdletBinding()]
-param([string]$Base)
+param([string]$Base, [string]$ReleaseTag)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 Set-StrictMode -Version Latest
@@ -17,11 +17,10 @@ try {
         if ($errors.Count) { $problems.Add('PowerShell 脚本语法错误，请检查 scripts 目录。') }
     }
 
-    $manifest = Get-Content CrossSort/CrossSort.json -Raw -Encoding utf8 | ConvertFrom-Json
-    $project = [xml](Get-Content CrossSort/CrossSort.csproj -Raw -Encoding utf8)
-    $version = $project.SelectSingleNode('/Project/PropertyGroup/Version').InnerText
-    if ($manifest.AssemblyVersion -cne "$version.0") {
-        $problems.Add('CrossSort.csproj 与 CrossSort.json 的源版本不一致。')
+    $plan = & "$PSScriptRoot/version-policy.ps1" -ReleaseTag $ReleaseTag
+    $notes.Add("库链 v$($plan.Published) · 源码 v$($plan.Source)（$($plan.Kind)）")
+    if ($plan.Source -eq $plan.Published) {
+        $notes.Add("下次日常发布建议 v$($plan.NextPatch)。合并和测试无需升版。")
     }
 
     if ($Base) {

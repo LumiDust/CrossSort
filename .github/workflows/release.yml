@@ -19,6 +19,8 @@ jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 30
+    env:
+      TAG: ${{ github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name || inputs.tag || '' }}
     concurrency:
       group: crosssort-build-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.number) || github.run_id }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -32,7 +34,10 @@ jobs:
         shell: pwsh
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
-        run: ./scripts/review.ps1 -Base $env:PR_BASE
+        run: |
+          ./scripts/test-version-policy.ps1
+          $releaseTag = if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF_TYPE -eq 'tag') { $env:TAG }
+          ./scripts/review.ps1 -Base $env:PR_BASE -ReleaseTag $releaseTag
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: '10.0.x'
@@ -43,8 +48,6 @@ jobs:
           "DALAMUD_HOME=$env:DALAMUD_HOME" >> $env:GITHUB_ENV
       - name: Build and run offline tests on the extracted package
         shell: pwsh
-        env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || '' }}
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'crosssort-build.log'
           ./scripts/build.ps1 -Tag $env:TAG | Tee-Object -FilePath $log
@@ -54,8 +57,6 @@ jobs:
           "- 解压成品后通过 $passed 项离线检查。游戏内操作仍需实机确认。" >> $env:GITHUB_STEP_SUMMARY
       - name: Verify archive, hash and feed
         shell: pwsh
-        env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || '' }}
         run: |
           $packages = @(Get-ChildItem dist -Directory -Filter 'v*' -ErrorAction Stop)
           if ($packages.Count -ne 1) { throw 'Expected a single package' }

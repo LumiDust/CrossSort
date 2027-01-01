@@ -20,6 +20,8 @@ if ($LASTEXITCODE -or (git rev-parse "refs/tags/$tag^{commit}") -ne (git rev-par
 $version = [version]($tag.Substring(1) + '.0')
 $previous = (git show origin/main:pluginmaster.json | Out-String | ConvertFrom-Json)[0]
 if ($version -le [version]$previous.AssemblyVersion) { throw 'Never overwrite or downgrade a published feed' }
+# The feed may have advanced while this tag was building.
+$null = & "$PSScriptRoot/version-policy.ps1" -PublishedVersion $previous.AssemblyVersion -ReleaseTag $tag
 $names = @('latest.zip', 'pluginmaster.json', 'SHA256SUMS.txt')
 $releases = @(gh api "repos/$repo/releases?per_page=100" | ConvertFrom-Json)
 foreach ($r in $releases) {

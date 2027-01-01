@@ -2,6 +2,10 @@
 
 本仓库是国服 Dalamud 插件。构建和验证见 [CONTRIBUTING.md](CONTRIBUTING.md)，模块分工见 [docs/Maintenance.md](docs/Maintenance.md)，外部调用约定见 [docs/IPC.md](docs/IPC.md)。
 
+## 版本选择
+
+规划阶段用功能名。开发、实机测试、合并和仓库维护沿用当前版本。准备正式发布时先运行 `./scripts/version-policy.ps1`，默认使用 `NextPatch`。单项新功能、优化、兼容和修复都属于日常更新。仅在明确的功能里程碑或不兼容更新时升档，写明原因和迁移影响。详见 [版本规则](README.md#版本规则)。
+
 ## Code Review Rules
 
 优先报告本次改动引入且可以复现的问题。用中文说明触发条件、具体影响和可验证的修复方向。区分离线验证和游戏内验证。

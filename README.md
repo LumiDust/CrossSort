@@ -469,17 +469,38 @@ node ./CrossSort/preset.cjs
 ./scripts/build.ps1 -GameDirectory "$env:FFXIV_GAME"
 ```
 
+## 版本规则
+
+版本号跟随正式发布。开发计划按功能命名，代码提交、PR 合并、本地重载和仓库维护均可沿用当前版本。已发布的版本保留原编号。
+
+| 变更范围 | 版本选择 | 以 1.9.0 为例 |
+| --- | --- | --- |
+| 修复、性能优化、界面调整、兼容适配、单项新功能 | 默认只加末位 | 1.9.1、1.9.2，依次递增 |
+| 一组相关功能形成完整的新工作流程，明确作为里程碑发布 | 中间一位加一，末位归零 | 1.10.0 |
+| 无法兼容旧配置、移除旧 IPC 契约等破坏性变更 | 首位加一，后两位归零 | 2.0.0 |
+
+每一段都是独立整数，末位到 9 不进位。比如 1.9.9 的下一次日常更新是 1.9.10。多个改动可以合并为一次发布，开发阶段数量不影响版本号。
+
 ## 维护者发布
 
 推送 main 或提交 PR 时只构建、测试和归档。可在 Actions 中手动运行并填写目标标签进行预演，手动运行不会发布。正式发布前，先将变更合入 main 并确认 CI 通过。
 
-可将面向玩家的更新说明放在 `docs/releases/v1.8.1.md`。发布脚本优先使用与标签同名的文件，缺少时由 GitHub 自动生成说明。以下以 1.8.1 为例。请在最新 main 提交上使用尚未发布的版本号。
+1. 在最新 `main` 上运行 `./scripts/version-policy.ps1`。脚本只读库链与源码，`NextPatch` 是下次日常发布的建议版本。
+2. 确定发布时同步更新 `CrossSort/CrossSort.csproj` 的 `Version` 以及 `CrossSort/CrossSort.json` 的 `AssemblyVersion`、`Changelog`。例如源码 `1.9.1`、程序集 `1.9.1.0`、标签 `v1.9.1`。保留根目录 `pluginmaster.json`，由发布流程回写。
+3. 更新说明放在 `docs/releases/vX.Y.Z.md`。日常版缺少文件时由 GitHub 生成说明。里程碑和不兼容更新需提前写明升档原因与兼容影响。
+4. 合并并通过 CI 后，在最新 `main` 上按以下方式核对并发布。请仅在准备正式发布时推送标签。
 
-```bash
-git tag -a v1.8.1 -m "跨仓整理 1.8.1"
-git push origin v1.8.1
+```powershell
+& {
+    $ErrorActionPreference = 'Stop'
+    $PSNativeCommandUseErrorActionPreference = $true
+    $tag = 'v' + (./scripts/version-policy.ps1).Source
+    ./scripts/review.ps1 -ReleaseTag $tag
+    git tag -a $tag -m "跨仓整理 $tag"
+    git push origin "refs/tags/$tag"
+}
 ```
 
-标签必须为递增的 `v主版本.次版本.修订号`。构建脚本将标签写入程序集、打包清单与库清单，例如 `v1.8.1` 对应 `1.8.1.0`。若要在插件管理器展示自定义更新说明，提前同步 `CrossSort/CrossSort.json` 的 AssemblyVersion 和 Changelog。否则会使用该版本的 Release 链接。
+CI 检查正式标签与源码是否一致。发布前会再次读取远端主库链，拒绝重复、降级或跳号。手动预演可指定其他打包版本，不会占用正式版本号。
 
 只有主仓库的版本标签推送触发正式发布。工作流会校验标签、测试安装包、上传并核对附件，发布 GitHub Release，回下载验证后再更新 main 的 pluginmaster.json。主库链保持不变。[备用库链](https://github.com/LumiDust/CrossSort/releases/latest/download/pluginmaster.json)读取最新正式版中的同名附件。若已经发布但主清单推送失败，可在 Actions 重跑失败任务以同步清单。
