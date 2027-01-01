@@ -1,0 +1,28 @@
+name: 功能建议
+description: 提出新需求或改进已有操作
+title: "[建议] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先[搜索已有建议](https://github.com/LumiDust/CrossSort/issues?q=is%3Aissue)，相同需求可以直接补充场景。请勿上传包含个人信息或密钥的配置。
+  - type: textarea
+    id: context
+    attributes:
+      label: 现在想完成什么？哪一步不方便？
+      placeholder: 例如每次切换职业后都要重新勾选同一组消耗品。
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 希望操作后发生什么？
+      description: 给出一个具体的使用例子即可。
+    validations:
+      required: true
+  - type: textarea
+    id: constraints
+    attributes:
+      label: 需要保留的行为或限制（选填）
+      description: 例如物品保护、已有规则优先级、是否需要确认或与其他插件的配合方式。

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 安装、设置与使用说明
+    url: https://github.com/LumiDust/CrossSort#readme
+    about: 查看库链、安装步骤、各功能入口及注意事项。
+  - name: 插件接口说明
+    url: https://github.com/LumiDust/CrossSort/blob/main/docs/IPC.md
+    about: 查询接入方式、调用参数和兼容范围。
