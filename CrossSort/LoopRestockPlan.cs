@@ -88,12 +88,15 @@ internal sealed class LoopRestockPlan
                 foreach(var grade in grades)
                 {
                     if(grade==saved)continue;
-                    if(remaining--==0)yield break;
                     selected[id]=grade;
                     yield return Batch with {Mix=selected};
+                    if(--remaining==0)break;
                 }
                 selected[id]=saved;
+                if(remaining==0)break;
             }
+            // Cap only the optional alternatives. Fragmented stacks may
+            // still make the original mix the only route that fits.
             yield return Batch;
         }
     }

@@ -406,6 +406,11 @@ internal static class BellContract
         territory=179;PollWalk();tick+=1000;PollWalk();
         test(ActiveStep("Locate"),"Inn arrival also works when the loading flag is shorter than the polling interval");
         AtCounter();
+        territory=179;PollWalk();
+        state.Add("TradeOpen");
+        Call("PollBells",(object?)null);
+        test(Get("gearJob")==null,"Inn arrival aborts on a trade before the room settles");
+        AtCounter();
         territory=178;PollWalk();
         test(Get("gearJob")==null,"Inn arrival rejects a different city's inn");
         AtCounter();

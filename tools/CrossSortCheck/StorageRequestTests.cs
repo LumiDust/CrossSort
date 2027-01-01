@@ -43,6 +43,29 @@ internal static class StorageRequestTests
             lease.Finish(20)==cancelled,"Storage cancelled request cannot be resurrected by late completion");
         test(Request(1).Stop(false,"库存变化|重新核对\r\n停止")=="failed|-1|-1|库存变化｜重新核对 停止",
             "Storage failures preserve a single four-field response");
+        var empty=new Stack?[140];
+        bool busy=true;
+        long stamp=1;
+        int reads=0;
+        Stack?[]? Stable(Action? during=null)=>StorageRequest.ReadStableBag(()=>busy,()=>stamp,()=>
+        {
+            reads++;during?.Invoke();return empty;
+        });
+        test(Stable()==null && reads==0,"Storage does not count free slots during a pending inventory command");
+        busy=false;
+        test(Stable(()=>busy=true)==null,"Storage rejects a command queued during the bag read");
+        busy=false;
+        test(Stable(()=>stamp++)==null && Stable()==empty &&
+            StorageRequest.ReadStableBag(()=>false,()=>stamp,()=>new Stack?[139])==null,
+            "Storage accepts an empty bag only after a stable complete read");
+        var idle=Request(140);
+        idle.Start(2,0,140);
+        var emptyBag=StoreOf("bag",empty);
+        idle.Validate([emptyBag],QuickStorage.LocalGoal(emptyBag,new(),idle.Goal)!);
+        const string finished="succeeded|140|140|";
+        test(idle.Finish(140)==finished && !idle.Check(123,2,100,true) &&
+            idle.Stop(true,"取消")==finished && idle.Finish(139)==finished,
+            "Storage late polling and cancellation cannot change a completed no-op result");
         var close=new InventoryGate(WindowTarget.CloseStorageBird,123,2,0);
         test(!close.Bell && close.Step(0,false,true,true,false,null)==WindowAction.CloseBird &&
             close.Step(1,false,true,true,false,null)==WindowAction.Wait &&

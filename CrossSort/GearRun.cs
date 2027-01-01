@@ -313,6 +313,9 @@ public sealed partial class Plugin
 
     private unsafe void PollGear(GearJob job,long now)
     {
+        // A trade takes ownership even while a teleport or room entry is
+        // settling. Do not resume a previously approved task after it closes.
+        if(condition[ConditionFlag.TradeOpen])throw new InvalidOperationException("交易窗口已打开。");
         if(job.Step==GearStep.LoadCabinet && job.Reopen is {Attempts:>0,Responded:false} wait &&
             (Visible("SelectString") || Visible("Cabinet") || Visible("CabinetWithdraw") ||
              condition.Any(ConditionFlag.OccupiedInEvent,ConditionFlag.OccupiedInQuestEvent)))

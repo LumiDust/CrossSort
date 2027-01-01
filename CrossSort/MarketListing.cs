@@ -28,6 +28,12 @@ internal sealed class ListingReceipt(DepositPick pick,SaleStack[] before,long op
     private readonly SaleStack source=new(pick.Item.Id,pick.Item.Hq,pick.Item.Count);
     private long? matchedAt;
     private int matchedCount;
+    internal bool Matched=>matchedAt!=null;
+
+    // The roster counter can lag. Match pre-sale occupancy, the whole
+    // inventory and its sorter twice before publishing to cache and IPC.
+    internal bool StableRetainer(BellScan scan,string key,Stack?[] slots,DisplayOrder order,SaleStack? remaining)=>
+        scan.Accept(key,Matched && ExpectedOccupancy(slots.Count(x=>x!=null),remaining)?slots:null,order);
 
     internal ListingResult Observe(long now,SaleStack? remaining,SaleStack[] offers)
     {
@@ -53,6 +59,12 @@ internal sealed class ListingReceipt(DepositPick pick,SaleStack[] before,long op
 internal static class MarketListing
 {
     internal const int Capacity=20;
+
+    // A backpack exclusion can suspend refill, but it does not authorize
+    // selling an item on an enabled list.
+    internal static bool Reserved(Options settings,uint id,SupplyTree supplies,IReadOnlySet<uint> locks)=>
+        settings.GearReserved(id,supplies,locks) ||
+        settings.NoBag.Contains(id) && settings.Kits.Any(k=>settings.Enabled(k) && k.Items.ContainsKey(id));
 
     // A game sorter may renumber empty cells when an item arrives. Follow the
     // exact physical destination, never a similar-looking stack elsewhere.
@@ -109,12 +121,14 @@ internal static class MarketListing
         return item!=null && remaining==new SaleStack(item.Id,item.Hq,item.Count);
     }
 
-    // The native inventory menu works even before a preview has ever been
-    // drawn. Never use an earlier preview's demand or double-count the bag.
-    internal static SupplyTree Reservations(Options settings,Stack?[] live,IEnumerable<Store> stores,
+    // A stale finished item must not cancel material protection. Only rely
+    // on the live backpack and the source verified for this operation.
+    internal static SupplyTree Reservations(Options settings,Stack?[] live,Store? source,
         Func<string,bool> included,Dictionary<uint,List<Formula>> recipes)
     {
-        var scope=stores.Where(x=>x.Key!="bag").Prepend(new Store("bag","背包",live,DateTime.Now));
+        List<Store> scope=[new("bag","背包",live,DateTime.Now)];
+        if(source is {Cached:false,Key:not "bag"} && SaddleLayout.Complete(source.Key,source.Slots.Length))
+            scope.Add(source);
         return SupplyTree.Calculate(new StockIndex(scope,included),settings,recipes);
     }
 

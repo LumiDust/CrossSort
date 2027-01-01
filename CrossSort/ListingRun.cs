@@ -79,13 +79,14 @@ public sealed partial class Plugin
             map.DisplayAt(source) is int slot && (uint)slot<slots.Length && slots[slot] is {} x &&
             x.Id==id && x.Hq==high && x.Count==count)
         {
-            Remember(key,Label(key),slots);
-            OpenListing([new(key,new(slot,source,x))]);
+            // Only this stack has been checked. PollManual owns publication
+            // of a complete, stable snapshot while the native UI is open.
+            OpenListing([new(key,new(slot,source,x))],slots);
         }
         else toasts.ShowNormal("市场上架 · 库存已变化，请重新选择。");
     }
 
-    private void OpenListing(IEnumerable<Offer> selection)
+    private void OpenListing(IEnumerable<Offer> selection,Stack?[]? nativeSlots=null)
     {
         void Warn(string reason)=>toasts.ShowNormal("市场上架 · "+reason);
         if(!IpcReady || NewTaskBlocked || error!="" || editRequested || editingDeposits.Length>0)
@@ -99,7 +100,9 @@ public sealed partial class Plugin
         var supplies=SaleReservations(bag);
         foreach(var row in rows)
         {
-            row.Issue=ReviewSource(row,bag,supplies);
+            row.Issue=nativeSlots!=null && row.Store!="bag"
+                ?ValidateListingSource(row,row.Store,nativeSlots,bag,supplies)
+                :ReviewSource(row,bag,supplies);
             row.Include=row.Issue=="";
         }
         listing=new(character,player.CurrentWorld.RowId,rows,!opened)
@@ -111,14 +114,17 @@ public sealed partial class Plugin
     {
         if(row.Store=="bag")return ValidateListingSource(row,"bag",bag,bag,supplies);
         if(row.Store==ArmoryLayout.Key)return "兵装库不参与上架";
+        // Native selections already have a physical slot and identity.
+        // Recheck both at dispatch, never replace them with a disk snapshot.
+        if(row.Identity!=null)return CheckSaleRules(row,supplies);
         var live=InventoryView.Find(row.Store)?.Slots;
         if(live==null || (uint)row.Pick.Slot>=live.Length || !row.Pick.Matches(live[row.Pick.Slot]))
             return "库存变化或已锁定，请刷新";
         return CheckSaleRules(row,supplies);
     }
 
-    private SupplyTree SaleReservations(Stack?[] bag)=>settings.Targets.Count==0?new():
-        MarketListing.Reservations(settings,bag,LookupStores(),Included,Recipes);
+    private SupplyTree SaleReservations(Stack?[] bag,Store? source=null)=>settings.Targets.Count==0?new():
+        MarketListing.Reservations(settings,bag,source,Included,Recipes);
 
     private string CheckSaleRules(Offer row,SupplyTree supplies)
     {
@@ -127,14 +133,14 @@ public sealed partial class Plugin
         if(id<=19 || !Marketable(id))
             return "不可交易";
         if(supplies.Error!="")return "无法核对备料 · "+supplies.Error;
-        if(pick.Item.Locked || settings.GearReserved(id,supplies,sessionLocks))return "保护、常用、清单或备料";
+        if(pick.Item.Locked || MarketListing.Reserved(settings,id,supplies,sessionLocks))return "保护、常用、清单或备料";
         if(row.InBag && deposits.ContainsKey(pick.Slot))return "已标记本次存入";
         return "";
     }
 
     private unsafe string ValidateListingSource(Offer row,string key,Stack?[] live,Stack?[] bag,SupplyTree? supplies=null)
     {
-        string reason=CheckSaleRules(row,supplies??SaleReservations(bag));
+        string reason=CheckSaleRules(row,supplies??SaleReservations(bag,key=="bag"?null:new Store(key,Label(key),live,DateTime.Now)));
         if(reason!="")return reason;
         var pick=row.Pick;
         uint id=pick.Item.Id;
@@ -157,6 +163,11 @@ public sealed partial class Plugin
         if(item.EquipSlotCategory.RowId!=0)
         {
             var sets=RaptureGearsetModule.Instance();
+            try
+            {
+                if(ArmoryLayout.Registered(id,RegisteredGear()))return "已登记套装";
+            }
+            catch(InvalidOperationException){return "无法核对当前角色套装";}
             if(sets==null || sets->IsItemRegisteredToGearset(p) || p->GetMateriaCount()!=0 ||
                p->GetGlamourId()!=0 || p->GetStain(0)!=0 || p->GetStain(1)!=0 || p->Condition<30000)
                 return "套装、镶嵌、投影、染色或耐久不足";
@@ -352,7 +363,9 @@ public sealed partial class Plugin
         var stock=sale.Leg.Own?Read(RetainerPages,175):bag;
         if(stock==null || !Ordered(from) || sale.Leg.Own &&
            (SorterBusy(from) || stock.Count(x=>x!=null)!=manager->GetActiveRetainer()->ItemCount))
-        {sale.Message="等待雇员原仓库存同步";return;}
+        {stableInventory.Clear();sale.Message="等待雇员原仓库存同步";return;}
+        if(sale.Leg.Own && !stableInventory.Accept(from,stock,displayOrders[from]))
+        {sale.Message="复核雇员原仓库存";return;}
         var issue=ValidateListingSource(row,from,stock,bag);
         if(issue!=""){EndTour(Name(source.Id)+" · "+issue);return;}
         if(!ListingPricingReady(sale)){EndTour("DR 改价模块不可用，未打开出售窗口。");return;}
@@ -381,16 +394,18 @@ public sealed partial class Plugin
             log.Information($"CrossSort 上架核对中 · #{source.Id} · 原格 {source.Count} → {left?.Count??0} · 挂单 {receipt.Before.Length} → {offers.Length} · 界面 {agent->SellListEntryCount} · {sale.Message}");
         }
         if(result==ListingResult.Mismatch){EndTour(sale.Message+"。");return;}
-        if(result!=ListingResult.Listed)return;
-
         string key=sale.Leg.Own?sale.Key:"bag";
+        // Start checking the whole retainer on the first matched tick so the
+        // two observations overlap with normal receipt verification.
+        if(!receipt.Matched){stableInventory.Clear();return;}
+        if(!sale.Leg.Own && result!=ListingResult.Listed)return;
         var actual=sale.Leg.Own?Read(RetainerPages,175):Read(Bag,140);
-        if(actual==null || !Ordered(key) || !MarketListing.ConfirmRemainder(row.Pick,left,displayOrders[key],actual))
-        {sale.Message="挂单已匹配，等待来源格位同步";return;}
-        // A lagging roster count must not hold a completed offer. Only cache
-        // a retainer snapshot consistent with the verified pre-sale occupancy.
-        if(sale.Leg.Own && !receipt.ExpectedOccupancy(actual.Count(x=>x!=null),left))
+        if(actual==null || !Ordered(key) || sale.Leg.Own && SorterBusy(key) ||
+           !MarketListing.ConfirmRemainder(row.Pick,left,displayOrders[key],actual))
+        {stableInventory.Clear();sale.Message="挂单已匹配，等待来源格位同步";return;}
+        if(sale.Leg.Own && !receipt.StableRetainer(stableInventory,key,actual,displayOrders[key],left))
         {sale.Message="挂单已匹配，等待雇员物品格同步";return;}
+        if(result!=ListingResult.Listed)return;
         Remember(key,sale.Leg.Own?sale.Name:"背包",actual);
         sale.Index++;sale.Position++;sale.Receipt=null;row.Sold=true;sale.Left[sale.Key]--;
         log.Information($"CrossSort 已核对市场挂单 · #{source.Id} {source.Grade} ×{source.Count-(left?.Count??0)} · 挂单 {offers.Length} / 界面 {agent->SellListEntryCount} · 观察到窗口 {sale.SawDialog} · 耗时 {now-receipt.OpenedAt} ms");

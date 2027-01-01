@@ -25,6 +25,18 @@ internal static class LoopRestockTests
         var mixed=new LoopRestockPlan(graded,settings).Build([held,one,two],settings,i=>i.ToString());
         test(mixed.Goal["bag"].OfType<Stack>().Where(x=>!x.Hq).Sum(x=>x.Count)>=4,
             "a flexible remainder never erases a minimum grade");
+        // One retainer has everything in 36 small stacks. Two others can
+        // supply it in 18 stacks, even after the single-item trial cap.
+        var ids=Enumerable.Range(4600,9).Select(i=>(uint)i).ToArray();
+        var longKit=new SupplyKit{Items=ids.ToDictionary(id=>id,_=>new KitAmount(8))};
+        var small=ids.SelectMany(id=>Enumerable.Repeat(new Stack(id,true,2,999,6),4)).ToArray();
+        var large=ids.Select(id=>new Stack(id,false,4,999,6)).ToArray();
+        var longer=new LoopRestockPlan(longKit,settings,1).Build([
+            empty with{Slots=new Stack?[19]},one with{Slots=small},
+            two with{Slots=large},new("789","C",large.ToArray(),DateTime.Now)],settings,i=>i.ToString());
+        test(longer.MinimumFree>=1 && longer.Goal["bag"].OfType<Stack>().Count()==ids.Length &&
+            longer.Goal["bag"].OfType<Stack>().All(x=>!x.Hq && x.Count==8),
+            "flexible restock still tries the original feasible mix after the alternate grade budget is exhausted");
         settings.Kits.Add(new SupplyKit { Active=true,Items={[4552]=new(50),[4553]=new(10)} });
         var plan=new LoopRestockPlan(kit,settings);
         var bag=new Store("bag","bag",[new(4552,false,5,999,6),null,null,null,null],DateTime.Now);

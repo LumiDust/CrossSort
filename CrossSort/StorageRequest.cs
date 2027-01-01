@@ -65,6 +65,16 @@ internal sealed class StorageRequest:StorageBirdWindow
         return new(p[0],owner,target);
     }
 
+    // A no-op can finish without a transfer tick. Fence both sides of the
+    // read so an in-flight withdrawal cannot count as a free bag slot.
+    internal static Stack?[]? ReadStableBag(Func<bool> busy,Func<long> stamp,Func<Stack?[]?> read)
+    {
+        if(busy())return null;
+        long before=stamp();
+        var slots=read();
+        return slots is {Length:140} && !busy() && stamp()==before?slots:null;
+    }
+
     internal static string Failed(string reason)=>"failed|-1|-1|"+reason;
     private string Reply(string state,string reason="")=>
         FormattableString.Invariant($"{state}|{Free}|{Predicted}|{reason}");

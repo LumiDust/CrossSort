@@ -16,15 +16,32 @@ internal static class MarketListingTests
         var item=new Stack(4552,true,10,999,6);
         CheckLanding(test,item);
         CheckSaleReceipt(test,item);
+        var excluded=new Options();
+        excluded.NoBag.Add(item.Id);
+        var kit=new SupplyKit{Active=true,Items={[item.Id]=new(5)}};
+        excluded.Kits.Add(kit);
+        test(MarketListing.Reserved(excluded,item.Id,new(),new HashSet<uint>()),
+            "Market listing preserves enabled kit items even when backpack refills are excluded");
+        kit.Active=false;
+        test(!MarketListing.Reserved(excluded,item.Id,new(),new HashSet<uint>()),
+            "Market listing ignores an inactive list with no other reservations");
         var options=new Options();
         options.Targets[5000]=new(10,2);
         Dictionary<uint,List<Formula>> recipes=new(){[5000]=[new(10,5000,1,new(){[item.Id]=2})]};
         Store cached=new("bag","背包",[new(5000,false,2,999,6)],DateTime.Now);
-        var reserved=MarketListing.Reservations(options,[item],[cached],_=>true,recipes);
+        var reserved=MarketListing.Reservations(options,[item],cached,_=>true,recipes);
         test(reserved.Error=="" && reserved.Needs[item.Id]==4 && options.GearReserved(item.Id,reserved) &&
             !options.GearReserved(4999,reserved) && options.GearReserved(5000,reserved),
             "Market listing recalculates crafting reservations from live bag without a prior preview");
-        var bad=MarketListing.Reservations(options,[item],[cached],_=>true,new());
+        var stock=new Stack?[175];
+        stock[0]=cached.Slots[0];
+        var sourceStore=new Store("A","A",stock,DateTime.Now);
+        bool Protect(Store? store,bool include=true)=>options.GearReserved(item.Id,
+            MarketListing.Reservations(options,[item],store,key=>include || key=="bag",recipes));
+        test(Protect(null) && Protect(sourceStore with{Cached=true}) && Protect(sourceStore,false) &&
+            Protect(sourceStore with{Slots=stock[..150]}) && !Protect(sourceStore),
+            "Market listing: stale, unselected and incomplete finished stock cannot release reserved crafting materials");
+        var bad=MarketListing.Reservations(options,[item],cached,_=>true,new());
         test(bad.Error!="","Market listing fails closed if a crafting target cannot be evaluated");
         var order=DisplayOrder.Create([2,1],[new(1,0),new(0,1),new(0,0)])!;
         var pick=new DepositPick(0,new(1,0),item);
@@ -105,6 +122,25 @@ internal static class MarketListingTests
         test(receipt.Observe(200,null,[prior,source])==ListingResult.Waiting &&
             receipt.Observe(400,null,[source,prior])==ListingResult.Listed,
             "Listing receipt: fast DR sale verifies within two polls without observing the price dialog or waiting for UI counters");
+        var readings=new RetainerReadings();
+        var scan=new BellScan(readings);
+        var cells=Enumerable.Range(0,175).Select(i=>new SourceSlot(i/25,i%25)).ToArray();
+        DisplayOrder Mapping()=>DisplayOrder.Create([25,25,25,25,25,25,25],cells)!;
+        var order=Mapping();
+        Stack?[] slots=Enumerable.Repeat<Stack?>(item,175).ToArray();
+        slots[0]=null;
+        bool Stable(Stack?[] current)=>receipt.StableRetainer(scan,"A",current,order,null);
+        test(!Stable(slots) && !Stable(slots[..174]) && !Stable(slots),
+            "Listing receipt: single or incomplete inventory reads cannot replace retainer cache");
+        slots=slots.ToArray();
+        slots[2]=item with{Count=4};
+        test(!Stable(slots),"Listing receipt: changed stack elsewhere restarts retainer verification");
+        (cells[3],cells[4])=(cells[4],cells[3]);
+        order=Mapping();
+        test(!Stable(slots) && Stable(slots),"Listing receipt: sorter and full inventory must both settle");
+        var published=new Store("A","A",slots,DateTime.Now);
+        readings.Commit(published);
+        test(readings.OrderFor(published)==order,"Listing receipt: the confirmed snapshot remains available to the IPC bridge");
         receipt=new(pick,[prior],0,2);
         test(receipt.Observe(200,source,[source,prior])==ListingResult.Waiting && receipt.Status.Contains("来源") &&
             receipt.Observe(400,null,[source,prior])==ListingResult.Waiting &&

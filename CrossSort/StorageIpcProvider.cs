@@ -25,6 +25,9 @@ public sealed partial class Plugin
         return bag==null?null:GameOrder(Bag[0],lengths[..loaded],140,out _)?.Apply(bag);
     }
 
+    private Stack?[]? ReadSpaceBag(bool preview)=>StorageRequest.ReadStableBag(CofferInventoryBusy,
+        ()=>Interlocked.Read(ref lastInventoryChange),()=>preview?ReadSpacePreview():Read(Bag,140));
+
     private string RequestSpace(string raw,bool preview)
     {
         if(!framework.IsInFrameworkUpdateThread || !IpcReady)return StorageRequest.Failed("角色未就绪。");
@@ -37,9 +40,9 @@ public sealed partial class Plugin
             return StorageRequest.Failed("请先勾选背包并清除「本次入库」。");
         try
         {
-            var bag=preview?ReadSpacePreview():Read(Bag,140);
-            if(bag==null || !preview && !Ordered("bag") || SorterBusy("bag"))
-                return StorageRequest.Failed("无法核实背包格位。");
+            var bag=ReadSpaceBag(preview);
+            if(bag==null || !preview && !Ordered("bag"))
+                return StorageRequest.Failed("背包仍在变动或无法核实格位，请稍后重试。");
             task.Start(client.TerritoryType,Environment.TickCount64,bag.Count(x=>x==null));
             if(preview)
             {
@@ -129,7 +132,9 @@ public sealed partial class Plugin
             SwitchWindow(WindowTarget.CloseStorageBird);
             return;
         }
-        else task.Finish(bag.Count(x=>x==null));
+        else if(ReadSpaceBag(true) is not {} verified || !verified.SequenceEqual(bag))
+            task.Stop(false,"背包仍在变动或格位已变化，请重新核对。");
+        else task.Finish(verified.Count(x=>x==null));
         RestoreSpaceWindow(task);
     }
 

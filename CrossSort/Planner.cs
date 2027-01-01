@@ -101,7 +101,11 @@ internal static class Planner
 
     public static Plan Build(List<Store> scope, Options settings, Func<uint,string> name,Func<uint,ItemFacts>? facts=null,
         Stack?[]? originalBag=null,Dictionary<uint,List<Formula>>? recipes=null,IReadOnlySet<int>? depositKept=null,
-        TransitBag? transit=null)
+        TransitBag? transit=null)=>BuildCore(scope,settings,name,facts,originalBag,recipes,depositKept,transit,false);
+
+    private static Plan BuildCore(List<Store> scope,Options settings,Func<uint,string> name,Func<uint,ItemFacts>? facts,
+        Stack?[]? originalBag,Dictionary<uint,List<Formula>>? recipes,IReadOnlySet<int>? depositKept,
+        TransitBag? transit,bool deferBagClaims)
     {
         const string bag = "bag";
         var before = scope.ToDictionary(s=>s.Key,s=>s.Slots);
@@ -503,31 +507,39 @@ internal static class Planner
         }
         // "Never keep in bag" restricts a destination. It does not promote
         // an automatic recommendation above a player's assigned group.
-        // Claim remote stock first, leaving bag surplus eligible for the
-        // usual capacity retry. Single-item corrections outrank groups.
+        // First give all manually assigned surplus a chance, even when it
+        // starts in the bag. A hard capacity conflict may release those
+        // claims once, but must not pull other inventory back into the bag.
+        bool claimedBag=false;
         if(layout!=null && awayGroups.Length>0)
         {
+            void Claim(Stack item,string key)
+            {
+                var kind=(item.Id,item.Hq);
+                int room=transit!=null || settings.NoBag.Contains(item.Id)?0:BagRoom(item);
+                int amount=remaining[kind]-(deferBagClaims?room:0);
+                if(amount<=0)return;
+                int placed=Add(key,item,amount);
+                remaining[kind]-=placed;
+                if(placed>0 && remaining[kind]<room)claimedBag=true;
+            }
             foreach(var g in groups.Where(g=>settings.ItemHomes.ContainsKey(g.Key.Id)))
             {
                 var item=g.First().Item;
                 string key=settings.ItemHomes[item.Id];
-                int amount=remaining[g.Key]-BagRoom(item);
-                if(amount>0 && key!=bag && output.ContainsKey(key) && settings.Accepts(item,key))
-                    remaining[g.Key]-=Add(key,item,amount);
+                if(key!=bag && output.ContainsKey(key) && settings.Accepts(item,key))Claim(item,key);
             }
             foreach(var g in groups.Where(g=>settings.ManualRoute(g.First().Item.Group))
                 .OrderByDescending(g=>settings.Reserves(g.First().Item.Group)))
             {
                 var item=g.First().Item;
-                int amount=remaining[g.Key]-(settings.NoBag.Contains(item.Id)?0:BagRoom(item));
-                if(amount<=0)continue;
+                if(remaining[g.Key]==0)continue;
                 foreach(string key in routing.For(item))
                 {
                     if(key==bag && !settings.NoBag.Contains(item.Id) && !Reserved(item))break;
                     if(key==bag || !output.ContainsKey(key))continue;
-                    int n=Add(key,item,amount);
-                    remaining[g.Key]-=n;amount-=n;
-                    if(amount==0)break;
+                    Claim(item,key);
+                    if(remaining[g.Key]==0)break;
                 }
             }
         }
@@ -550,6 +562,8 @@ internal static class Planner
         // invalidate independent merges into existing stacks.
         Plan CapacityFallback(string error)
         {
+            if(claimedBag && !deferBagClaims)
+                return BuildCore(scope,settings,name,facts,originalBag,recipes,depositKept,transit,true);
             if(transit!=null || depositKept is {Count:>0} || originalBag!=null &&
                Totals(before[bag]).Any(p=>p.Value>bagLimit.GetValueOrDefault(p.Key)))return Abort(error);
             var picks=items.Where(p=>!p.Item.Unique && p.Item.Limit>p.Item.Count)

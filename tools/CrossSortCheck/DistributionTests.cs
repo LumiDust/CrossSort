@@ -698,6 +698,29 @@ internal static class DistributionTests
         var kept=Planner.Build(conflict,policy,id=>id.ToString());
         test(kept.WarehouseSort && !kept.PartialSort && kept.Result["A"].All(x=>x?.Group==17)
             && kept.Result["B"].All(x=>x?.Group==8),"full cycle gives manual groups precedence over no-bag recommendations");
+        foreach(bool single in new[]{false,true})
+        {
+            var priorities=SortingPresets.Automatic();priorities.Normalize();
+            if(single)priorities.PreferItem(1,"A");
+            else priorities.AssignDepot(17,"A");
+            priorities.AssignDepot(8,"A");priorities.RecommendedRoutes[8]=false;
+            priorities.SetNoBag(3,true);
+            var source=new Store("bag","bag",[X(1,17),X(3,8),null,null],default);
+            var first=new Store("A","A",[null],default);
+            var second=new Store("B","B",[null],default);
+            var both=Planner.Build([source,first,second],priorities,id=>id.ToString());
+            test(both.WarehouseSort && !both.PartialSort && both.Result["A"][0]?.Id==1 &&
+                both.Result["B"][0]?.Id==3 && both.Result["bag"].All(x=>x==null),
+                $"manual bag stock claims its destination before a no-bag recommendation, single={single}");
+            var tight=Planner.Build([source,first],priorities,id=>id.ToString());
+            test(tight.WarehouseSort && !tight.PartialSort && tight.Result["A"][0]?.Id==3 &&
+                tight.Result["bag"].OfType<Stack>().Single().Id==1,
+                $"manual bag surplus can still stay when no-bag stock has no alternative, single={single}");
+            var full=Planner.Build([source,first,second with{Slots=[X(4,9)]}],priorities,id=>id.ToString());
+            test(full.WarehouseSort && !full.PartialSort && full.Result["A"][0]?.Id==3 &&
+                full.Result["B"][0]?.Id==4 && full.Result["bag"].OfType<Stack>().Single().Id==1,
+                $"manual bag stock releases a slot when existing remote stock would be displaced, single={single}");
+        }
         var handy=SortingPresets.Automatic();handy.Normalize();
         handy.AssignDepot(17,"A");handy.SetHandy(1,true);
         var protectedPlan=Planner.Build([new("bag","bag",new Stack?[3],default),
