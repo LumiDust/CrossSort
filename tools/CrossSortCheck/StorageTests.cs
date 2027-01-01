@@ -4,8 +4,54 @@ using Stack=CrossSort.Stack;
 
 internal static class StorageTests
 {
+    private static void RetainerPriority(Action<bool,string> check)
+    {
+        static Stack Item(uint id,int group,bool hq=false)=>new(id,hq,1,99,group);
+        var rules=SortingPresets.Automatic();rules.Normalize();
+        rules.SetDestinations(9,["B","A"]);
+        rules.AssignDepot(17,"A");
+        rules.AssignDepot(12,"B");rules.RecommendedRoutes[12]=false;
+        rules.AssignDepot(14,"B");
+        rules.SetLocalRows("A",[14,12,9,17,8,1]);
+        rules.SetLocalRows("A",[264,257]);
+        var homes=new Dictionary<int,string>{{12,"A"},{8,"A"},{1,"A"}};
+        var pinned=Item(90,1) with{Locked=true};
+        Stack?[] items=[Item(1,249),pinned,Item(2,14),Item(3,257),Item(4,17),Item(5,12),Item(6,9),
+            Item(7,264),Item(3,257,true),null];
+        var saved=JsonConvert.SerializeObject(rules);
+        var packed=Planner.Pack("A",items,rules,null,null,homes);
+        check(packed[1]==pinned && packed[^1]==null &&
+            packed.OfType<Stack>().Select(x=>x.Id).SequenceEqual(new uint[]{6,90,4,5,7,3,3,1,2}) &&
+            packed[5]!.Hq && !packed[6]!.Hq,
+            "retainer packs manual groups, adjusted recommendations, automatic parents and overflow by local priority");
+        check(Planner.Pack("A",packed,rules,null,null,homes).SequenceEqual(packed) &&
+            JsonConvert.SerializeObject(rules)==saved,
+            "retainer packing keeps matching priority, routes and locked slots stable across runs");
+
+        var nested=SortingPresets.Copy(rules);
+        nested.AssignDepot(8,"A");nested.AssignDepot(257,"A");
+        var siblings=Planner.Pack("A",[Item(3,257),Item(7,264)],nested,null,null);
+        check(siblings[0]!.Group==264 && siblings[1]!.Group==257,
+            "local sibling order works when a detached child and an inherited child share a retainer");
+
+        var inbound=SortingPresets.Copy(rules);
+        inbound.AssignDepot(14,"A");inbound.RecommendedRoutes[14]=false;
+        inbound.SetLocalRows("A",[12,14]);
+        var local=Planner.Pack("A",[Item(5,12),Item(2,14)],inbound,null,null,homes);
+        check(local[0]!.Group==14,"a temporary exchange does not push the retainer's assigned categories behind incoming stock");
+
+        rules.AssignDepot(8,"B");
+        int backup=rules.AddClass(new(){Name="备用家具",Preset=false,Types=[57],AfterPreset=true},"A");
+        rules.SetLocalRows("A",[backup,17]);
+        static ItemFacts Facts(uint id)=>new(id,"sample",0,99,false,id==3?57:64,0,0,false,0,false,0,0,0);
+        var supplement=Planner.Pack("A",[Item(7,264),Item(4,17),Item(3,257)],rules,Facts,null);
+        check(supplement.Select(x=>x!.Id).SequenceEqual(new uint[]{3,4,7}) && supplement[0]!.Group==257,
+            "manually arranged supplementary row gets its own position without changing the item's classification");
+    }
+
     internal static void Run(Action<bool,string> check)
     {
+        RetainerPriority(check);
         static Stack X(uint id,int n=1,bool hq=false,int group=1)=>new(id,hq,n,99,group);
         static Store S(string key,params Stack?[] cells)=>new(key,key,cells,default);
         static Plan Quick(List<Store> scope,Options options,DepositPick[]? picks=null,Dictionary<uint,List<Formula>>? recipes=null)
@@ -105,6 +151,42 @@ internal static class StorageTests
         Verify(stores,p);
         check(p.Result["bag"][0]==X(1,8) && p.Result["B"][0]==X(1,12),"quick respects supply tree");
         o.Targets.Clear();
+        {
+            static Stack Furniture(uint id,int n=1)=>X(id,n,group:8);
+            static Plan StoreSurplus(List<Store> scope,Options rules,int freeSlots=0)=>
+                Deposits.Build(scope,rules,id=>id.ToString(),[],new Dictionary<Cell,Stack>(),quick:true,goal:new(freeSlots));
+            var smart=SortingPresets.Automatic();
+            smart.Normalize();
+            List<Store> split=[S("bag",Furniture(101,3),Furniture(102,6),Furniture(103),null),
+                S("A",Furniture(101,12),null,null,null),S("B",Furniture(102,10),Furniture(104),Furniture(105),null)];
+            var placed=StoreSurplus(split,smart);
+            check(Verify(split,placed).Visits.Select(v=>v.Key).SequenceEqual(["B","A"]) &&
+                placed.Result["B"].Contains(Furniture(101,3)) && placed.Result["B"].Contains(Furniture(102,16)) &&
+                placed.Result["A"][0]==Furniture(101,12) && placed.Result["A"].Contains(Furniture(103)),
+                "smart quick keeps one primary per automatic class, including full-store merges, before overflow");
+            List<Store> partial=[S("bag",Furniture(106,10),null),S("A",Furniture(106,10),null),
+                S("B",Furniture(106,95),Furniture(107))];
+            var packed=StoreSurplus(partial,smart);
+            check(Verify(partial,packed).Visits.Select(v=>v.Key).SequenceEqual(["B","A"]) &&
+                packed.Result["B"][0]==Furniture(106,99) && packed.Result["A"][0]==Furniture(106,16),
+                "smart quick fills a primary stack and deposits only the remainder into a secondary store");
+            var limited=StoreSurplus(split,smart,2);
+            check(Verify(split,limited).Visits.Single().Key=="B" && limited.Result["bag"].Count(x=>x==null)==2,
+                "smart space target uses the same primary over a matching stack in another store");
+            smart.StorageMode=StorageMode.Minimal;
+            var minimal=StoreSurplus(split,smart);
+            check(minimal.Result["A"][0]==Furniture(101,15),"minimal mode still favours a matching stack");
+            smart.StorageMode=StorageMode.Smart;
+            smart.Strict.Add("B");
+            smart.RemoveFromStore(8,"A");
+            smart.PreferItem(101,"A");
+            split.Add(S("bird",null,null,null));
+            var exceptions=StoreSurplus(split,smart);
+            check(Verify(split,exceptions).Visits.Count==2 && exceptions.Result["A"][0]==Furniture(101,15) &&
+                exceptions.Result["B"].SequenceEqual(split[2].Slots) && exceptions.Result["bird"].Contains(Furniture(102,6)) &&
+                exceptions.Result["bird"].Contains(Furniture(103)),
+                "smart quick honours item exceptions, exclusion and dedicated stores when choosing the primary");
+        }
         {
             var rules=new Options();
             rules.SetDestinations(1,["A","B"]);

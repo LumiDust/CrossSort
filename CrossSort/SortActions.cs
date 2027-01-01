@@ -10,7 +10,7 @@ public sealed partial class Plugin
         get
         {
             var goal=sortChoice.Goal(settings);
-            if(settings.TransitOnly || goal?.Returns!=null || goal==null && !sortChoice.Current(settings.QuickByDefault))return goal;
+            if(settings.TransitOnly || goal?.OnlySpace==true || goal?.Returns!=null || goal==null && !sortChoice.Current(settings.QuickByDefault))return goal;
             return (goal??new()) with{Arrange=settings.ArrangeBackpack,Refill=settings.RefillBackpackKits};
         }
     }
@@ -21,6 +21,45 @@ public sealed partial class Plugin
     private bool quickMode=>!settings.TransitOnly && (sortTarget!=null || sortChoice.Current(settings.QuickByDefault));
     private string SortModeLabel=>settings.TransitOnly?"背包仅中转":sortTarget?.Label??SortChoice.Name(quickMode);
     private const string FreeHint="达到目标空格即停止存入。清单补货会预留这些空格。";
+    private const string OnlySpaceHint="先在背包内合堆，再按保留规则存入所选仓库。达到目标即停，不补货、不重排。";
+    private int spaceTarget;
+
+    private bool SpaceShortcut()
+    {
+        Flow("腾空格");
+        if(Button("腾空格",sortTarget?.OnlySpace==true))
+        {
+            spaceTarget=settings.SpaceTarget??settings.FreeSlotTarget;
+            ImGui.OpenPopup("##spaceOnly");
+        }
+        if(ImGui.IsItemHovered())ImGui.SetTooltip(OnlySpaceHint);
+        if(!ImGui.BeginPopup("##spaceOnly"))return false;
+        try
+        {
+            ImGui.SetNextItemWidth(136*Scale);
+            if(ImGui.InputInt("目标空格",ref spaceTarget))spaceTarget=Math.Clamp(spaceTarget,1,140);
+            Hint("只存不取，保留常用、备料和启用清单。");
+            if(deposits.Count!=0 || delivered.Count!=0)
+                ImGui.TextColored(Amber,"请先完成或清除「本次入库」。");
+            else if(Primary("预览腾空"))
+            {
+                ImGui.CloseCurrentPopup();
+                if(settings.SpaceTarget!=spaceTarget){settings.SpaceTarget=spaceTarget;SavePreferences();}
+                sortChoice.SelectGoal(QuickGoal.Space(spaceTarget));
+                dirty=true;showWarnings=false;
+                if(!demo)StartReview();
+                return true;
+            }
+            if(sortTarget?.OnlySpace==true && Button("返回默认整理"))
+            {
+                ImGui.CloseCurrentPopup();
+                sortChoice.Reset();dirty=true;showWarnings=false;
+                return true;
+            }
+            return false;
+        }
+        finally{ImGui.EndPopup();}
+    }
     private static string ModeHint(bool quick)=>quick
         ?"保留常用、备料和启用清单，尽量合堆入库。只按清单取回，不重排其他仓库。"
         :"按分类和保留规则跨仓存取，再整理各仓内部格位。";
@@ -52,8 +91,14 @@ public sealed partial class Plugin
         foreach(bool quick in new[]{true,false})
         {
             string label=SortChoice.Name(quick)+(!defaults && quick==usual?"    · 默认":"");
-            if(ImGui.MenuItem(label,"",quick==current))Choose(quick,false);
+            if(ImGui.MenuItem(label,"",quick==current && (defaults || sortTarget?.OnlySpace!=true)))Choose(quick,false);
             if(ImGui.IsItemHovered())ImGui.SetTooltip(ModeHint(quick));
+        }
+        if(!defaults && sortTarget?.OnlySpace==true)
+        {
+            ImGui.Separator();
+            ImGui.TextDisabled(sortTarget.Label);
+            return;
         }
         if(!current)return;
         ImGui.Separator();
@@ -90,7 +135,7 @@ public sealed partial class Plugin
         ImGui.TextColored(settings.TransitOnly || quickMode!=settings.QuickByDefault?Aqua:Gold,SortModeLabel);
         if(ImGui.IsItemHovered())ImGui.SetTooltip(settings.TransitOnly?
             "仅整理勾选的仓库。要存入背包余量，请先在整理预览中勾选背包。":
-            sortTarget?.FreeSlots>0?FreeHint:sortTarget?.Returns!=null?"只归还所选清单的余量。":ModeHint(quickMode));
+            sortTarget?.OnlySpace==true?OnlySpaceHint:sortTarget?.FreeSlots>0?FreeHint:sortTarget?.Returns!=null?"只归还所选清单的余量。":ModeHint(quickMode));
         Same();
         bool start=Primary("开始整理");
         if(ImGui.IsItemHovered())ImGui.SetTooltip("库存未读全时先读取，确认后才移动物品。");

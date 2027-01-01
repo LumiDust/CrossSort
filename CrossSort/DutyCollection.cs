@@ -2,6 +2,48 @@ namespace CrossSort;
 
 internal sealed record DutySet(uint Id,string Name,uint Type,int Level,uint[] Items);
 
+internal readonly record struct DutyGear(uint Id,string Name,uint Group,string GroupName,uint Slot)
+{
+    internal static DutyGear From(Lumina.Excel.Sheets.Item row)=>new(row.RowId,row.Name.ToString(),
+        row.ClassJobCategory.RowId,row.ClassJobCategory.ValueNullable?.Name.ToString().Trim()??"",
+        row.EquipSlotCategory.RowId);
+}
+
+public sealed partial class Options
+{
+    // 角色设置按副本独立保存。相同装备可能来自多个副本。
+    public Dictionary<uint,DutySelection> DutySelections {get;set;}=[];
+}
+
+public sealed class DutySelection
+{
+    public uint Group {get;set;}
+    public bool OnlyPicked {get;set;}
+    public HashSet<uint> Picks {get;set;}=[];
+
+    internal bool Includes(uint id,uint group)=>OnlyPicked?Picks.Contains(id):Group==0 || Group==group;
+
+    internal void Pick(uint id,bool selected)
+    {
+        if(selected)Picks.Add(id);
+        else Picks.Remove(id);
+        if(Picks.Count==0)OnlyPicked=false;
+    }
+
+    // 搜索、待收集等显示筛选不改变分母。目录更新后不能把失效自选项当作收齐。
+    internal DutyProgress Progress(ReadOnlySpan<DutyGear> gear,Func<uint,bool> seen)
+    {
+        int collected=0,total=0;
+        foreach(var item in gear)
+        {
+            if(!Includes(item.Id,item.Group))continue;
+            total++;
+            if(seen(item.Id))collected++;
+        }
+        return OnlyPicked && total!=Picks.Count?default:new(collected,total);
+    }
+}
+
 internal readonly record struct DutyProgress(int Collected,int Total)
 {
     internal bool Complete=>Total>0 && Collected==Total;
@@ -19,6 +61,18 @@ internal readonly record struct DutyProgress(int Collected,int Total)
         }
         return new(collected,items.Length);
     }
+}
+
+// 设置预览和自动化可能交替查询不同副本。只为已核实的目录创建观察记录。
+internal sealed class DutyObservations
+{
+    private readonly Dictionary<uint,DutyObservation> observations=[];
+    internal DutyObservation For(uint duty)
+    {
+        if(!observations.TryGetValue(duty,out var entry))observations[duty]=entry=new();
+        return entry;
+    }
+    internal void Reset()=>observations.Clear();
 }
 
 // 退本后不能沿用上一轮的仓库快照。只向收藏簿写入本轮实物核对过的正向记录。

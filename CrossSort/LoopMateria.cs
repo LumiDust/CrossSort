@@ -10,24 +10,15 @@ namespace CrossSort;
 
 public sealed partial class Plugin
 {
-    private enum MateriaStep { Opening,Scan,Confirm,Verify,Closing }
-    private sealed class MateriaRun(ulong owner,uint territory,uint job)
+    private sealed class MateriaRun(ulong owner,uint territory,uint job,long started):MateriaTiming(started)
     {
         internal readonly ulong Owner=owner;
         internal readonly uint Territory=territory,Job=job;
-        internal MateriaStep Step;
-        internal long Next,Deadline;
         internal nint Window;
         internal ushort WindowId;
         internal int CompletedSlots;
         internal LoopMateriaPiece Selected;
         internal Dictionary<uint,int> Before=[];
-        internal void Enter(MateriaStep step,long now)
-        {
-            Step=step;
-            Next=now+250;
-            Deadline=now+12000;
-        }
     }
 
     private MateriaRun? loopMateria;
@@ -37,7 +28,7 @@ public sealed partial class Plugin
     {
         var run=loopMateria;
         loopMateria=null;
-        if(run==null || run.Step is MateriaStep.Opening or MateriaStep.Closing ||
+        if(run==null || run.Step is MateriaStep.Preparing or MateriaStep.Opening or MateriaStep.Closing ||
             !framework.IsInFrameworkUpdateThread || !IpcReady || run.Owner!=player.ContentId ||
             run.Territory!=client.TerritoryType || run.Job!=player.ClassJob.RowId || gui.GameUiHidden)return;
         try
@@ -127,21 +118,18 @@ public sealed partial class Plugin
             typeof(InventoryManager).Assembly.GetName().Version is not {Major:7,Minor:58})
             return "failed:当前角色、游戏状态或客户端版本不支持精炼。";
         var now=Environment.TickCount64;
-        var run=loopMateria;
-        if(run!=null)
-        {
-            if(run.Owner!=player.ContentId || run.Territory!=client.TerritoryType || run.Job!=player.ClassJob.RowId)
-                return "failed:精炼期间角色、区域或职业已改变。";
-            if(now>=run.Deadline)return $"failed:精炼等待超时（{run.Step}），请检查装备与背包。";
-            if(now<run.Next)return "running";
-            run.Next=now+150;
-        }
+        var run=loopMateria??=new(player.ContentId,client.TerritoryType,player.ClassJob.RowId,now);
+        if(run.Owner!=player.ContentId || run.Territory!=client.TerritoryType || run.Job!=player.ClassJob.RowId)
+            return "failed:精炼期间角色、区域或职业已改变。";
+        if(run.Expired(now))return $"failed:精炼等待超时（{run.Step}），请检查装备与背包。";
+        if(now<run.Next)return "running";
+        run.Next=now+150;
         var manager=InventoryManager.Instance();
         var equipped=manager==null?null:manager->GetInventoryContainer(InventoryType.EquippedItems);
         if(equipped==null || !equipped->IsLoaded || equipped->Items==null || equipped->Size<13 || equipped->Items[0].ItemId==0)
             return "running";
         var agent=AgentMaterialize.Instance();
-        if(run==null)
+        if(run.Step==MateriaStep.Preparing)
         {
             if(!HasBondedGear(equipped))return "succeeded";
             if(!QuestManager.IsQuestComplete(66174u))return "failed:尚未解锁精炼魔晶石。";
@@ -151,8 +139,7 @@ public sealed partial class Plugin
             if(!ActionIdle() || CofferInventoryBusy())return "running";
             var actions=ActionManager.Instance();
             if(actions==null || !actions->UseAction(ActionType.GeneralAction,14))return "failed:未能打开精炼魔晶石窗口。";
-            loopMateria=new(player.ContentId,client.TerritoryType,player.ClassJob.RowId);
-            loopMateria.Enter(MateriaStep.Opening,now);
+            run.Enter(MateriaStep.Opening,now);
             return "running";
         }
 

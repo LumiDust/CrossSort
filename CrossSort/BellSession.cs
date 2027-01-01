@@ -28,8 +28,10 @@ internal sealed class BellSession
     public ulong RetryTarget {get;private set;}
     internal bool AwaitingReply=>Phase==BellPhase.Opening || Searching && RetryTarget!=0;
     internal readonly BellFocus Focus=new();
+    internal bool CanFollow(long now,ulong player,uint territory)=>
+        Searching && owner==player && territory==zone && now<deadline;
     internal bool CanPrepare(long now,ulong player,uint territory)=>
-        Searching && RetryTarget==0 && owner==player && territory==zone && now<deadline;
+        RetryTarget==0 && CanFollow(now,player,territory);
 
     // The CN client can report LogMessage 1308 through both toast and chat.
     // Only record the rejection here. The framework must still observe the UI first.

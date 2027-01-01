@@ -142,7 +142,7 @@ public sealed partial class Plugin
             {
                 ImGui.AlignTextToFramePadding();
                 ImGui.TextColored(Gold,sortTarget?.Label??"背包整理");
-                if(ImGui.IsItemHovered())ImGui.SetTooltip(ModeHint(true));
+                if(ImGui.IsItemHovered())ImGui.SetTooltip(sortTarget?.OnlySpace==true?OnlySpaceHint:ModeHint(true));
             }
             else StorageModePicker();
             var keys=LookupKeys().ToArray();
@@ -157,6 +157,7 @@ public sealed partial class Plugin
                     Change();return true;
                 }
             }
+            if(section==0 && !settings.TransitOnly && SpaceShortcut())return true;
             Flow("仅排背包");
             if(Button("仅排背包")){Navigate(4);return true;}
             if(demo && !settings.TransitOnly)

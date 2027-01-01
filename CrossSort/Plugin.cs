@@ -99,7 +99,7 @@ public sealed partial class Plugin : IDalamudPlugin
         config.CompanyAccess??=new();
         config.CompanyProfiles??=new();
         commands.AddHandler(Command,new CommandInfo((_,args)=>{
-            if(native!=null && !args.Trim().Equals("stop",StringComparison.OrdinalIgnoreCase))return;
+            if((native!=null || listing!=null) && !args.Trim().Equals("stop",StringComparison.OrdinalIgnoreCase))return;
             switch(args.Trim().ToLowerInvariant())
             {
                 case "stop": StopManualCompany();EndLoopTask("用户停止。");EndCompanyTask("用户停止。");StopTasks("用户停止。");break;
@@ -174,18 +174,20 @@ public sealed partial class Plugin : IDalamudPlugin
         bool backpack=Bag.Contains(item.ContainerType);
         bool storage=backpack || RetainerPages.Contains(item.ContainerType) || Saddle.Contains(item.ContainerType);
         uint id=item.BaseItemId;
-        if(id==0 || Running || native!=null || sortDialog || character==0 || character!=player.ContentId)return;
+        if(id==0 || listing!=null || Running || native!=null || sortDialog || character==0 || character!=player.ContentId)return;
         // Other inventory menus (including the armoury) may classify an item
         // without becoming a storage source. Never infer an ID from a hover.
         if(data.GetExcelSheet<Item>().GetRowOrDefault(id) is not {} row || row.Name.IsEmpty)return;
         ulong owner=character;
         int slot=backpack?((int)item.ContainerType-(int)Inv.Inventory1)*35+(int)item.InventorySlot:0;
-        var source=new SourceSlot(slot/35,slot%35);
+        var container=item.ContainerType;
+        string? saleKey=NativeSaleStore(container);
+        var source=new SourceSlot(saleKey==null?-1:Array.IndexOf(StorePages(saleKey),container),(int)item.InventorySlot);
         var qty=item.Quantity;
         bool hq=item.IsHq;
         bool Ready()
         {
-            if(Running || native!=null || sortDialog || ipcRequest?.Active==true || owner!=character || owner!=player.ContentId)return false;
+            if(listing!=null || Running || native!=null || sortDialog || ipcRequest?.Active==true || owner!=character || owner!=player.ContentId)return false;
             if(demo)Reset(false);
             return true;
         }
@@ -200,6 +202,12 @@ public sealed partial class Plugin : IDalamudPlugin
         args.AddMenuItem(new MenuItem{PrefixChar='C',PrefixColor=34,Name="跨仓整理",IsSubmenu=true,OnClicked=click=>{
             if(!Ready())return;
             List<IMenuItem> choices=[new MenuItem{Name="库存与配方",OnClicked=_=>{if(Ready()){Open();LookUp(id);}}}];
+            if(saleKey!=null && source.Page>=0 && Marketable(id))
+                choices.Add(new MenuItem{Name="上架市场…",OnClicked=_=>{
+                    if(!Ready())return;
+                    if(NativeSaleStore(container)!=saleKey){toasts.ShowNormal("市场上架 · 来源仓库已切换，请重新选择。");return;}
+                    ListNativeSlot(saleKey,source,id,hq,(int)qty);
+                }});
             if(backpack && !settings.TransitOnly)
                 choices.Add(new MenuItem{Name="本次存入…",OnClicked=_=>{
                     if(!Ready() || settings.TransitOnly)return;
@@ -240,6 +248,10 @@ public sealed partial class Plugin : IDalamudPlugin
     }
     private void Reset(bool example)
     {
+        listing=null;
+        saleBird=null;
+        saleCells.Clear();
+        markedOffers.Clear();
         EndLoopTask("角色或模式变更。");
         EndCompanyTask("角色或模式变更。");
         ResetManualCompany();

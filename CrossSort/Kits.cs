@@ -115,6 +115,7 @@ public sealed partial class Options
         set=>stockHints=Enum.IsDefined(value)?value:StockHintMode.Always;
     }
     public int FreeSlotTarget {get;set;}=20;
+    public int? SpaceTarget {get;set;}
     public bool FreeByDefault {get;set;}
     public bool KitTopUp {get;set;}
     public bool KitAutoCraft {get;set;}
@@ -135,6 +136,7 @@ public sealed partial class Options
             StockBands.Remove(id);
         IdleDays=Math.Clamp(IdleDays,1,365);
         FreeSlotTarget=Math.Clamp(FreeSlotTarget,1,140);
+        if(SpaceTarget is {} target)SpaceTarget=Math.Clamp(target,1,140);
         Kits??=[];
         Kits.RemoveAll(k=>k==null);
         NormalizeProfiles();
@@ -200,10 +202,12 @@ public sealed partial class Options
 
 internal sealed record QuickGoal(int FreeSlots=0,IReadOnlyDictionary<uint,KitAmount>? Returns=null)
 {
+    internal static QuickGoal Space(int slots)=>new(Math.Clamp(slots,1,140)){OnlySpace=true};
+    internal bool OnlySpace {get;private init;}
     internal Guid ReceiptRun {get;init;}
     internal IReadOnlyDictionary<(uint,bool),ReturnLimit>? Limits {get;init;}
     internal bool Arrange {get;init;}
     internal bool Refill {get;init;}
-    internal string Label=>Limits!=null?"归还本次余量":Returns!=null?"清单归还":FreeSlots>0?$"背包 · 留空 {FreeSlots} 格":"背包整理";
+    internal string Label=>OnlySpace?$"只存不取 · 留 {FreeSlots} 格":Limits!=null?"归还本次余量":Returns!=null?"清单归还":FreeSlots>0?$"背包 · 留空 {FreeSlots} 格":"背包整理";
     internal bool Allows(Stack x)=>Returns==null || Returns.TryGetValue(x.Id,out var amount) && amount.Includes(x.Hq);
 }

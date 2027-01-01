@@ -15,8 +15,6 @@ public sealed partial class Plugin
     private DutySetSearch? dutySearch;
     private DutySetRow[]? dutyRows;
     private (CollectionIndex Index,int Count,string Text,int Filter,int Type) dutyQuery;
-    private sealed record DutyRole(string Name,uint[] Items);
-    private readonly Dictionary<uint,DutyRole[]> dutyRoles=[];
 
     private DutySetSearch BuildDutySearch()
     {
@@ -26,19 +24,9 @@ public sealed partial class Plugin
         return new(sets,id=>sheet.GetRow(id).Name.ToString());
     }
 
-    // 采用物品表自身的可装备职业分组，保留剑盾、首饰等独立部件。
-    private DutyRole[] DutyRoles(DutySet duty)
-    {
-        if(dutyRoles.TryGetValue(duty.Id,out var groups))return groups;
-        var sheet=data.GetExcelSheet<Item>();
-        return dutyRoles[duty.Id]=duty.Items.Select(sheet.GetRow).GroupBy(i=>i.ClassJobCategory.RowId)
-            .Select(g=>new DutyRole(g.First().ClassJobCategory.ValueNullable?.Name.ToString()??"其他",
-                g.OrderBy(i=>i.EquipSlotCategory.RowId).ThenBy(i=>i.RowId).Select(i=>i.RowId).ToArray())).ToArray();
-    }
-
     private void DrawDutyGallery(CollectionIndex index)
     {
-        if(!demo && collectionBook==null)
+        if(!demo && (!GalleryReady || collectionBook==null || collectionBook.Owner!=character))
         {
             ImGui.TextDisabled("当前角色的收藏记录不可用。");
             return;
@@ -119,7 +107,11 @@ public sealed partial class Plugin
     {
         ImGui.TextColored(Gold,FitDepotLabel(row.Duty.Name,ImGui.GetContentRegionAvail().X));
         if(ImGui.IsItemHovered())ImGui.SetTooltip(row.Duty.Name);
-        Hint($"已收集  {row.Progress.Collected} / {row.Progress.Total}   ·   缺少 {row.Progress.Total-row.Progress.Collected} 件");
+        var details=DetailsFor(row.Duty);
+        var selection=DrawDutySelection(row.Duty.Id,details.Roles,seen);
+        var progress=selection.Progress(details.Gear,seen);
+        if(progress.Total==0)ImGui.TextColored(Amber,"目标与当前目录不符，请重新选择。");
+        else Hint($"已收集  {progress.Collected} / {progress.Total}   ·   缺少 {progress.Total-progress.Collected} 件");
         for(int i=0;i<DutyGearFilters.Length;i++)
         {
             string label=DutyGearFilters[i];
@@ -127,21 +119,31 @@ public sealed partial class Plugin
             if(ViewTab(label,dutyGearFilter==i)){dutyGearFilter=i;galleryId=0;}
         }
         bool any=false;
-        foreach(var group in DutyRoles(row.Duty))
+        foreach(var group in details.Roles)
         {
             bool heading=false;
             foreach(uint id in group.Items)
             {
+                if(!selection.Includes(id,group.Id))continue;
                 bool found=seen(id);
                 if(!row.Visible(id,dutyGearFilter,found))continue;
                 if(!heading)
                 {
                     heading=any=true;
                     ImGui.Separator();
-                    string name=$"{group.Items.Count(seen)}/{group.Items.Length}   {group.Name}";
+                    var items=selection.OnlyPicked?group.Items.Where(selection.Picks.Contains).ToArray():group.Items;
+                    string name=$"{items.Count(seen)}/{items.Length}   {group.Name}";
                     ImGui.TextColored(Gold,FitDepotLabel(name,ImGui.GetContentRegionAvail().X));
                     if(ImGui.IsItemHovered())ImGui.SetTooltip(group.Name);
                 }
+                bool pick=selection.Picks.Contains(id);
+                if(ImGui.Checkbox($"##dutyPick{id}",ref pick))
+                {
+                    selection.Pick(id,pick);
+                    SaveDutySelection(row.Duty.Id,selection);
+                }
+                if(ImGui.IsItemHovered())ImGui.SetTooltip(pick?"从本副本自选中移除":"加入本副本自选");
+                Same();
                 ExhibitRow(id,"",found?"已收集":"待收集",found,true);
                 if(galleryId!=id)continue;
                 ImGui.PushID((int)id);
@@ -151,5 +153,60 @@ public sealed partial class Plugin
             }
         }
         if(!any)ImGui.TextDisabled("当前筛选下没有装备。");
+    }
+
+    private DutySelection DrawDutySelection(uint duty,DutyRole[] roles,Func<uint,bool> seen)
+    {
+        settings.DutySelections??=[];
+        var target=settings.DutySelections.GetValueOrDefault(duty)??new DutySelection();
+        target.Picks??=[];
+        var role=Array.Find(roles,g=>g.Id==target.Group);
+        var label=target.OnlyPicked?"自选装备":target.Group==0?"全部职业组":role?.Name??"未知职业组";
+        ImGui.SetNextItemWidth(MathF.Min(216*Scale,ImGui.GetContentRegionAvail().X));
+        if(ImGui.BeginCombo("##dutyRole",label))
+        {
+            void Select(uint id,string title)
+            {
+                if(!ImGui.Selectable($"{title}###dutyGroup{id}",!target.OnlyPicked && target.Group==id))return;
+                target.Group=id;
+                target.OnlyPicked=false;
+                SaveDutySelection(duty,target);
+            }
+            Select(0,"全部职业组");
+            foreach(var group in roles)
+                if(group.Id!=0)Select(group.Id,$"{group.Name}    {group.Items.Count(seen)} / {group.Items.Length}");
+            ImGui.EndCombo();
+        }
+        if(ImGui.IsItemHovered())ImGui.SetTooltip(label);
+        string picks=target.Picks.Count==0?"自选 0":$"自选 {target.Picks.Count(seen)} / {target.Picks.Count}";
+        Flow(picks);
+        ImGui.BeginDisabled(target.Picks.Count==0);
+        if(ViewTab(picks,target.OnlyPicked))
+        {
+            target.OnlyPicked=!target.OnlyPicked;
+            SaveDutySelection(duty,target);
+        }
+        ImGui.EndDisabled();
+        if(ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))ImGui.SetTooltip("勾选装备后，点击这里仅查看自选进度。");
+        if(target.Picks.Count!=0)
+        {
+            Flow("清空自选");
+            if(Button("清空自选"))
+            {
+                target.Picks.Clear();
+                target.OnlyPicked=false;
+                SaveDutySelection(duty,target);
+            }
+        }
+        return target;
+    }
+
+    private void SaveDutySelection(uint duty,DutySelection target)
+    {
+        if(!demo && !GalleryReady)return;
+        if(target.Group==0 && target.Picks.Count==0)settings.DutySelections.Remove(duty);
+        else settings.DutySelections[duty]=target;
+        galleryId=0;
+        SavePreferences();
     }
 }

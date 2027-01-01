@@ -24,6 +24,8 @@ public sealed partial class Plugin
     private Plan CrossPlan(List<Store> source,Stack?[]? original=null,bool applyingPicks=true,bool quick=false,Options? proposal=null,QuickGoal? goal=null)
     {
         var settings=proposal??this.settings;
+        if(goal is {OnlySpace:true} && (deposits.Count!=0 || delivered.Count!=0 || settings.TransitOnly))
+            return new(source.ToDictionary(s=>s.Key,s=>s.Slots),["预览未应用，请先清除「本次入库」并勾选背包。"]);
         if(settings.TransitOnly)return Planner.Build(source,settings,Name,Info);
         if(goal!=null && (goal.Returns!=null || deposits.Count==0 && delivered.Count==0))
         {

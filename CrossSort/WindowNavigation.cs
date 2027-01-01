@@ -7,6 +7,15 @@ public sealed partial class Plugin
 {
     private InventoryGate? gate;
     private bool readBird;
+    private StorageBirdWindow? standaloneBird;
+    private StorageBirdWindow? SpaceBird=>spaceRequest is {Active:true} task?task:standaloneBird;
+    private unsafe bool WatchSpaceBird(StorageBirdWindow task)
+    {
+        if(!task.OpenedBird)return true;
+        var window=Ready("InventoryBuddy");
+        return task.ObserveBird(window==null?0u:window->Id);
+    }
+
     private void SwitchWindow(WindowTarget target)
     {
         StopBell();bellFault=false;nextTour=0;
@@ -32,7 +41,7 @@ public sealed partial class Plugin
         bool blocked=BlockingReason(canPrepare)!="" || transition.Bell && bellSession.CoolingDown(now);
         if(!blocked && canPrepare && transition.CanPrepare(now) && WaitForBellMount(now))return;
         Stack?[]? slots=null;
-        if(!transition.Bell && !blocked && !BellOpen() && active && Ready("InventoryBuddy")!=null && !SorterBusy("bird"))
+        if(!transition.ClosingBird && !blocked && !BellOpen() && active && Ready("InventoryBuddy")!=null && !SorterBusy("bird"))
         {
             slots=ReadSaddle();
         }
@@ -46,15 +55,42 @@ public sealed partial class Plugin
         }
         switch(action)
         {
-            case WindowAction.CloseBird: agent->Hide();return;
+            case WindowAction.CloseBird:
+                if(SpaceBird is {} closing)
+                {
+                    var window=Ready("InventoryBuddy");
+                    if(window==null || window->Id!=agent->GetAddonId() ||
+                        !closing.ClaimBirdClose(window->Id,!blocked && window->NumBlockingAddons==0,
+                            run?.Pending!=null || SorterBusy("bird") || CofferInventoryBusy()))
+                    {EndTour("鸟包已变化或仍在使用，已停止腾空。");return;}
+                }
+                agent->Hide();return;
             case WindowAction.OpenBird:
+                SpaceBird?.BeginBird();
                 agent->Show();
+                if(SpaceBird is {} shown)WatchSpaceBird(shown);
                 if(CurrentMetrics is {} metrics)metrics.Birds++;
                 return;
             case WindowAction.Wait:return;
         }
         gate=null;
+        if(transition.ClosingBird)SpaceBird?.BirdClosed();
         if(transition.Bell){BeginBellTour();return;}
+        if(transition.Target==WindowTarget.CloseStorageBird)
+        {
+            if(standaloneBird!=null)
+            {
+                standaloneBird=null;
+                // Preview still owns the staged read. A completed transfer has already
+                // verified its final inventory and cleared that read in EndTour.
+                if(readBird && staged.ContainsKey("bird"))PublishTour();
+                return;
+            }
+            if(spaceRequest is not {Active:true} task || Read(Bag,140) is not {} verified || !Ordered("bag"))
+            {EndTour("关闭鸟包后无法复查背包。");return;}
+            FinishSpace(task,verified);
+            return;
+        }
         if(slots==null){EndTour("未能核对鞍囊库存。");return;}
         if(transition.Target==WindowTarget.CheckBirdFirst)
         {
@@ -69,7 +105,8 @@ public sealed partial class Plugin
         if(transition.Target==WindowTarget.ReadBird)
         {
             staged["bird"]=new("bird",Label("bird"),slots,DateTime.Now);
-            PublishTour();
+            if(run==null && standaloneBird is {OpenedBird:true})SwitchWindow(WindowTarget.CloseStorageBird);
+            else PublishTour();
             return;
         }
         if(run is not {Executing:true,Done:false} job || job.Current.Key!="bird")
@@ -89,7 +126,13 @@ public sealed partial class Plugin
     private void BeginBellTour()
     {
         bellFault=false;nextTour=nextBellPoll=0;
-        if(run is {Executing:true} job)
+        if(listing is {} sale)
+        {
+            var route=sale.Legs.Select(l=>l.Seller).ToList();
+            tour=new(Environment.TickCount64,sale.Owner,client.TerritoryType,[],route.ToHashSet(),
+                route.Count==0?null:route);
+        }
+        else if(run is {Executing:true} job)
         {
             var visits=job.NextRetainers();
             tour=new(Environment.TickCount64,job.Owner,job.Zone,[],visits.ToHashSet(),visits);

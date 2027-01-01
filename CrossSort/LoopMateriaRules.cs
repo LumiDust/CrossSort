@@ -1,5 +1,22 @@
 namespace CrossSort;
 
+internal enum MateriaStep { Preparing,Opening,Scan,Confirm,Verify,Closing }
+
+// Poll renews the IPC lease, never the deadline for the current game operation.
+internal class MateriaTiming(long started)
+{
+    internal MateriaStep Step {get;private set;}=MateriaStep.Preparing;
+    internal long Next=started;
+    private long deadline=started+12000;
+    internal bool Expired(long now)=>now>=deadline;
+    internal void Enter(MateriaStep step,long now)
+    {
+        Step=step;
+        Next=now+250;
+        deadline=now+12000;
+    }
+}
+
 internal readonly record struct LoopMateriaPiece(int Slot,uint Id,bool Hq,ulong Crafter,ushort Bond)
 {
     internal bool Eligible=>Slot is >=0 and <=12 and not 5 && Id!=0 && Bond==10000;

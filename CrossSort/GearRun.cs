@@ -21,9 +21,21 @@ public sealed partial class Plugin
         public LeveRun? Sequence;
         public CabinetRun? Storage;
         public InnVisit? Inn;
+        // StartInn enters this step only after verifying the live clerk.
+        public PlannedTransfer? Transfer=>Step switch
+        {
+            GearStep.Inn when Actor!=0 && Inn is {} visit && visit.Stop.City==Zone=>
+                new(Owner,Zone,visit.Stop.Room,Deadline),
+            GearStep.Travel when InTransit is {Via:not GearTravel.Manual} hop=>
+                new(Owner,hop.From,hop.To,Deadline),
+            _=>null
+        };
+        public bool InnLoading;
         public RepairTask? Repair;
         public DresserTask? Dresser;
-        public bool CabinetChecked,WalkingToMarker,AllowCachedBox;
+        public bool CabinetChecked,AllowCachedBox;
+        public readonly InnApproach Desk=new();
+        public readonly BellMount Mount=new();
         public bool CacheOpening=>!Opened && !CabinetChecked && (Storage?.CachedWave??AllowCachedBox);
         public readonly CabinetDialog CabinetPrompt=new();
         public CabinetReopen? Reopen;
@@ -312,10 +324,14 @@ public sealed partial class Plugin
         var target=order.Target;
         bool cabinet=dest==null;
         bool changingArea=condition.Any(ConditionFlag.BetweenAreas,ConditionFlag.BetweenAreas51);
-        if(!opened || demo || !client.IsLoggedIn || player.ContentId!=job.Owner || character!=job.Owner ||
-           client.IsPvP || condition.Any(ConditionFlag.LoggingOut,ConditionFlag.InCombat,ConditionFlag.Unconscious) ||
-           job.Zone!=0 && (changingArea || job.Zone!=client.TerritoryType))
-        {EndGear("角色或场景状态已改变。");return;}
+        var transfer=job.Transfer;
+        ulong who=player.ContentId;
+        if(!opened || demo || !client.IsLoggedIn || character!=job.Owner ||
+           who!=job.Owner && (who!=0 || transfer==null) ||
+           client.IsPvP || condition.Any(ConditionFlag.LoggingOut,ConditionFlag.InCombat,ConditionFlag.Unconscious))
+        {EndGear("角色或登录状态已改变。");return;}
+        if(transfer==null && (job.Step is GearStep.Inn or GearStep.Travel || job.Zone!=0 && (changingArea || job.Zone!=client.TerritoryType)))
+        {EndGear("意外切换地图，已停止处理。");return;}
         if(now>=job.Deadline)
         {
             if(job.Reopen is {} reopen && job.Step is GearStep.Reopen or GearStep.LoadCabinet)
@@ -332,12 +348,41 @@ public sealed partial class Plugin
             EndGear(job.Approval is {Approved:false}?"二次确认超时，本次操作已取消。":job.Message+" 超时，未重试。");
             return;
         }
+        if(transfer is {} leg)
+        {
+            var presence=leg.Check(now,who,client.TerritoryType,changingArea || objects.LocalPlayer==null);
+            if(presence==MapPresence.Invalid)
+            {EndGear($"未能核实角色或当前地图 {client.TerritoryType} 与预定路线 {leg.From} → {leg.To}。");return;}
+            if(presence==MapPresence.Loading)
+            {
+                job.ArrivedAt=0;
+                if(job.Step==GearStep.Inn && (changingArea || client.TerritoryType==leg.To))
+                {
+                    job.InnLoading=true;
+                    job.Message="正在进入客房，等待地图加载";
+                }
+                return;
+            }
+            if(job.Step==GearStep.Inn)PollInn(job,now);
+            else PollHop(job,now);
+            return;
+        }
+        if(changingArea && job.Following){EndGear("步行途中意外切换地图。");return;}
         if(changingArea || objects.LocalPlayer==null)return;
+        if(PollWalk(job,now))
+        {
+            // A previously authorized coffer still needs receipt checks while
+            // moving. Never start a new one during planning, pause or a jump.
+            if(job.WalkingBox!=null)WalkingBoxSettled(job,now);
+            else if(job.Route is {Moving:true} && job.JumpStarted==null &&
+                job.Step==GearStep.Locate && (cabinet || job.Inn!=null) &&
+                job.Zone==client.TerritoryType && RideState()==MountPhase.Off)
+                TryWalkingBox(job,now);
+            return;
+        }
         if(job.Dresser is {} dresser && PollDresser(job,dresser,now))return;
         if(job.Step==GearStep.NextPickup){PollNextPickup(job,now);return;}
-        if(job.Repair is {} repair && job.Step!=GearStep.Travel){PollRepairs(job,repair,now);return;}
-        if(job.Step==GearStep.Inn){PollInn(job,now);return;}
-        if(job.Step==GearStep.Travel){PollHop(job,now);return;}
+        if(job.Repair is {} repair){PollRepairs(job,repair,now);return;}
         if((job.Approval!=null || job.Sequence!=null && job.Step==GearStep.Enable) && job.Step!=GearStep.Verify &&
            (gui.GameUiHidden || client.IsGPosing || BellOpen() || UnsafeWindow() ||
             Visible("InventoryBuddy") || Visible("Request") || Visible("JournalResult") ||
@@ -520,10 +565,12 @@ public sealed partial class Plugin
             else job.Message="请先关闭鸟包。";
             return;
         }
-        if(BlockingReason()!="" || UnsafeWindow() || Visible("Request") || Visible("JournalResult"))
+        string block=BlockingReason();
+        bool dialog=UnsafeWindow() || Visible("Request") || Visible("JournalResult");
+        if(block!="" || dialog)
         {
             if(job.Walking!=GearNavigation.Manual || job.Borrowed.Count!=0)
-                throw new InvalidOperationException("出现其他交互。");
+                throw new InvalidOperationException(dialog?"出现其他操作窗口，已停止。":block+"，已停止。");
             return;
         }
         if(job.Step==GearStep.Locate)
@@ -562,24 +609,20 @@ public sealed partial class Plugin
             {
                 BeginHop(job,dest,now);return;
             }
-            if(job.Walking!=GearNavigation.Manual && job.Zone==0)StopGearPath(job);
             if(!AtGearActor(job,out var actor))
             {
                 job.Arrival.Reset();
                 if(actor==null && dest==null)
                 {
-                    if(job.Walking!=GearNavigation.Manual)StopGearPath(job);
                     job.Message="等待当前地图的收藏柜加载。";return;
                 }
                 job.Zone=client.TerritoryType;
-                if(job.WalkingToMarker && actor!=null && job.Walking!=GearNavigation.Manual &&
-                   Vector3.DistanceSquared(actor.Position,dest!.Position)>2.25f)
+                if(job.Inn!=null && actor!=null && job.Endpoint.Stopped &&
+                   job.Desk.Last is {} point && Vector3.DistanceSquared(actor.Position,point)>9f)
                 {
-                    StopGearPath(job);job.WalkingToMarker=false;job.Next=now+500;return;
+                    StopGearPath(job);job.Next=now+500;return;
                 }
-                job.WalkingToMarker=job.Inn!=null && actor==null;
                 ApproachGear(job,actor?.Position??dest!.Position,dest?.Name??"收藏柜",actor!=null);
-                if(job.Following && (cabinet || job.Inn!=null))TryWalkingBox(job,now);
                 return;
             }
             StopGearPath(job);

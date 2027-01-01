@@ -97,6 +97,7 @@ public sealed partial class Plugin
         if(!ready)ImGui.TextWrapped("库存未读全，仍可提前设置分类。点下方「读取库存」补齐。");
         else if(!report.Forecast && plan.Warnings.FirstOrDefault(w=>w.StartsWith("预览未应用")) is {} warning)
         {ImGui.PushStyleColor(ImGuiCol.Text,Amber);ImGui.TextWrapped(warning);ImGui.PopStyleColor();}
+        else if(plan.PartialSort)ImGui.TextColored(Amber,"仓位不足 · 本次仅合堆和仓内排序，暂不跨仓重分配。");
         if(quickMode)ImGui.TextDisabled("背包整理保留仓内顺序。要重排仓内物品，请切换全面整理。");
         ClassicBoard(report);
     }
@@ -154,13 +155,13 @@ public sealed partial class Plugin
     private void DrawAutomaticRows(ShelfAnalysis.Shelf shelf,List<DepotRow> pinned,DepotTree tree,bool forecast)
     {
         var key=shelf.Key;
-        var auto=shelf.Rows.Where(r=>!r.Assigned && settings.Classes.ContainsKey(r.Group) &&
+        var auto=shelf.Automatic.Where(r=>settings.Classes.ContainsKey(r.Group) &&
             !pinned.Any(p=>p.Id==r.Group && !p.Summary)).ToArray();
         if(auto.Length>0)
         {
             ImGui.PushID("predicted");
-            ImGui.TextDisabled(!forecast?"现有库存":ShelfLayout.UnassignedStrict(settings,key)?
-                "原仓暂留 · 可移出":"自动分配 · 可调整");
+            ImGui.TextDisabled("自动主仓 · 可拖动调整");
+            if(ImGui.IsItemHovered())ImGui.SetTooltip("每类自动选择一个主仓。主仓放不下的部分才分到其他仓库。");
             var rows=settings.LocalRows(key,auto.Select(r=>r.Group)).Select(id=>new DepotRow(id,0,false,false,false)).ToList();
             for(int i=0;i<auto.Length;i++)
             {
@@ -169,6 +170,8 @@ public sealed partial class Plugin
             }
             ImGui.PopID();
         }
+        DrawStoredRows(key,"补位存放",shelf.Overflow);
+        DrawStoredRows(key,!forecast?"现有库存":plan.PartialSort?"原仓暂留":plan.Inbound!=null?"背包整理后占用":"其他占用",shelf.Occupancy);
         if(shelf.Rows.FirstOrDefault(r=>!settings.Classes.ContainsKey(r.Group)) is {} other)
         {
             StockIcon(other.Sample);
@@ -176,20 +179,94 @@ public sealed partial class Plugin
         }
     }
 
-    private void ShelfRestrictions(string key)
+    // Occupied slots are not additional destinations. Clicking these rows
+    // shows the stock without selecting or moving the primary assignment.
+    private void DrawStoredRows(string key,string heading,ShelfAnalysis.Row[] stock)
+    {
+        if(stock.Length==0)return;
+        ImGui.PushID(heading);
+        ImGui.TextDisabled(heading);
+        foreach(var entry in stock)
+        {
+            ImGui.PushID(entry.Group);
+            StockIcon(entry.Sample);
+            string title=settings.GroupName(entry.Group);
+            string home=entry.Home==null?"":!plan.PartialSort?" · 主仓 "+SpaceLabel(entry.Home):
+                entry.Home==key?" · 拟主仓":" · 拟存 "+SpaceLabel(entry.Home);
+            string amount="  "+entry.Slots+" 格";
+            float width=ImGui.GetContentRegionAvail().X-ImGui.CalcTextSize(amount).X;
+            string line=home!="" && ImGui.CalcTextSize(title+home).X>width?
+                FitDepotLabel(title,width)+amount+"\n"+FitDepotLabel(home,ImGui.GetContentRegionAvail().X):
+                FitDepotLabel(title+home,width)+amount;
+            ImGui.PushStyleColor(ImGuiCol.Text,Rgb(colors.Muted));
+            if(ImGui.Selectable(line+"###stock"))OpenShelf(key,entry.Sample);
+            ImGui.PopStyleColor();
+            if(ImGui.IsItemHovered())ImGui.SetTooltip(title+home+amount+
+                (plan.PartialSort?"\n仓位不足，本次仅合堆和仓内排序，暂不跨仓重分配。":"\n仅显示本仓占用。")+
+                "\n点击查看物品格位，右键设置去向。");
+            if(ImGui.BeginPopupContextItem("stock-actions"))
+            {
+                ImGui.TextColored(Gold,settings.GroupPath(entry.Group));
+                if(ImGui.MenuItem("设为本仓首选"))SaveGroupHome(entry.Group,key);
+                if(ImGui.MenuItem("移出本仓，今后不放入"))ToggleShelfExclusion(entry.Group,key,true);
+                GroupMenu(entry.Group);
+                if(ImGui.MenuItem("编辑分类组"))EditShelfGroup(entry.Group);
+                if(ImGui.MenuItem("查看物品格位"))OpenShelf(key,entry.Sample);
+                ImGui.Separator();DestinationMenu(entry.Group);
+                ImGui.EndPopup();
+            }
+            ImGui.PopID();
+        }
+        ImGui.PopID();
+    }
+
+    private void ShelfRestrictions(string key,ShelfAnalysis.Shelf? shelf)
     {
         var blocked=settings.AvoidStores.Where(p=>p.Value.Contains(key)).Select(p=>p.Key).ToArray();
         if(blocked.Length==0)return;
-        if(ImGui.SmallButton($"不放入 {blocked.Length} 类 · 管理"))ImGui.OpenPopup("blocked");
+        if(ImGui.SmallButton($"已排除 {blocked.Length} 类 · 管理"))ImGui.OpenPopup("blocked");
+        if(ImGui.IsItemHovered())ImGui.SetTooltip("排除后不再自动分配到本仓。已在本仓的物品需执行全面整理才能移出。");
         if(ImGui.BeginPopup("blocked"))
         {
             foreach(int id in blocked)
             {
                 ImGui.PushID(id);
-                if(ImGui.SmallButton("允许放入"))ToggleShelfExclusion(id,key,false);
+                if(ImGui.SmallButton("恢复接收")){ToggleShelfExclusion(id,key,false);ImGui.CloseCurrentPopup();}
                 Same();Text(settings.GroupName(id));ImGui.PopID();
             }
             ImGui.EndPopup();
+        }
+        if(shelf!=null && key!="bag")DrawShelfExclusions(shelf,settings,true);
+    }
+
+    private void DrawShelfExclusions(ShelfAnalysis.Shelf shelf,Options rules,bool editable)
+    {
+        string key=shelf.Key;
+        foreach(var entry in shelf.Exclusions)
+        {
+            if(entry.After==0 && entry.Before==0)continue;
+            ImGui.PushID("excluded"+entry.Group);
+            string label=$"{rules.GroupName(entry.Group)} · {entry.Status}";
+            ImGui.PushStyleColor(ImGuiCol.Text,entry.After>0?Amber:Aqua);
+            if(!editable || entry.After==0)ImGui.TextWrapped(label);
+            else
+            {
+                if(ImGui.Selectable(label+"###held"))OpenShelf(key,entry.Sample);
+            }
+            ImGui.PopStyleColor();
+            if(editable && entry.After>0)
+            {
+                if(ImGui.IsItemHovered())ImGui.SetTooltip(label+"\n本仓已排除此分类。点击查看物品格位，右键管理排除规则。");
+                if(ImGui.BeginPopupContextItem("held-actions"))
+                {
+                    if(ImGui.MenuItem("查看物品格位"))OpenShelf(key,entry.Sample);
+                    if(ImGui.MenuItem("编辑分类组"))EditShelfGroup(entry.Group);
+                    if(ImGui.MenuItem("恢复本仓接收"))ToggleShelfExclusion(entry.Group,key,false);
+                    ImGui.EndPopup();
+                }
+            }
+            if(entry.After>0)ImGui.TextWrapped(entry.Reason);
+            ImGui.PopID();
         }
     }
 
@@ -235,7 +312,8 @@ public sealed partial class Plugin
                 string caption=(id>=1000?(settings.Classes[id].AfterPreset?"补位 · ":"自定义 · "):"预设 · ")+label+(assigned?(source==key?"  · 首选":"  · 备用"):
                     settings.Avoids(id,key)?"  · 不放入":source!="auto"?"  → "+SpaceLabel(source):"");
                 ImGui.TextColored(assigned?Aqua:Rgb(colors.Ink),FitDepotLabel(caption,available-actions));
-                if(ImGui.IsItemHovered())ImGui.SetTooltip(settings.GroupPath(id)+"\n"+(source=="auto"?"自动分配":"首选 "+SpaceLabel(source)));
+                if(ImGui.IsItemHovered())ImGui.SetTooltip(settings.GroupPath(id)+"\n"+(source=="auto"?"自动分配":"首选 "+SpaceLabel(source))+
+                    (settings.Avoids(id,key)?" · 本仓已排除":""));
                 RightButtons("编辑",action);
                 if(Button("编辑")){ImGui.CloseCurrentPopup();EditShelfGroup(id);}
                 Same();ImGui.BeginDisabled(!active);

@@ -64,7 +64,9 @@ public sealed partial class Plugin
         try
         {
             if(!visible) return;
-            if(native!=null)ImGui.TextColored(Gold,$"{native.Partner} 清单备料    取料完成后自动继续原清单");
+            bool freeing=spaceRequest is {Active:true};
+            if(freeing)ImGui.TextColored(Gold,$"腾空背包 · 目标 {spaceRequest!.Goal.FreeSlots} 格 · 只存不取");
+            else if(native!=null)ImGui.TextColored(Gold,$"{native.Partner} 清单备料    取料完成后自动继续原清单");
             else if(pendingNote?.Batch.Withdrawal is {} pick && ipcRequest?.Quick is {} quick)
                 ImGui.TextColored(Gold,$"快捷取货    {Name(pick.Id)} {pick.Grade} × {quick.Quantity}    取到背包");
             else if(pendingNote?.Batch is {FromKit:true,Pickup:{} kit})
@@ -73,7 +75,7 @@ public sealed partial class Plugin
                 ImGui.TextColored(Gold,$"外部补货清单    核对 {items.Count} 种材料");
             else if(pendingNote is {Refill:true} request)
                 ImGui.TextColored(Gold,$"读取完成后补货    {Name(request.Batch.Recipe.Product)}    制作 {request.Batch.Times} 次");
-            if(Button("停止读取")) {EndTour("已停止。本轮快照未应用。");return;}
+            if(Button(freeing?"停止腾空":"停止读取")) {EndTour(freeing?"腾空已停止，请核对背包。":"已停止。本轮快照未应用。");return;}
             Same();
             if(gate!=null){ImGui.TextColored(Gold,mountStatus!=""?mountStatus:gate.Status);return;}
             if(job==null)return;
@@ -81,6 +83,7 @@ public sealed partial class Plugin
             if(job.Queue.Count==0)
             {
                 ImGui.TextWrapped(bellSession.Message.Length>0?bellSession.Message:"正在核对雇员名单和整理范围…");
+                if(freeing)return;
                 if(bellSession.Searching && bellTransit==null && allowBellWalk && settings.WalkToBell &&
                    settings.GearPath!=GearNavigation.Manual && settings.LeveTravel!=GearTravel.Manual &&
                    !settings.TravelToBell && bellNoLocal && gearPickup==null &&
@@ -96,7 +99,8 @@ public sealed partial class Plugin
             ImGui.TextWrapped(string.Join("     ",job.Queue.Select(x=>x.Name+
                 (staged.TryGetValue(x.Key,out var s)?$"  {s.Slots.Count(y=>y!=null)}/175":x.Key==job.Current?.Key?"  读取中":"  等待"))));
             ImGui.Separator();
-            ImGui.TextDisabled(section is 1 or 2 or 6 or SpacePage || EquipmentPage?"读取后自动更新当前页面。期间请勿切换雇员或存取物品。":"完成后自动显示整理预览。期间请勿切换雇员或存取物品。");
+            ImGui.TextDisabled(freeing?"核对后按保留规则自动存入。期间请勿切换雇员或存取物品。":
+                section is 1 or 2 or 6 or SpacePage || EquipmentPage?"读取后自动更新当前页面。期间请勿切换雇员或存取物品。":"完成后自动显示整理预览。期间请勿切换雇员或存取物品。");
         }
         finally { ImGui.End(); }
     }

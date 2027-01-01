@@ -43,9 +43,12 @@
     <Compile Include="../../CrossSort/SpaceBreakdown.cs" Link="SpaceBreakdown.cs"/>
     <Compile Include="../../CrossSort/MergePlanner.cs" Link="MergePlanner.cs"/>
     <Compile Include="../../CrossSort/QuickStorage.cs" Link="QuickStorage.cs"/>
+    <Compile Include="../../CrossSort/StorageRequest.cs" Link="StorageRequest.cs"/>
     <Compile Include="../../CrossSort/KitTrips.cs" Link="KitTrips.cs"/>
     <Compile Include="../../CrossSort/Kits.cs" Link="Kits.cs"/>
     <Compile Include="../../CrossSort/Market.cs" Link="Market.cs"/>
+    <Compile Include="../../CrossSort/MarketListing.cs" Link="MarketListing.cs"/>
+    <Compile Include="../../CrossSort/ListingPlan.cs" Link="ListingPlan.cs"/>
     <Compile Include="../../CrossSort/InventoryJournal.cs" Link="InventoryJournal.cs"/>
     <Compile Include="../../CrossSort/StockTrends.cs" Link="StockTrends.cs"/>
     <Compile Include="../../CrossSort/StockAdvice.cs" Link="StockAdvice.cs"/>
@@ -67,6 +70,7 @@
     <Compile Include="../../CrossSort/DepotSelection.cs" Link="DepotSelection.cs"/>
     <Compile Include="../../CrossSort/Distribution.cs" Link="Distribution.cs"/>
     <Compile Include="../../CrossSort/ShelfAnalysis.cs" Link="ShelfAnalysis.cs"/>
+    <Compile Include="../../CrossSort/RetainerExchange.cs" Link="RetainerExchange.cs"/>
     <Compile Include="../../CrossSort/ShelfProposal.cs" Link="ShelfProposal.cs"/>
     <Compile Include="../../CrossSort/Advisor.cs" Link="Advisor.cs"/>
     <Compile Include="../../CrossSort/AdvisorClient.cs" Link="AdvisorClient.cs"/>
@@ -95,6 +99,7 @@
     <Compile Include="../../CrossSort/ProductionPlan.cs" Link="ProductionPlan.cs"/>
     <Compile Include="../../CrossSort/InventoryGate.cs" Link="InventoryGate.cs"/>
     <Compile Include="../../CrossSort/InteractionApproach.cs" Link="InteractionApproach.cs"/>
+    <Compile Include="../../CrossSort/RouteProgress.cs" Link="RouteProgress.cs"/>
     <Compile Include="../../CrossSort/BellSession.cs" Link="BellSession.cs"/>
     <Compile Include="../../CrossSort/BellRoutes.cs" Link="BellRoutes.cs"/>
     <Compile Include="../../CrossSort/RetainerTour.cs" Link="RetainerTour.cs"/>

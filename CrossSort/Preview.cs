@@ -290,6 +290,7 @@ public sealed partial class Plugin
 
     private void InvalidateSnapshots()
     {
+        ClearGridSelection();
         previewRead=null;
         stores.Clear();manual.Clear();nextRead=0;requiresRead=dirty=true;
         section=0;view="bag";page=0;
@@ -382,6 +383,7 @@ public sealed partial class Plugin
         if(ImGui.InputTextWithHint("##find","物品名或 ID",ref search,64) && search!="" && Hits(page)==0)
             page=Enumerable.Range(0,pages).FirstOrDefault(p=>Hits(p)>0,page);
         if(search!=""){Same();if(Button("清除"))search="";}
+        SaleSelectionBar();
         if(section==0 && view=="bag" && !settings.TransitOnly)
         {
             if(deposits.Count>0)
@@ -390,7 +392,7 @@ public sealed partial class Plugin
                 if(Button(DepositPick.SelectionLabel(deposits.Count))){OpenDepositList();return;}
             }
             if(depositNotice!="")ImGui.TextColored(Amber,depositNotice);
-            else if(bagSelection.Count>1)Hint($"已选 {bagSelection.Count} 格    拖到上方仓库指定去向，右键可批量设置数量");
+            else if(bagSelection.Count>1)Hint($"已选背包 {bagSelection.Count} 格    右键批量入库");
         }
         if(section==0 && !current.Cached && roster.ContainsKey(view) && Included(view))
         {
@@ -440,7 +442,7 @@ public sealed partial class Plugin
                 ImGui.PushTextWrapPos(0);
                 try { Movement(focus); }
                 finally { ImGui.PopTextWrapPos(); }
-                if(ImGui.SmallButton("取消选择")) {focus=0;selected.Clear();bagSelection.Clear();focusSlot=-1;}
+                if(ImGui.SmallButton("取消选择"))ClearGridSelection();
             }
             else
             {

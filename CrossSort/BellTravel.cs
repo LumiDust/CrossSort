@@ -141,7 +141,7 @@ public sealed partial class Plugin
             return "本批已有固定路线或操作记录，请在当前地图靠近雇员铃。";
         if(AvailablePath()==GearNavigation.Manual)return "等待寻路插件就绪，尚未传送。";
         if(LifeBusy() || Telepo.Instance()==null || Telepo.Instance()->ActiveTeleportRequest ||
-           VnavBusy() || pi.GetIpcSubscriber<ulong>("Navex.Move.CurrentPlanID").HasFunction && CurrentNavex()!=0)
+           NavigationBusy())
             return "等待其他传送或寻路任务结束。";
         if(InventoryConflict() is {Length:>0} conflict)return conflict;
         bool life=LifeTravelReady();
@@ -199,17 +199,29 @@ public sealed partial class Plugin
     private unsafe void PollBellTravel(BellTransit trip,long now)
     {
         var zone=client.TerritoryType;
-        bool loading=condition.Any(ConditionFlag.BetweenAreas,ConditionFlag.BetweenAreas51);
-        bool busy=loading || objects.LocalPlayer==null || BlockingReason()!="" || LifeBusy() ||
-            Telepo.Instance()==null || Telepo.Instance()->ActiveTeleportRequest;
-        if(!bellSession.Searching || character!=player.ContentId || condition.Any(ConditionFlag.LoggingOut,
+        ulong who=player.ContentId;
+        bool loading=MapLoading();
+        if(!bellSession.Searching || !client.IsLoggedIn || character!=trip.Transfer.Owner || condition.Any(ConditionFlag.LoggingOut,
            ConditionFlag.InCombat,ConditionFlag.Unconscious,ConditionFlag.TradeOpen) || !settings.TravelToBell ||
            !settings.WalkToBell || settings.GearPath==GearNavigation.Manual || settings.LeveTravel==GearTravel.Manual)
         {StopBell("角色状态或设置发生变化，已停止跨图找铃。");return;}
-        switch(trip.Check(now,player.ContentId,zone,loading,busy))
+        if(bellWalk.Following || bellWalk.Endpoint.Stopped)
+        {
+            if(loading || zone!=bellWalk.WalkZone || who!=character || now>=trip.Transfer.Deadline)
+            {StopBell("前往都市传送网超时或角色、地图已改变。");return;}
+            if(now<nextBellPoll)return;
+            try
+            {
+                if(PollWalk(bellWalk,now))
+                {nextBellPoll=now+200;bellSession.Walking(bellWalk.Message);return;}
+            }
+            catch(InvalidOperationException ex){StopBell(ex.Message);return;}
+        }
+        bool busy=loading || who==0 || zone==0 || BlockingReason()!="" || AwaitingTeleport(trip.Via);
+        switch(trip.Check(now,who,zone,loading,busy))
         {
             case BellLanding.Wait:
-                if(!loading && Visible("SelectYesno"))bellSession.Walking("请核对游戏中的传送确认框。");
+                if(!loading && who!=0 && zone!=0 && Visible("SelectYesno"))bellSession.Walking("请核对游戏中的传送确认框。");
                 return;
             case BellLanding.Stop:
                 StopBell("找铃传送超时或抵达地图不符，已停止，未重复传送。");return;
@@ -230,7 +242,7 @@ public sealed partial class Plugin
             {StopBell("城内换乘条件已改变，已停止。");return;}
             if(!AtCityCrystal(bellWalk,local))
             {bellSession.Walking("前往市场 · "+bellWalk.Message);return;}
-            if(VnavBusy() || pi.GetIpcSubscriber<ulong>("Navex.Move.CurrentPlanID").HasFunction && CurrentNavex()!=0 ||
+            if(NavigationBusy() ||
                !SendHop(local,local.Point!))
             {StopBell("城内换乘未启动，已停止，未重发。");return;}
             bellSession.Walking("正在经都市传送网前往市场…");

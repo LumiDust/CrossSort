@@ -25,7 +25,7 @@ public sealed partial class Plugin
                 {
                     StorageMode.Minimal=>"尽量保留原仓，仍会合堆、整理仓内顺序。",
                     StorageMode.Together=>"优先让同类放在一起，必要时调换其他物品的仓库。",
-                    _=>"从细分预设开始，结合已有同类和空格安排仓库。个人指定优先。"
+                    _=>"先满足手动指定，再跨多个雇员集中同类。集中效果相同时优先少搬，满仓互换需至少 2 个背包空格。"
                 });
             }
             ImGui.Separator();
@@ -38,7 +38,7 @@ public sealed partial class Plugin
 
     private void ExchangePreference()
     {
-        string[] labels=["跟随模式","允许调换其他物品","尽量保留其他物品原仓"];
+        string[] labels=["跟随模式","允许调换自动分类","不调换其他分类"];
         int value=settings.AllowExchanges switch {true=>1,false=>2,null=>0};
         ImGui.SetNextItemWidth(208*Scale);
         if(ImGui.BeginCombo("##exchangePolicy",labels[value]))
@@ -48,7 +48,8 @@ public sealed partial class Plugin
                 {settings.AllowExchanges=i==0?null:i==1;Change();}
             ImGui.EndCombo();
         }
-        if(value==0)ImGui.TextDisabled(settings.Exchanges?"当前允许调换":"当前尽量保留原仓");
+        if(value==0)ImGui.TextDisabled(settings.ExchangeAutomaticGroups?"多名雇员可互相腾位，优先满足手动指定":
+            settings.Exchanges?"当前允许调换":"当前尽量保留原仓");
     }
 
     private void DailyScope()

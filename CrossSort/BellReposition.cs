@@ -71,8 +71,7 @@ public sealed partial class Plugin
             {
                 // Use only the verified segment. Do not queue another path search.
                 move.InvokeAction(steps,false);
-                bellWalk.Walking=GearNavigation.Vnavmesh;
-                bellWalk.WalkStarted=Environment.TickCount64;
+                TrackPath(bellWalk,GearNavigation.Vnavmesh,0,check.To,"雇员铃新站位",BellStance.StepRadius);
                 TrackBellStep(id,check.To);
                 log.Information("CrossSort vnavmesh 正在前往雇员铃新站位");
             }
@@ -91,11 +90,8 @@ public sealed partial class Plugin
 
     private bool FinishingBellStep(long now,Vector3 position)
     {
-        if(bellWalk.Walking==GearNavigation.Manual)return false;
-        long elapsed=now-bellWalk.WalkStarted;
-        bool active=bellWalk.Walking==GearNavigation.Navex?CurrentNavex()==bellWalk.Plan:VnavBusy() || elapsed<600;
-        if(active && elapsed<2000 && bellStepGoal is {} goal &&
-           Vector3.Distance(position,goal) is >BellStance.StepRadius and <=1.5f)return true;
+        if(bellStepGoal==null)return false;
+        if(WaitForRoute(bellWalk,now,position))return true;
         StopBellWalk();
         bellWalk.Arrival.Reset();
         log.Information("CrossSort 开铃补走结束 · "+(bellSession.ChangedPosition(position)?"已移步，等待站稳":"位置未变，等待手动移步"));

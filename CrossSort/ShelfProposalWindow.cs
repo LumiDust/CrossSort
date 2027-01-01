@@ -142,7 +142,16 @@ public sealed partial class Plugin
                 for(int j=0;j<rows.Count;j++)ProposalRow(draft,card,rows,j);
                 int extra=card.After-rows.Where(r=>!draft.Suggested(r.Id) || draft.Checked(r.Id)).Sum(r=>Used(r.Id));
                 if(key=="bag")DrawBagUsage(card,draft.Report.Forecast);
-                else if(extra>0)ImGui.TextDisabled($"沿用原设置及其他占用    {extra} 格");
+                else
+                {
+                    if(card.Exclusions.Any(e=>e.Before+e.After>0))
+                    {
+                        ImGui.TextDisabled("已排除的分类");
+                        DrawShelfExclusions(card,rules,false);
+                        extra-=card.Exclusions.Sum(e=>e.After);
+                    }
+                    if(extra>0)ImGui.TextDisabled($"沿用原设置及其他占用    {extra} 格");
+                }
             }
             ImGui.EndChild();
         }
@@ -196,13 +205,16 @@ public sealed partial class Plugin
         {
             PlacementIcon(row.Sample,new(point.X,pos.Y+2*Scale),size.Y-4*Scale);point.X+=size.Y;
         }
-        string amount=auto && !accepted?"沿用":(row?.Slots??0)+" 格";
+        var actual=auto && accepted && draft.Report.Forecast?draft.Report.Source.AutoHomes?.GetValueOrDefault(id):null;
+        bool shifted=actual!=null && actual!=card.Key;
+        string amount=auto && !accepted?"沿用":shifted?"腾位调整":(row?.Slots??0)+" 格";
         var tail=pos.X+size.X-ImGui.CalcTextSize(amount).X-2*Scale;
         pen.AddText(point,ImGui.GetColorU32(Rgb(auto && !accepted?colors.Muted:colors.Ink)),FitDepotLabel(o.GroupName(id),tail-point.X-5*Scale));
         pen.AddText(new(tail,point.Y),ImGui.GetColorU32(Rgb(colors.Muted)),amount);
         if(ImGui.IsItemHovered() && !draggingGroup)
             ImGui.SetTooltip(o.GroupPath(id)+"\n"+(auto?"推荐放入 "+SpaceLabel(card.Key):"手动指定")+" · "+KindLabel(id,o.Classes[id])+
                 "\n"+(auto && !accepted?"未采纳，沿用":"当前去向")+" "+string.Join(" → ",o.Destinations(id).Select(SpaceLabel).DefaultIfEmpty("自动分配"))+
+                (shifted?"\n本次为同类腾位，预计主要存放在 "+SpaceLabel(actual!):"")+
                 "\n拖到其他仓库更换首选，右键管理");
         if(ImGui.BeginPopupContextItem("##routeActions"))
         {

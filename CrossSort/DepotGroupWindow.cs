@@ -22,19 +22,24 @@ public sealed partial class Plugin
         bool link=row.Summary || row.Depth>0 && (separate || !tree.Here(id,key));
         var targets=settings.Destinations(id).ToList();
         string target=settings.PrimaryOf(id);
+        string? automatic=section==1 && !settings.ManualRoute(id) && !plan.PartialSort && plan.Inbound==null && !MissingScope
+            ?plan.AutoHomes?.GetValueOrDefault(ShelfLayout.Section(settings,id)):null;
+        bool relocated=automatic!=null && target!="auto" && automatic!=target;
         string label=settings.GroupName(id);
         string right=amount;
         if(link)
         {
             string name=target switch {"auto"=>"自动分配","bird"=>"鸟包",_=>Label(target)};
+            if(automatic!=null)name="自动主仓 "+SpaceLabel(automatic);
             right="→ "+name+(targets.Count>1?" +"+(targets.Count-1):"");
+            if(target=="auto" && settings.Avoids(id,key))right="本仓已排除";
             if(!active)right+=" · 暂停";
             else if(target!="auto" && !SortsStore(target))right+=" · 未参与";
         }
-        else if(targets.Count>1 && row.Depth==0)
+        else if(targets.Count>1 && row.Depth==0 && targets.Contains(key))
             label=(target==key?"首选  ":$"备{targets.IndexOf(key)}  ")+label;
         bool home=section==1 && key!="auto" && !link && tree.Here(id,key);
-        if(home)label=(settings.Recommended(id)?"推荐  ":"手动  ")+label;
+        if(home)label=(relocated?"腾位调整  ":settings.Recommended(id)?"推荐  ":"手动  ")+label;
         if(id>=1000)label=(settings.Classes[id].AfterPreset?"补位 · ":"自定义 · ")+label;
 
         float width=ImGui.GetContentRegionAvail().X;
@@ -132,8 +137,10 @@ public sealed partial class Plugin
         {
             ImGui.BeginTooltip();
             ImGui.TextColored(Gold,settings.GroupPath(id)+(active?"":"  ·  已停用"));
-            string route=targets.Count==0?"自动分配":string.Join(" → ",targets.Select(k=>Label(k)+(SortsStore(k)?"":"（未参与）")));
-            Text((separate?"单独指定   ":parent!=0?"跟随上级   ":"仓库顺序   ")+route);
+            string route=automatic!=null?"自动主仓 "+SpaceLabel(automatic):
+                targets.Count==0?"自动分配":string.Join(" → ",targets.Select(k=>Label(k)+(SortsStore(k)?"":"（未参与）")));
+            Text(automatic!=null?route:(separate?"单独指定   ":parent!=0?"跟随上级   ":"仓库顺序   ")+route);
+            if(relocated)Hint("原推荐 "+SpaceLabel(target)+"，本次为集中同类调整，未改动保存的规则。");
             if(!MissingScope)
                 foreach(var (dest,items) in plan.Result)
                 {
@@ -158,6 +165,18 @@ public sealed partial class Plugin
                 ImGui.EndPopup();ImGui.PopID();return over;
             }
             ImGui.TextColored(Gold,settings.GroupPath(id));
+            if(key!="auto" && !row.Summary)
+            {
+                if(!settings.Avoids(id,key))
+                {
+                    if(ImGui.MenuItem("移出本仓，今后不放入"))ToggleShelfExclusion(id,key,true);
+                }
+                else if(settings.RouteOwner(id)==id)
+                {
+                    if(ImGui.MenuItem("已排除 · 恢复本仓接收"))ToggleShelfExclusion(id,key,false);
+                }
+                else ImGui.TextDisabled("跟随上级排除本仓");
+            }
             GroupMenu(id);
             if(ImGui.MenuItem("编辑分类组"))EditShelfGroup(id);
             if(sample is {Sample:>0} && ImGui.MenuItem("查看物品格位"))OpenShelf(key,sample.Sample);
@@ -169,7 +188,6 @@ public sealed partial class Plugin
                     settings.SetDestinations(id,settings.Destinations(id).Where(k=>k!=key));
                     Change();
                 }
-                if(!settings.Avoids(id,key) && ImGui.MenuItem("移出本仓，今后不放入"))ToggleShelfExclusion(id,key,true);
             }
             if(!row.Summary)
             {

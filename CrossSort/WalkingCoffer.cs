@@ -76,7 +76,6 @@ public sealed partial class Plugin
             throw new InvalidOperationException(CofferTimeout(box));
         if(now>=box.Deadline || box.Zone!=client.TerritoryType)
             throw new InvalidOperationException("途中开箱未能核实，请检查背包和兵装库。未重复开箱。");
-        if(route.Following && AtGearActor(route,out _))StopGearPath(route);
         if(box.Reopen==null)
         {
             if(!CofferVerified(route,box,now))return false;

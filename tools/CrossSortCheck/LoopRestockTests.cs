@@ -6,6 +6,25 @@ internal static class LoopRestockTests
     {
         var kit=new SupplyKit {Items={[4552]=new(10,2,8)}};
         var settings=new Options();
+        var any=new SupplyKit {Items={[4552]=new(10)}};
+        var held=new Store("bag","bag",[new(4552,true,2,999,6),null,null],DateTime.Now);
+        var one=new Store("123","A",[new(4552,true,8,999,6),new(4552,false,4,999,6),null],DateTime.Now);
+        var two=new Store("456","B",[new(4552,false,4,999,6),null,null],DateTime.Now);
+        var merged=new LoopRestockPlan(any,settings,1).Build([held,one,two],settings,i=>i.ToString());
+        test(merged.MinimumFree>=1 && merged.Visits.Count==1 && merged.Visits.SelectMany(v=>v.Moves).All(m=>m.Item.Hq),
+            "any grade fills the existing HQ stack without visiting two retainers");
+        var empty=held with {Slots=[null,null,null,null]};
+        var few=new LoopRestockPlan(new(){Items={[4552]=new(8)}},settings).Build([empty,one,two],settings,i=>i.ToString());
+        test(few.Visits.Count==1,"unrestricted restock prefers a single store over fragmented NQ");
+        settings.Rules[4552]=new(Quality:Quality.NqFirst);
+        var alternate=new LoopRestockPlan(any,settings,1).Build([held,one,two],settings,i=>i.ToString());
+        test(alternate.Goal["bag"][0] is {Hq:true,Count:10} && alternate.MinimumFree>=1,
+            "preferred NQ may fall back to HQ when splitting would use the reserve");
+        settings.Rules.Remove(4552);
+        var graded=new SupplyKit {Items={[4552]=new(10,2,4)}};
+        var mixed=new LoopRestockPlan(graded,settings).Build([held,one,two],settings,i=>i.ToString());
+        test(mixed.Goal["bag"].OfType<Stack>().Where(x=>!x.Hq).Sum(x=>x.Count)>=4,
+            "a flexible remainder never erases a minimum grade");
         settings.Kits.Add(new SupplyKit { Active=true,Items={[4552]=new(50),[4553]=new(10)} });
         var plan=new LoopRestockPlan(kit,settings);
         var bag=new Store("bag","bag",[new(4552,false,5,999,6),null,null,null,null],DateTime.Now);

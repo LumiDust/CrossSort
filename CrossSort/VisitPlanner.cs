@@ -92,7 +92,7 @@ internal sealed partial class TransferPlanner
                         int from=MakeStack(wanted);
                         if(from<0)return false;
                         int dest=Landing(current,wanted);
-                        Move(new(Bag,from),new(current,dest>=0?dest:Empty(slots)));
+                        Move(new(Bag,from),new(current,dest>=0?dest:StagingSlot(current,wanted)));
                         w.In.Remove(wanted);Refresh();continue;
                     }
                 }

@@ -198,6 +198,7 @@ public sealed partial class Plugin
                 .DefaultIfEmpty(priceTime.AddDays(1)).Min();
         }
         var current=values.FirstOrDefault(x=>x.Key==valueKey)??values[0];
+        if(valueKey!=current.Key)markedOffers.Clear();
         valueKey=current.Key;
         if(values.Length==1){Hint("勾选参与仓库并刷新库存后即可估值。");return;}
         string LabelOf(WarehouseValue x)=>x.Key==""?"全部参与仓库":SpaceLabel(x.Key);
@@ -208,7 +209,7 @@ public sealed partial class Plugin
         {
             foreach(var v in values)
                 if(ImGui.Selectable($"{LabelOf(v)}    {(v.Priced==0?"未估价":Coins(v.Known))}###{v.Key}",v==current))
-                {current=v;valueKey=v.Key;}
+                {current=v;valueKey=v.Key;markedOffers.Clear();}
             ImGui.EndCombo();
         }
         Same();ImGui.SetNextItemWidth(Math.Clamp(width*0.27f,142*Scale,318*Scale));
@@ -234,6 +235,7 @@ public sealed partial class Plugin
         }
         Flow(252*Scale);ImGui.TextDisabled("近 30 天同品质成交中位数 · 至少 3 笔");
         if(ImGui.IsItemHovered())ImGui.SetTooltip("按本服最近 20 笔成交分品质计算。样本不足列为缺价，挂价不计入估值。手动价优先。");
+        ValuationListingBar(current.Key);
         decimal basis=current.Known;
         var layout=WorkspaceLayout.Valuation(width/Scale,current.Key=="");
         bool matrix=splitValues && current.Key=="";
@@ -379,14 +381,9 @@ public sealed partial class Plugin
         ImGui.AlignTextToFramePadding();
         ImGui.TextColored(row.Hq?Gold:Rgb(colors.Muted),row.Hq?"HQ":"NQ");Same();
         string name=Name(row.Id);
-        if(ImGui.Selectable(name+"###priceItem"))LookUp(row.Id);
         string place=string.Join("    ",row.Locations.Select(x=>$"{SpaceLabel(x.Key)} ×{x.Count:N0}"));
         string source=!row.Tradable?"不可交易":EstimateSource(row.Id,row.Hq);
-        if(ImGui.IsItemHovered())
-        {
-            ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
-            ImGui.SetTooltip($"{name}    #{row.Id}\n{place}\n{source}    点击查看库存、配方与定价");
-        }
+        ValuationName(row,name,source,place);
         ImGui.PopID();ImGui.PopID();
         if(layout.Locations)
         {

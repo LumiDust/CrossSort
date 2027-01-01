@@ -25,14 +25,14 @@ public sealed partial class Plugin
     private string tourNotice="";
     private int noticePage=-1;
     private bool tourFailed;
-    private bool Running=>gearJob!=null || tour?.Running==true || run!=null || gate!=null;
+    private bool Running=>listing is {Confirmed:true} || gearJob!=null || tour?.Running==true || run!=null || gate!=null;
 
     // A standalone bell search has no tour. Keep it out of Running (which
     // drives the tour UI), but reserve the inventory until opening is over.
-    private bool StockQueryConflict=>Running || native!=null || production!=null || pendingNote!=null ||
+    private bool StockQueryConflict=>listing!=null || Running || native!=null || production!=null || pendingNote!=null ||
         sortDialog || order!=null || ReviewingGear || repairUntil!=0 || specialDraft!=null ||
         routeTrial!=null || presetReview!=null || (opened && section==1 && advice!=null) || bellSession.Pending;
-    private bool IpcConflict=>companyTask!=null || loopTask!=null || InventoryTaskActive;
+    private bool IpcConflict=>companyTask!=null || loopTask!=null || spaceRequest is {Active:true} || InventoryTaskActive;
     private bool InventoryTaskActive=>StockQueryConflict || transferReview!=null || armorReview || kitPreview!=null || ReviewingExchangeKit;
     private bool NewTaskBlocked=>IpcConflict || ipcRequest?.Active==true;
 
@@ -43,8 +43,15 @@ public sealed partial class Plugin
         EndTour(reason);
     }
 
-    private void EndTour(string reason="")
+    private void EndTour(string reason="",bool completed=false)
     {
+        if(listing!=null)FinishListing(reason);
+        standaloneBird=null;
+        if(!completed && spaceRequest is {Active:true} task)
+        {
+            task.Stop(false,reason==""?"库存操作已中止。":reason);
+            RestoreSpaceWindow(task);
+        }
         if(reason!="" && (tour!=null || gate!=null))
             log.Warning($"CrossSort 仓库任务结束 · 找铃={bellSession.Phase} · 雇员={tour?.Phase} · 切换={gate?.Target} · {reason}");
         if(reason!="")ipcRequest?.Stop();
@@ -101,6 +108,9 @@ public sealed partial class Plugin
         nextTour=0;status=detail=tourNotice="";tourFailed=false;
         staged.Clear();stableInventory.Clear();manual.Clear();
         var checks=pendingNote?.Check;
+        if(spaceRequest is not {Active:true} && pendingNote==null &&
+            (run==null?sortTarget:run.Path.Target)?.OnlySpace==true)
+            standaloneBird??=new();
         readBird=run?.Path.Before.ContainsKey("bird") ?? checks?.Contains("bird") ?? Included("bird");
         bool reuse=run is {Recovering:false} confirmed && CanUsePreview(confirmed.Path);
         previewRead=null;
@@ -197,7 +207,7 @@ public sealed partial class Plugin
             {EndTour("实读仓库与本次补货范围不符，未移动物品。");return;}
             foreach(var (key,store) in staged)note.Verified[key]=store;
         }
-        EndTour();requiresRead=false;
+        EndTour(completed:true);requiresRead=false;
         dirty=true;
         if(section==ArmoryPage){armorRefresh=0;armorReview=false;armoryPlan=null;}
         else if(section is not (1 or 2 or 6 or SpacePage) && !EquipmentPage)section=0;
@@ -205,6 +215,11 @@ public sealed partial class Plugin
         noticePage=section;
         tourNotice=$"读取完成   ·   已更新 {readSummary}   ·   {DateTime.Now:HH:mm:ss}";
         log.Information("CrossSort "+tourNotice);
+        if(spaceRequest is {Active:true} task)
+        {
+            ContinueSpace(task,bag,true);
+            return;
+        }
         if(native is {Reading:true} list)
         {
             list.CheckedScope=true;list.Recheck();return;
@@ -308,7 +323,7 @@ public sealed partial class Plugin
         addon->FireCallback(1,&v,update);
     }
 
-    private unsafe (int Inventory,int Leave) MenuChoices(AtkUnitBase* menu)
+    private unsafe (int Inventory,int Leave) MenuChoices(AtkUnitBase* menu,uint actionLabel=2378)
     {
         if(menu==null) return (-1,-1);
         var popup=&((AddonSelectString*)menu)->PopupMenu.PopupMenu;
@@ -321,7 +336,7 @@ public sealed partial class Plugin
             entries.Add(MemoryHelper.ReadSeStringNullTerminated((nint)s).TextValue);
         }
         var labels=data.GetExcelSheet<Addon>();
-        return (RetainerTour.MenuIndex(entries,labels.GetRow(2378).Text.ToString()),
+        return (RetainerTour.MenuIndex(entries,labels.GetRow(actionLabel).Text.ToString()),
                 RetainerTour.MenuIndex(entries,labels.GetRow(2383).Text.ToString()));
     }
 
@@ -354,6 +369,18 @@ public sealed partial class Plugin
         bool bell=condition[ConditionFlag.OccupiedSummoningBell];
         bool inv=Ready("InventoryRetainer")!=null || Ready("InventoryRetainerLarge")!=null;
         bool unsafeWindow=UnsafeWindow();
+        if(listing is {Confirmed:true} sale)
+        {
+            if(!SaleOwnerValid(sale) || InventoryConflict(false)!="")
+            {EndTour("角色、服务器或其他任务状态改变，上架已停止。");return;}
+            if(!ListingPricingReady(sale) && sale.Receipt==null)
+            {EndTour("DR 改价模块不可用，已停止后续上架。");return;}
+            if(job.Phase==TourPhase.Inventory)
+            {
+                PollListing(sale,manager,bell,now);
+                return;
+            }
+        }
         if(job.Phase==TourPhase.List)
         {
             bool venture=bell && (inv || menu!=null || talk!=null || Visible("RetainerTaskAsk") ||
@@ -435,8 +462,11 @@ public sealed partial class Plugin
             if(actors.Length==1 && actors[0]==job.Current.Name) dialogueOwner=job.Current.Key;
         }
         var rows=list!=null && job.Phase is TourPhase.List or TourPhase.Returning ? Rows(list,manager):null;
+        if(rows!=null && listing is {} review && !CheckSaleRoster(review,rows))return;
+        uint label=job.Phase==TourPhase.Greeting && listing is {Confirmed:true} selling
+            ?selling.Leg.MenuLabel:2378u;
         var choices=menu!=null && bell && !inv && !Visible("RetainerList") && job.Phase is TourPhase.Greeting or TourPhase.Leaving
-            ? MenuChoices(menu) : (-1,-1);
+            ? MenuChoices(menu,label) : (-1,-1);
         bool verifiedMenu=choices.Item1>=0 && choices.Item2>=0;
         Stack?[]? snapshot=null;
         bool stable=false;
@@ -475,11 +505,14 @@ public sealed partial class Plugin
         switch(action)
         {
             case TourAction.Choose:
+                if(listing is {Confirmed:true} plan && (job.Current?.Key!=plan.Key || job.Current.Name!=plan.Name))
+                {EndTour("雇员名单已变化，请重新选择。");return;}
                 if(CurrentMetrics is {} selectedRun)selectedRun.Selections++;
                 ChooseRow(list,job.Current!);break;
             case TourAction.Talk:
                 AdvanceGreeting(talk);break;
             case TourAction.OpenInventory:
+                if(listing is {Confirmed:true} offer)offer.EnterList(now);
                 CurrentMetrics?.OpenRetainer(job.Current!.Key);
                 SelectEntry(menu,choices.Item1);break;
             case TourAction.CloseInventory:
@@ -504,6 +537,7 @@ public sealed partial class Plugin
             case TourAction.CloseList:
                 SelectEntry(list,-1,false);break;
             case TourAction.Commit:
+                if(listing is {Confirmed:true} batch){ContinueSaleWave(batch,now);return;}
                 FinishRead();break;
         }
     }

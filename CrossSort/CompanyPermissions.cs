@@ -48,8 +48,8 @@ internal sealed record CompanyTask(string Id,ulong Owner,byte Company,bool Purch
         if(string.IsNullOrEmpty(raw) || raw.Length>(general?4096:160))return null;
         var p=raw.Split('|');
         if(p.Length!=(general?13:9))return null;
-        if(general && (p[0].Length!=32 || p[1..12].Any(s=>s.Length==0 || !s.All(char.IsAsciiDigit))))return null;
-        if(!Guid.TryParseExact(p[0],"N",out var id) || id==Guid.Empty ||
+        if(general && p[1..12].Any(s=>s.Length==0 || !s.All(char.IsAsciiDigit)))return null;
+        if(p[0].Length!=32 || !Guid.TryParseExact(p[0],"N",out var id) || id==Guid.Empty ||
            !ulong.TryParse(p[1],out var owner) || owner==0 ||
            !byte.TryParse(p[2],out var company) || company is <1 or >3 || p[3] is not ("0" or "1") ||
            !uint.TryParse(p[4],out var product) || product>999999 ||

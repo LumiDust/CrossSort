@@ -130,7 +130,14 @@ public sealed partial class Plugin
         var summary=RecordRun(job,true);
         var elapsed=TimeSpan.FromMilliseconds(summary.Elapsed);
         log.Information($"CrossSort 完成整理，已确认 {job.TotalConfirmed} 步，其中 {job.BatchedMoves} 步分 {job.Batches} 批发送，打开雇员物品栏 {job.RetainerOpens} 次，自动恢复 {job.Recoveries} 次，耗时 {elapsed.TotalSeconds:F1} 秒。");
-        run=null;EndTour();
+        var closing=standaloneBird;
+        run=null;EndTour(completed:true);
+        if(spaceRequest is {Active:true} task)FinishSpace(task,bag);
+        else if(closing is {OpenedBird:true})
+        {
+            standaloneBird=closing;
+            SwitchWindow(WindowTarget.CloseStorageBird);
+        }
         if(job.Path.Armory!=null)
         {
             section=noticePage=ArmoryPage;

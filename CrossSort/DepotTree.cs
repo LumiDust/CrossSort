@@ -49,13 +49,15 @@ internal enum DepotAction { None, Reorder, Follow, Assign }
 internal sealed class DepotTree
 {
     private readonly Options rules;
+    private readonly IReadOnlyDictionary<int,string>? plannedHomes;
     private readonly ILookup<int,int> children;
     private readonly Dictionary<int,List<int>> exceptions=[];
     private readonly List<int> owners=[];
 
-    internal DepotTree(Options rules)
+    internal DepotTree(Options rules,IReadOnlyDictionary<int,string>? plannedHomes=null)
     {
         this.rules=rules;
+        this.plannedHomes=plannedHomes;
         children=rules.Priority.ToLookup(rules.ParentOf);
         foreach(int id in rules.Priority)
         {
@@ -69,7 +71,12 @@ internal sealed class DepotTree
         }
     }
 
-    internal bool Here(int id,string key)=>key=="auto"?rules.PrimaryOf(id)=="auto":rules.Assigned(id,key);
+    internal bool Here(int id,string key)
+    {
+        if(plannedHomes!=null && rules.Recommended(id) && plannedHomes.TryGetValue(rules.RouteOwner(id),out var actual))
+            return key==actual;
+        return key=="auto"?rules.PrimaryOf(id)=="auto":rules.Assigned(id,key);
+    }
     private bool IsRoot(int id,string key)
     {
         if(!Here(id,key))return false;

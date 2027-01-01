@@ -84,16 +84,34 @@ internal static class BellRoutes
 
 internal enum BellLanding { Wait, Ready, Stop }
 
+// Only a confirmed interaction or a submitted teleport can authorize a
+// loading gap. A missing identity can never count as a successful arrival.
+internal enum MapPresence { Invalid, Loading, Present }
+internal readonly record struct PlannedTransfer(ulong Owner,uint From,uint To,long Deadline)
+{
+    internal MapPresence Check(long now,ulong player,uint zone,bool loading)
+    {
+        if(Owner==0 || now>=Deadline || player!=0 && player!=Owner ||
+           zone!=0 && zone!=From && zone!=To)return MapPresence.Invalid;
+        if(!loading && player!=0 && zone!=0)return MapPresence.Present;
+        if(From==To || From==0 || To==0)return MapPresence.Invalid;
+        // The ID can clear before BetweenAreas and repopulate after it.
+        return MapPresence.Loading;
+    }
+}
+
 internal sealed class BellTransit(ulong owner,TravelHop hop,long start,TravelHop? connection=null,uint? origin=null)
 {
+    internal PlannedTransfer Transfer {get;}=new(owner,hop.From,hop.To,start+60000);
+    internal GearTravel Via=>hop.Via;
     internal uint Origin=>origin??hop.From;
     internal TravelHop? Connection=>connection;
     private long? settled;
     internal BellLanding Check(long now,ulong player,uint zone,bool loading,bool busy)
     {
-        if(player!=owner || now-start>=60000 || zone!=hop.From && zone!=hop.To && !(loading && zone==0))
-            return BellLanding.Stop;
-        if(zone!=hop.To || loading || busy){settled=null;return BellLanding.Wait;}
+        var presence=Transfer.Check(now,player,zone,loading);
+        if(presence==MapPresence.Invalid)return BellLanding.Stop;
+        if(zone!=hop.To || presence==MapPresence.Loading || busy){settled=null;return BellLanding.Wait;}
         settled??=now;
         return now-settled>=1200?BellLanding.Ready:BellLanding.Wait;
     }

@@ -57,6 +57,23 @@ internal static class BellRouteTests
         test(travel.Check(12000,13,129,false,false)==BellLanding.Stop &&
             travel.Check(13000,12,130,false,false)==BellLanding.Stop &&
             travel.Check(60000,12,134,false,true)==BellLanding.Stop,"Bell wrong owner, map and timeout stop");
+        var loading=new BellTransit(12,hop,0);
+        test(loading.Check(250,0,134,false,false)==BellLanding.Wait &&
+            loading.Check(500,0,134,true,true)==BellLanding.Wait &&
+            loading.Check(1200,0,0,true,true)==BellLanding.Wait &&
+            loading.Check(2100,0,129,false,false)==BellLanding.Wait &&
+            loading.Check(4000,12,129,false,false)==BellLanding.Wait &&
+            loading.Check(5000,12,129,true,false)==BellLanding.Wait &&
+            loading.Check(6500,12,129,false,false)==BellLanding.Wait &&
+            loading.Check(7800,12,129,false,false)==BellLanding.Ready,
+            "Bell transfer waits for original identity, local player and a fresh stable landing");
+        test(loading.Check(9000,13,129,true,true)==BellLanding.Stop &&
+            loading.Check(9500,0,130,true,true)==BellLanding.Stop &&
+            loading.Check(60000,0,0,true,true)==BellLanding.Stop,
+            "Loading never excuses a changed character, unrelated map or expired transfer");
+        var plaza=new BellTransit(12,new(0,132,132,GearTravel.Manual,null),0);
+        test(plaza.Check(1000,0,0,true,true)==BellLanding.Stop,
+            "A local wait before a city connection is not an issued transfer");
         var shard=new TravelHop(1,132,133,GearTravel.Lifestream,new(26,133,"market",default,0),true);
         var relay=new BellTransit(12,shard,20000,origin:134);
         test(relay.Origin==134 && relay.Check(21000,12,132,false,false)==BellLanding.Wait &&

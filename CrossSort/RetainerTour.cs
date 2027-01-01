@@ -71,6 +71,18 @@ internal sealed class RetainerTour(long now,ulong character,uint territory,HashS
         if(Phase==TourPhase.Inventory) deadline=time+15000;
     }
 
+    // The sale path waits for a receipt and for its own window to close.
+    // A second source menu for the same retainer needs no return to the list.
+    public bool CompleteSaleVisit(long time)
+    {
+        if(Phase!=TourPhase.Inventory || Current==null || ReadCount>=Queue.Count ||
+           Current.Key!=Queue[ReadCount].Key)return false;
+        ReadCount++;
+        bool reuse=ReadCount<Queue.Count && Queue[ReadCount].Key==Current.Key;
+        Enter(time,reuse?TourPhase.Greeting:TourPhase.Leaving,TourAction.None);
+        return true;
+    }
+
     // Intercept only the final read's CloseInventory, before Hide is sent.
     // Rebind the remaining visits to verified roster rows without selecting again.
     public bool ContinueInPlace(long time,IReadOnlyList<string> route)

@@ -1,4 +1,5 @@
 using System.Numerics;
+using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.ClientState.Objects.Enums;
 using Lumina.Excel.Sheets;
 using Telepo=FFXIVClientStructs.FFXIV.Client.Game.UI.Telepo;
@@ -11,6 +12,25 @@ public sealed partial class Plugin
     private GearJourney? leveTrip,singleTrip;
     private GearPick? travelPick;
     private bool singleTravelConsent;
+
+    // Draw and the crafting hooks can run before the navigation tick. Don't
+    // reset their owner during a confirmed transfer's short loading gap.
+    private bool LoadingTransfer(ulong who,long now)
+    {
+        var transfer=gearJob?.Transfer??bellTransit?.Transfer;
+        return transfer is {} leg && leg.Owner==character && client.IsLoggedIn &&
+            !condition[ConditionFlag.LoggingOut] &&
+            leg.Check(now,who,client.TerritoryType,MapLoading())==MapPresence.Loading;
+    }
+
+    private bool MapLoading()=>condition.Any(ConditionFlag.BetweenAreas,ConditionFlag.BetweenAreas51) ||
+        objects.LocalPlayer==null;
+
+    // A missing IPC response during an active Lifestream hop is not an
+    // acknowledgement. Keep the existing deadline and never resend the hop.
+    private unsafe bool AwaitingTeleport(GearTravel via)=>
+        (via==GearTravel.Lifestream?PartnerFlag("Lifestream.IsBusy")!=false:LifeBusy()) ||
+        Telepo.Instance()==null || Telepo.Instance()->ActiveTeleportRequest;
 
     private static unsafe Dictionary<uint,uint> TravelFares()
     {
@@ -86,7 +106,7 @@ public sealed partial class Plugin
             node.AethernetGroup==group && State.Instance()->IsAetheryteUnlocked(id);
         if(Usable(active))
         {
-            if(job.Walking==GearNavigation.Manual)return true;
+            if(!job.Endpoint.Stopped)return true;
             StopGearPath(job);
             if(job is GearJob gear)gear.Next=Environment.TickCount64+700;
             else nextBellPoll=Environment.TickCount64+700;
@@ -117,7 +137,7 @@ public sealed partial class Plugin
         }
         if(crystal==null || Vector3.DistanceSquared(crystal.Value,loc)<4)
         {
-            if(job.Walking!=GearNavigation.Manual)StopGearPath(job);
+            if(job.Endpoint.Stopped)StopGearPath(job);
             job.Message="等待 Lifestream 识别城内以太之光。";return false;
         }
         ApproachGear(job,crystal.Value,"城内以太之光");
@@ -149,7 +169,7 @@ public sealed partial class Plugin
         if(hop.Via==GearTravel.Lifestream && (!LifeTravelReady() || PartnerFlag("Lifestream.IsBusy")!=false))
             throw new InvalidOperationException("Lifestream 已不可用，未切换传送方式。");
         if(hop.Local && !AtCityCrystal(job,hop))return;
-        if(VnavBusy() || pi.GetIpcSubscriber<ulong>("Navex.Move.CurrentPlanID").HasFunction && CurrentNavex()!=0)
+        if(NavigationBusy())
             throw new InvalidOperationException("有其他寻路任务，未传送。");
         uint fare=0;
         if(!hop.Local && !TravelFares().TryGetValue(point.Id,out fare))
@@ -176,11 +196,12 @@ public sealed partial class Plugin
         var hop=job.InTransit!;
         if(client.TerritoryType==hop.From)
         {
+            job.ArrivedAt=0;
             if(Visible("SelectYesno"))job.Message="请核对游戏传送确认框，等待抵达"+hop.Point!.Name;
             return;
         }
         if(client.TerritoryType!=hop.To)throw new InvalidOperationException("落地地图与确认路线不符。");
-        if(BlockingReason()!="" || LifeBusy() || Telepo.Instance()==null || Telepo.Instance()->ActiveTeleportRequest)
+        if(BlockingReason()!="" || AwaitingTeleport(hop.Via))
         {job.ArrivedAt=0;return;}
         if(job.ArrivedAt==0){job.ArrivedAt=now;return;}
         if(now-job.ArrivedAt<1200)return;

@@ -1,4 +1,5 @@
 using CrossSort;
+using System.Text.Json;
 
 internal static class DutyCollectionTests
 {
@@ -43,6 +44,48 @@ internal static class DutyCollectionTests
         var other=new CollectionBook("",92);
         test(!DutyProgress.Count(drops,other.Has).Complete && Read(8300,owner:92)==false,
             "Duty collection and cached confirmations do not cross characters");
+
+        var observations=new DutyObservations();
+        var first=observations.For(786);
+        var second=observations.For(787);
+        test(first.Cached(92,300,786,1,1000,other)==null && !first.Accept(92,300,786,1,1000,[34810],other) &&
+             second.Cached(92,300,787,1,1100,other)==null && !second.Accept(92,300,787,1,1100,[34815],other) &&
+             observations.For(786).Cached(92,300,786,1,1500,other)==null && first.Accept(92,300,786,1,1500,[34810],other) &&
+             other.Has(34810) && !other.Has(34815) &&
+             observations.For(787).Cached(92,300,787,1,2100,other)==null && second.Accept(92,300,787,1,2100,[34815],other) &&
+             other.Has(34815),"Alternating editor and automation queries confirm independently");
+        observations.Reset();
+        test(observations.For(787).Cached(92,300,787,1,2110,other)==null &&
+             !observations.For(786).Accept(92,300,786,1,2200,[34810],other),
+            "Session reset discards all pending and confirmed duty probes");
+
+        DutyGear[] gear=[new(34810,"剑",38,"剑术师 骑士",1),new(34815,"项环",59,"治疗",10),
+            new(34820,"盾",38,"剑术师 骑士",2),new(34825,"戒指",59,"治疗",12)];
+        var target=new DutySelection();
+        test(target.Progress(gear,other.Has)==new DutyProgress(2,4),"The default scope covers all equipment");
+        target.Group=38;
+        test(target.Progress(gear,other.Has)==new DutyProgress(1,2) &&
+             target.Includes(34820,38) && !target.Includes(34815,59),
+            "A job category includes each separate weapon and shield");
+        target.Pick(34810,true);
+        target.Pick(34825,true);
+        target.Pick(34825,true);
+        target.OnlyPicked=true;
+        test(target.Progress(gear,other.Has)==new DutyProgress(1,2) &&
+             gear.Where(x=>target.Includes(x.Id,x.Group) && !other.Has(x.Id)).Single().Id==34825,
+            "Handpicked gear is distinct across job groups and reports the exact missing item");
+        var options=new Options{DutySelections={[786]=target}};
+        var restored=JsonSerializer.Deserialize<Options>(JsonSerializer.Serialize(options))!;
+        test(restored.DutySelections[786] is {Group:38,OnlyPicked:true} saved &&
+             saved.Picks.SetEquals([34810,34825]) && !restored.DutySelections.ContainsKey(787) &&
+             new Options().DutySelections.Count==0,"Duty selections survive per-character settings round trips");
+        other.Record([34825]);
+        test(target.Progress(gear,other.Has).Complete && !target.Progress(gear[..3],other.Has).Complete &&
+             !target.Progress([],other.Has).Complete,"New sightings complete a valid selection, never a partial catalog");
+        target.Pick(34810,false);
+        target.Pick(34825,false);
+        test(!target.OnlyPicked && target.Progress(gear,other.Has)==new DutyProgress(1,2),
+            "Removing the last pick restores the prior group rather than a completed empty set");
 
         var search=new DutySetSearch([
             new(786,"星海深幽寻因星晶镜",2,89,drops),

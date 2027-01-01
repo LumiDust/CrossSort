@@ -29,15 +29,17 @@ public sealed partial class Plugin
             {settings.Classes[id].AfterPreset=!after;Change();}
             if(ImGui.MenuItem("删除自定义组…")){deleteGroup=id;openGroupDelete=true;}
         }
-        else if(ImGui.BeginMenu("从仓库移出"))
+        else if(ImGui.BeginMenu(draft==null?"管理排除仓库":"从仓库移出"))
         {
             foreach(string key in LookupKeys().Prepend("bag").Append("bird"))
             {
                 bool removed=o.Avoids(id,key);
-                if(ImGui.MenuItem(SpaceLabel(key)+(removed?" · 已排除":"")+"###remove"+key,"",false,!removed))
+                bool inherited=removed && o.RouteOwner(id)!=id;
+                string action=!removed?"排除此仓":inherited?"跟随上级排除":draft!=null?"已排除":"恢复接收";
+                if(ImGui.MenuItem(SpaceLabel(key)+" · "+action+"###remove"+key,"",false,!removed || !inherited && draft==null))
                 {
                     if(draft!=null)draft.Remove(id,key);
-                    else ToggleShelfExclusion(id,key,true);
+                    else ToggleShelfExclusion(id,key,!removed);
                 }
             }
             ImGui.EndMenu();

@@ -41,6 +41,7 @@ internal static class Deposits
         }
         var picked=picks.Select(p=>p.Slot).ToHashSet();
         if(picked.Count!=picks.Count)return Abort("重复的入库格位。");
+        ShelfLayout? layout=null;
         // Reserve explicit destinations first. Keep each destination's moves together.
         foreach(var pick in picks.OrderBy(p=>p.Target==null).ThenBy(p=>p.Target,StringComparer.Ordinal)
             .ThenBy(p=>p.Partial).ThenBy(p=>p.Slot))
@@ -52,6 +53,8 @@ internal static class Deposits
             var x=source with{Count=pick.Amount};
             var targets=settings.Destinations(x.Group).Concat(settings.Supplements(x,facts?.Invoke(x.Id))).Distinct().ToList();
             if(settings.HomeFor(x.Id) is {} home)targets.Insert(0,home);
+            if(pick.Target==null && targets.Count==0 && settings.StorageMode==StorageMode.Smart)
+                targets.AddRange((layout??=new ShelfLayout(settings,scope)).AutomaticOrder(x.Group));
             if(pick.Target is {} chosen)
             {
                 if(chosen=="bag" || !state.ContainsKey(chosen))return Abort($"「{name(x.Id)}」指定的仓库未参与整理。");
@@ -115,7 +118,7 @@ internal static class Deposits
             if(packed.Warnings.Count!=0)return new(before,packed.Warnings);
             final[key]=packed.Result[key];
         }
-        return new(final,body.Warnings){Deposits=new(start,held,body.Result),BagKeeps=body.BagKeeps,PartialSort=body.PartialSort};
+        return new(final,body.Warnings){Deposits=new(start,held,body.Result),BagKeeps=body.BagKeeps,PartialSort=body.PartialSort,AutoHomes=body.AutoHomes};
     }
 }
 

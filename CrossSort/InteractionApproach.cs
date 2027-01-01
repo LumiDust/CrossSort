@@ -67,18 +67,80 @@ internal static class BellStance
     }
 }
 
-internal enum EndpointAction { Recheck, StepCloser, WaitNearby, Failed }
+// A clerk's event position may be behind a counter. Approach a walkable
+// spot on this floor, but leave permission to interact to the live NPC.
+internal sealed class InnApproach
+{
+    internal const int Limit=3;
+    internal const float Radius=0.22f;
+    private readonly List<Vector3> attempted=[];
+    private Vector3? blockedAt;
+    internal int Attempts=>attempted.Count;
+    internal Vector3? Last=>attempted.Count==0?null:attempted[^1];
+    internal void Reset(){attempted.Clear();blockedAt=null;}
+
+    internal bool Paused(Vector3 from)
+    {
+        if(blockedAt is not {} at)return false;
+        if(attempted.Count>=Limit || Vector3.DistanceSquared(at,from)<2.25f)return true;
+        // The player may have stepped off an isolated patch of ground.
+        blockedAt=null;
+        return false;
+    }
+
+    private static IEnumerable<Vector3> Candidates(InnStop inn,Vector3 center,Vector3 player,bool live)
+    {
+        // New Gridania, outside the counter at the Carline Canopy. The
+        // map marker (24,-8,100) is almost exactly on the clerk himself.
+        bool gridania=inn.Npc==1000102;
+        if(gridania)yield return new(25.66f,-8f,99.74f);
+        else if(!live)yield return center;
+        var offset=player-center;
+        float angle=gridania?0:MathF.Atan2(offset.Z,offset.X);
+        for(int i=0;i<8;i++)
+        {
+            float a=angle+(i%2==0?-i/2:(i+1)/2)*MathF.PI/4;
+            yield return center+new Vector3(MathF.Cos(a),0,MathF.Sin(a))*1.9f;
+        }
+    }
+
+    internal Vector3? Pick(InnStop inn,Vector3 player,Vector3 target,bool live,
+        Func<Vector3,Vector3?>? project,Func<Vector3,Vector3,bool>? connected)
+    {
+        if(Paused(player))return null;
+        if(attempted.Count<Limit)
+        {
+            foreach(var candidate in Candidates(inn,target,player,live))
+            {
+                Vector3? projected=project==null?candidate:project(candidate);
+                if(projected is not {} point || !(Vector3.Distance(point,candidate)<=0.85f) ||
+                    MathF.Abs(point.Y-target.Y)>0.8f || Vector3.Distance(point,target)>2.65f ||
+                    (live || inn.Npc==1000102) && Vector3.Distance(point,target)<1.05f ||
+                    Vector3.DistanceSquared(point,player)<0.16f ||
+                    attempted.Any(p=>Vector3.DistanceSquared(p,point)<0.64f))continue;
+                if(connected!=null && !connected(player,point))continue;
+                attempted.Add(point);
+                return point;
+            }
+        }
+        blockedAt=player;
+        return null;
+    }
+}
+
+internal enum EndpointAction { Recheck, StepCloser, Replan, WaitNearby, Failed }
 
 internal sealed class PathEndpoint
 {
     private long? stoppedAt;
-    private bool adjusted;
+    private bool adjusted,providerFailed;
     internal bool Stopped=>stoppedAt.HasValue;
     internal bool Waiting {get;private set;}
     internal const float CloseRadius=0.5f;
 
-    internal void Reset(){stoppedAt=null;adjusted=Waiting=false;}
-    internal void Moving()=>stoppedAt=null;
+    internal void Reset(){Moving();adjusted=Waiting=false;}
+    internal void Moving(){stoppedAt=null;providerFailed=false;}
+    internal void Finished(long now,bool failed){stoppedAt??=now;providerFailed=failed;}
 
     // A navigation provider can report idle before the final player position
     // and event range have updated. Only retry movement, never an interaction.
@@ -86,7 +148,15 @@ internal sealed class PathEndpoint
     {
         stoppedAt??=now;
         if(now-stoppedAt.Value<900)return EndpointAction.Recheck;
-        if(!realTarget || !float.IsFinite(distance) || distance<0 || distance>3.6f)return EndpointAction.Failed;
+        if(!float.IsFinite(distance) || distance<0)return EndpointAction.Failed;
+        // One correction per leg. Never infer a failed plan from distance
+        // alone: a legacy provider becoming idle can also mean manual cancel.
+        if(providerFailed && !adjusted && distance>3.6f)
+        {
+            adjusted=true;stoppedAt=null;
+            return EndpointAction.Replan;
+        }
+        if(!realTarget || distance>3.6f)return EndpointAction.Failed;
         if(!adjusted && distance>InteractionApproach.StopRadius)
         {
             adjusted=true;stoppedAt=null;

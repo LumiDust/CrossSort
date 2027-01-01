@@ -63,6 +63,10 @@ internal static class TransferTests
             foreach(var s in output) if(!seen[s.Key].SequenceEqual(s.Slots))throw new Exception("wrong result");
             return path;
         }
+        var landings=Sim([Store("bag",Item(3),Item(4)),Store("A",Item(1),Item(2),null,null)],
+            Store("bag",null,null),Store("A",Item(3),Item(4),Item(2),Item(1)));
+        check(landings.Count==4 && landings.RetainerVisits==1,
+            "full cycle chooses empty landing slots that close two short swaps instead of a long permutation");
         var pairs=Sim([Store("bag",Item(1),Item(2),Item(2),Item(3))],
             Store("bag",Item(2),Item(3),Item(1),Item(2)));
         check(pairs.Count==2 && pairs.SavedSteps==1 && pairs.SavedVisits==0,

@@ -73,7 +73,7 @@ internal sealed record LoopRequest(string Id,ulong Owner,int Action,LoopAccess A
     {
         if(raw is not {Length: >=36 and <=55} || owner==0)return null;
         var parts=raw.Split('|');
-        if(parts.Length!=3 || !Guid.TryParseExact(parts[0],"N",out var id) || id==Guid.Empty ||
+        if(parts.Length!=3 || parts[0].Length!=32 || !Guid.TryParseExact(parts[0],"N",out var id) || id==Guid.Empty ||
             !ulong.TryParse(parts[1],NumberStyles.None,CultureInfo.InvariantCulture,out var user) || user!=owner ||
             parts[2].Length!=1)return null;
         var action=parts[2][0]-'0';

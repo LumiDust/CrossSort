@@ -26,10 +26,6 @@ public sealed partial class Plugin
     private void StopBellWalk()
     {
         bellStepCheck=null;
-        // vnavmesh has no per-route token. The short, already checked segment
-        // ends by itself. A global stop here could cancel a subsequent caller.
-        if(bellStepGoal.HasValue && bellWalk.Walking==GearNavigation.Vnavmesh)
-            bellWalk.Walking=GearNavigation.Manual;
         bellStepGoal=null;
         walkBellId=0;
         try { StopGearPath(bellWalk); }
@@ -67,8 +63,13 @@ public sealed partial class Plugin
         else StartTour(false);
     }
 
-    private string BlockingReason(bool prepareMount=false)
+    private string BlockingReason(bool prepareMount=false)=>ActivityBlock(prepareMount,out _);
+
+    // A jump must still block every action. A path already in progress can
+    // survive it only if no other player or dialogue condition is blocking.
+    private string ActivityBlock(bool prepareMount,out bool jumpOnly)
     {
+        jumpOnly=false;
         if(condition.Any(ConditionFlag.BetweenAreas,ConditionFlag.BetweenAreas51,ConditionFlag.LoggingOut))
             return "正在切换场景";
         var ride=RideState();
@@ -80,13 +81,13 @@ public sealed partial class Plugin
                ConditionFlag.OccupiedInQuestEvent,ConditionFlag.TradeOpen,
                ConditionFlag.Crafting,ConditionFlag.Gathering,ConditionFlag.Fishing,
                ConditionFlag.UsingHousingFunctions,ConditionFlag.Performing,ConditionFlag.MeldingMateria) ||
-           condition[ConditionFlag.Casting] && !(prepareMount && condition.Any(ConditionFlag.Mounting,ConditionFlag.Mounting71)) ||
-           condition.Any(ConditionFlag.Jumping,ConditionFlag.Jumping61) && (!prepareMount || ride==MountPhase.Off))
+           condition[ConditionFlag.Casting] && !(prepareMount && condition.Any(ConditionFlag.Mounting,ConditionFlag.Mounting71)))
             return "角色忙碌，请先结束当前操作";
         if(!prepareMount && ride!=MountPhase.Off)return "请先落地并下坐骑";
         if(Visible("SelectYesno") || Visible("SelectString") || Visible("Talk") || Visible("SelectIconString"))
             return "请先关闭当前对话";
-        return "";
+        jumpOnly=condition.Any(ConditionFlag.Jumping,ConditionFlag.Jumping61) && (!prepareMount || ride==MountPhase.Off);
+        return jumpOnly?"角色正在跳跃，请等待落地":"";
     }
 
     private bool BellOpen()=>condition[ConditionFlag.OccupiedSummoningBell] ||
@@ -94,6 +95,13 @@ public sealed partial class Plugin
 
     private void PollBells(IFramework _)
     {
+        // Expire the caller's lease before inventory or navigation can advance,
+        // even when the plugin window or the caller's UI is not drawing.
+        if(spaceRequest is {Active:true} task && (!Running || !SpaceSafe(task)))
+        {
+            EndTour("腾空已停止，角色、区域或轮询状态发生变化。");
+            return;
+        }
         if(repairUntil!=0)
         {
             try{PollRepairWindow();}
@@ -120,6 +128,15 @@ public sealed partial class Plugin
         var now=Environment.TickCount64;
         try
         {
+            if(listing is {Confirmed:true} sale && tour==null)
+            {
+                if(saleBird!=null)PollSaleBird(sale,now);
+                else if(sale.BeforeBird)WaitSaleBird(sale,now);
+                else EndTour("上架流程已失去当前步骤。");
+                return;
+            }
+            if(SpaceBird is {} current && !WatchSpaceBird(current))
+            {EndTour("鸟包已关闭或被替换，已停止腾空。");return;}
             if(bellTransit is {} trip){PollBellTravel(trip,now);return;}
             if(run is {Recovering:true} recovering && PollRecovery(recovering,now))return;
             if(gate!=null){PollWindow(now,gate);return;}
@@ -146,7 +163,10 @@ public sealed partial class Plugin
                 return;
             }
             bellFault=true;
-            if(gate!=null || tour!=null) EndTour(ex is InvalidOperationException?ex.Message:"自动读取失败，请查看 /xllog 中的 CrossSort 记录。");
+            // Publishing a completed read releases the tour before constructing
+            // the transfer route. A failed replan must release its lease too.
+            if(listing!=null || gate!=null || tour!=null || spaceRequest is {Active:true})
+                EndTour(ex is InvalidOperationException?ex.Message:"自动读取失败，请查看 /xllog 中的 CrossSort 记录。");
             else StopBell("检测雇员铃失败，请查看 /xllog 中的 CrossSort 记录。");
             log.Error(ex,"CrossSort 雇员铃交互失败");
         }
@@ -159,11 +179,22 @@ public sealed partial class Plugin
         bool engaged=BellOpen();
         var self=objects.LocalPlayer;
         bool prepare=allowBellWalk && AutoBellWalk && who==character && bellSession.CanPrepare(now,who,zone);
+        if(!engaged && (bellWalk.Following || bellWalk.Endpoint.Stopped))
+        {
+            if(!allowBellWalk || !AutoBellWalk || sortDialog || self==null || self.Address==0 ||
+               who!=character || !bellSession.CanFollow(now,who,zone))
+            {StopBell("找铃超时或角色、地图、设置已改变，已停止寻路。");return;}
+            try
+            {
+                if(PollWalk(bellWalk,now)){bellSession.Walking(bellWalk.Message);return;}
+            }
+            catch(InvalidOperationException ex){StopBell(ex.Message);return;}
+        }
         var reason=engaged?"":BlockingReason(prepare);
         if(!engaged && reason=="" && bellSession.Pending &&
             (UnsafeWindow() || Visible("Request") || Visible("JournalResult") || Visible("InventoryBuddy") || sortDialog))
             reason="请先关闭其他操作窗口";
-        if(self==null || self.Address==0 || who==0) reason="等待角色就绪";
+        if(self==null || self.Address==0 || who==0)reason="等待角色就绪";
         if(!engaged && reason=="" && prepare && WaitForBellMount(now))return;
         var candidates=new List<BellCandidate>();
         var bells=new List<IGameObject>();

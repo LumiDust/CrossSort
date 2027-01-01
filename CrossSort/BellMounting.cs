@@ -30,17 +30,18 @@ public sealed partial class Plugin
         return actions!=null && !actions->ActionQueued && actions->AnimationLock==0;
     }
 
-    private bool OtherRouteActive()=>LifeBusy() || VnavBusy() ||
-        pi.GetIpcSubscriber<ulong>("Navex.Move.CurrentPlanID").HasFunction && CurrentNavex()!=0;
+    private bool OtherRouteActive()=>LifeBusy() || NavigationBusy();
 
-    private unsafe bool WaitForBellMount(long now)
+    private bool WaitForBellMount(long now)=>WaitForMount(bellWalk,bellMount,now);
+
+    private unsafe bool WaitForMount(NavigationRun job,BellMount mount,long now)
     {
+        if(job.Following)return true;
         var phase=RideState();
-        if(phase==MountPhase.Off && !bellMount.Pending)return false;
-        if(bellWalk.Walking!=GearNavigation.Manual){StopBellWalk();bellWalk.Arrival.Reset();}
-        bool idle=bellMount.Pending && phase is MountPhase.Ground or MountPhase.Off &&
+        if(phase==MountPhase.Off && !mount.Pending)return false;
+        bool idle=mount.Pending && phase is MountPhase.Ground or MountPhase.Off &&
             ActionIdle() && !OtherRouteActive() && InventoryConflict(false)=="";
-        var step=bellMount.Step(now,phase,idle);
+        var step=mount.Step(now,phase,idle);
         string text;
         switch(step)
         {
@@ -63,6 +64,8 @@ public sealed partial class Plugin
             default:
                 text="等待坐骑切换及其他动作结束…";break;
         }
+        job.Message=text;
+        if(job!=bellWalk)return true;
         if(text!=mountStatus)log.Information("CrossSort 仓库寻路 · "+text);
         mountStatus=text;
         bellSession.Walking(text);

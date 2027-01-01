@@ -18,6 +18,14 @@ internal static class LoopRequestTests
         access.CofferId=998;
         access.DesynthId=1234;
         access.Kit=id;
+        foreach(var padded in new[]{" "+id,id+" ",id+"\t","\u3000"+id})
+            test(Enumerable.Range(2,4).All(a=>LoopRequest.Parse($"{padded}|123|{a}",123,access)==null)
+                && CompanyTask.Parse($"{padded}|123|1|0|0|0|1|0|1")==null
+                && LoopRequest.ParseInventory($"{padded}|123|5|0|4552:10:8:2",123)==null
+                && StorageRequest.Parse($"{padded}|123|2",123)==null,
+                "padded request ids cannot bypass replay protection");
+        test(LoopRequest.Parse($"{id.ToUpperInvariant()}|123|2",123,access)!=null &&
+            CompanyTask.Parse($"{id}|123|1|0|0|0|1|0|1")!=null,"valid N format is case insensitive");
         test(Enumerable.Range(2,4).All(i=>Read(i) is {} task && task.Matches(123,access) && !task.Matches(124,access)),
             "configured targets work only for the same character");
         var coffer=Read(3)!;

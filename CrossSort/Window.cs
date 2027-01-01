@@ -119,9 +119,16 @@ public sealed partial class Plugin
         try
         {
             ulong who=client.IsLoggedIn?player.ContentId:0;
+            if(LoadingTransfer(who,Environment.TickCount64))return;
             if(who!=character) {character=who;Reset(false);opened=who!=0 && settings.OpenOnLogin;revealMain=false;}
             PollQuotes(who==0 || demo?0:player.CurrentWorld.RowId);
             UpdateStockDetail();
+            if(listing is {} sale)
+            {
+                if(!SaleOwnerValid(sale)){EndTour("角色或服务器状态改变。");return;}
+                if(!gui.GameUiHidden){Style();DrawListing(sale);}
+                return;
+            }
             if(ipcRequest is {State:"running"} ongoing && !Running)ongoing.Stop();
             if(ipcRequest is {State:"review"} request &&
                request.Check(who,client.TerritoryType,Environment.TickCount64,!IpcReady || IpcConflict))
@@ -196,6 +203,7 @@ public sealed partial class Plugin
         }
         catch(Exception e)
         {
+            if(listing!=null)EndTour("市场上架窗口异常，已停止。");
             if(error=="") log.Error(e,"CrossSort 读取或显示失败");
             error="读取暂停，详情见 /xllog。点击重新读取再试。";
         }
@@ -233,10 +241,19 @@ public sealed partial class Plugin
             var pos=ImGui.GetCursorScreenPos();
             var end=pos+new Vector2(size);
             var x=slots[slot];
-            bool source=view=="bag" && !after && !BagOnlyPreview && !settings.TransitOnly;
+            bool bagCell=view=="bag" && !after;
+            bool saleSource=!demo && !after && section is 0 or 4 or 5 && view!=ArmoryLayout.Key;
+            var cell=new Cell(view,slot);
+            bool source=bagCell && !BagOnlyPreview && !settings.TransitOnly;
             bool marked=source && deposits.TryGetValue(slot,out var pick) && ValidPick(pick);
             ImGui.InvisibleButton("slot",new Vector2(size));
             bool hover=ImGui.IsItemHovered();
+            if(hover && ImGui.IsMouseClicked(ImGuiMouseButton.Left) && saleCells.Count>0 &&
+                (!ImGui.GetIO().KeyCtrl || !saleSource || x is not {Locked:false} || view=="bag" && ImGui.GetIO().KeyShift))
+            {
+                if(x==null)ClearGridSelection();
+                else saleCells.Clear();
+            }
             list.AddRectFilled(pos,end,ImGui.GetColorU32(Rgb(colors.Edge)),6);
             list.AddRectFilled(pos+Vector2.One,end-Vector2.One,ImGui.GetColorU32(Rgb(colors.Field)),5);
             if(x!=null)
@@ -264,15 +281,20 @@ public sealed partial class Plugin
                         AddFavorites([x.Id]);
                         Select(x.Id,after?-1:slot);
                     }
-                    else if(source && !x.Locked && Ordered(view))
+                    else if(saleSource && !x.Locked && ImGui.GetIO().KeyCtrl)
+                    {
+                        ToggleSaleCell(slot,x);
+                        if(source && bagSelection.ContainsKey(slot))dropItems=Sources(slot,x);
+                    }
+                    else if(bagCell && !x.Locked && Ordered(view))
                     {
                         bool ctrl=ImGui.GetIO().KeyCtrl;
-                        if(!ctrl && bagSelection.Count>1 && bagSelection.ContainsKey(slot))collapseSlot=slot;
+                        if(source && !ctrl && bagSelection.Count>1 && bagSelection.ContainsKey(slot))collapseSlot=slot;
                         else SelectSource(slot,x,ctrl);
                         if(bagSelection.ContainsKey(slot))
                         {
-                            dropItems=Sources(slot,x);
-                            dragging=!ctrl && dropItems.Length==1?x.Id:0;
+                            dropItems=source?Sources(slot,x):[];
+                            dragging=!ctrl && bagSelection.Count==1?x.Id:0;
                         }
                     }
                     else
@@ -284,7 +306,8 @@ public sealed partial class Plugin
                 }
                 if(hover && ImGui.IsMouseClicked(ImGuiMouseButton.Right))
                 {
-                    if(source && !x.Locked && Ordered(view) && !bagSelection.ContainsKey(slot))SelectSource(slot,x,false);
+                    if(saleSource && saleCells.TryGetValue(cell,out var picked) && CurrentSaleCell(picked))FocusSaleCells(slot);
+                    else if(bagCell && !x.Locked && Ordered(view) && !bagSelection.ContainsKey(slot))SelectSource(slot,x,false);
                     else if(!selected.Contains(x.Id))Select(x.Id,after?-1:slot);
                     else {focus=x.Id;focusSlot=view=="bag" && !after?slot:-1;}
                     ImGui.OpenPopup("keep");
@@ -309,6 +332,9 @@ public sealed partial class Plugin
                     if(Info(x.Id).Evidence is {Length:>0} evidence)ImGui.TextDisabled("识别依据 · "+evidence);
                     if(reason!="")ImGui.TextColored(Aqua,reason);
                     if(settings.ItemHomes.TryGetValue(x.Id,out var home))ImGui.TextDisabled("单品偏好 · 首选 "+DestinationLabel(home));
+                    else if(settings.HomeFor(x.Id)==null && settings.Recommended(x.Group) &&
+                        plan.AutoHomes?.GetValueOrDefault(settings.RouteOwner(x.Group)) is {} shifted && shifted!=settings.PrimaryOf(x.Group))
+                        ImGui.TextDisabled($"自动腾位 · 本次主仓 {DestinationLabel(shifted)}，原推荐 {DestinationLabel(settings.PrimaryOf(x.Group))}");
                     else if(settings.HomeFor(x.Id)==null && settings.PrimaryOf(x.Group) is var destination && destination!="auto")
                         ImGui.TextDisabled($"分类偏好（{(settings.Recommended(x.Group)?"自动推荐":"手动指定")}）· 首选 {DestinationLabel(destination)}");
                     var later=settings.Supplements(x,Info(x.Id)).Distinct().Select(DestinationLabel).ToArray();
@@ -320,6 +346,7 @@ public sealed partial class Plugin
                         if(view=="bag" && !settings.Rules.ContainsKey(x.Id))ImGui.TextDisabled("Shift + 左键加入常用");
                     }
                     if(marked)ImGui.TextColored(Gold,"本次存入请求 · "+DepositTarget(slot));
+                    if(saleSource && !x.Locked)ImGui.TextDisabled("Ctrl + 左键跨仓多选，右键批量上架");
                     ImGui.EndTooltip();
                 }
             }
@@ -330,7 +357,9 @@ public sealed partial class Plugin
                 UpdateRules(r=>r with {Pin=slot,Front=false});
                 dragging=0;
             }
-            bool chosen=x!=null && (source && bagSelection.Count>0?
+            bool chosen=x!=null && (saleSource && saleCells.Count>0?
+                saleCells.TryGetValue(cell,out var offer) && CurrentSaleCell(offer):
+                bagCell && bagSelection.Count>0?
                 bagSelection.TryGetValue(slot,out var exact) && ValidPick(exact):
                 selected.Contains(x.Id) && (!source || selected.Count>1 || focusSlot<0 || slot==focusSlot));
             bool changed=slots[slot]!=other[slot];
@@ -367,6 +396,8 @@ public sealed partial class Plugin
                 ImGui.TextColored(Gold,selected.Count>1?$"已选 {selected.Count} 种":Name(focus));
                 if(!demo && selected.Count==1 && x!=null && focus==x.Id && focus>19 && HasPickupSource(focus) &&
                     ImGui.MenuItem("快捷取货…"))OpenQuickPickup(focus,x.Hq);
+                if(x is {Locked:false} && (saleSource || !demo && bagCell && Ordered(view)))
+                    SaleCellMenu(slot,x,saleSource && saleCells.ContainsKey(cell));
                 ItemGroupMenu(selected);
                 if(x!=null)PreferenceMenu(x);
                 bool kept=selected.All(settings.Rules.ContainsKey);

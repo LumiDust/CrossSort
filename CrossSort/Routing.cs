@@ -12,6 +12,7 @@ public sealed partial class Options
     public bool? AllowExchanges {get;set;}
     public bool SuggestPreferences {get;set;}=true;
     internal bool Exchanges=>AllowExchanges??StorageMode==StorageMode.Together;
+    internal bool ExchangeAutomaticGroups=>StorageMode==StorageMode.Smart && AllowExchanges!=false;
     internal string? HomeFor(uint id)=>NoBag.Contains(id)?NoBagTargets.GetValueOrDefault(id):ItemHomes.GetValueOrDefault(id);
     internal void PreferItem(uint id,string? target)
     {
@@ -48,8 +49,12 @@ public sealed partial class Options
     }
     internal void RemoveFromStore(int group,string key)
     {
-        if(!Classes.ContainsKey(group) || string.IsNullOrWhiteSpace(key) || key=="auto")return;
+        if(!Classes.ContainsKey(group) || string.IsNullOrWhiteSpace(key) || key=="auto" || Avoids(group,key))return;
+        // Excluding one store must not pin a recommendation in a different one.
+        // The exclusion is now an independent policy, even for an inherited child.
+        bool keepRecommendation=Recommended(group) && PrimaryOf(group)!=key;
         SetDestinations(group,Destinations(group).Where(k=>k!=key));
+        if(keepRecommendation)RecommendedRoutes[group]=false;
         if(!AvoidStores.TryGetValue(group,out var keys))AvoidStores[group]=keys=[];
         keys.Add(key);
     }

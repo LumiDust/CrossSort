@@ -83,7 +83,7 @@ public sealed partial class Plugin
             ImGui.TextDisabled("拖到其他仓库改去向 · 同级拖动排序");
         }
         DepotSelectionBar();
-        var tree=new DepotTree(settings);
+        var tree=new DepotTree(settings,report?.Forecast==true?report.Source.AutoHomes:null);
         dropHint="";
         if(movingGroup!=0)
         {
@@ -195,7 +195,8 @@ public sealed partial class Plugin
                 if(!included)Hint("原物品不动，入库与补充暂停");
                 else if(deposits.Count>0){Flow(DepositPick.SelectionLabel(deposits.Count));if(Button(DepositPick.SelectionLabel(deposits.Count)))OpenDepositList();}
             }
-            else if(!offerPanel){Same();ImGui.TextDisabled("同类尽量集中");}
+            else if(!offerPanel){Same();ImGui.TextDisabled(settings.ExchangeAutomaticGroups?"优先集中，可自动腾位":
+                settings.StorageMode==StorageMode.Smart?"一类一主仓，满后补位":ModeLabel(settings.StorageMode));}
             if(ImGui.BeginPopup("choose"))
             {
                 if(!auto)ShelfPicker(key);
@@ -210,7 +211,7 @@ public sealed partial class Plugin
             else if(visible)
             {
                 DragScroll();
-                if(!auto && report!=null)ShelfRestrictions(key);
+                if(!auto && report!=null)ShelfRestrictions(key,shelf);
                 if(bag && included)
                     ImGui.TextDisabled(rows.Count==0?"未指定整组 · 临时持有不记偏好":"手动指定 · 整组入包");
                 else if(rows.Count==0 && (shelf==null || shelf.Rows.Length==0))ImGui.TextDisabled("拖入分类组或点击「选分类」");

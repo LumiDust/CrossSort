@@ -174,6 +174,7 @@ public sealed partial class Plugin
             try
             {
                 Partners(true);
+                log.Information("CrossSort 上架模块自检 · DR 自动管理雇员 · "+(DrPricing() switch{true=>"已启用",false=>"未启用",_=>"未检测到"}));
                 log.Information($"CrossSort 联动自检 自动化v1={ApiReady()} 空闲={GbrIdle()} Artisan制作={pi.GetIpcSubscriber<ushort,int,object>("Artisan.CraftItem").HasAction}");
             }
             catch(Exception e){log.Warning(e,"CrossSort 联动接口暂不可用");}
@@ -184,6 +185,8 @@ public sealed partial class Plugin
         task.Next=now+650;
         try
         {
+            if(task.Phase==Stage.Pickup && Running && bellTransit!=null && character==task.Owner &&
+               !demo && error=="" && LoadingTransfer(player.ContentId,now))return;
             if(demo || !client.IsLoggedIn || character!=task.Owner || player.ContentId!=task.Owner || error!="" ||
                condition[ConditionFlag.LoggingOut]){EndProduction("角色或插件状态改变，已取消后续联动。");return;}
             if(task.Phase==Stage.Pickup)

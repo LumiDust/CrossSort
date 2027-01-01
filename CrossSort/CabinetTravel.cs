@@ -70,16 +70,26 @@ public sealed partial class Plugin
     private unsafe void PollInn(GearJob job,long now)
     {
         var inn=job.Inn!;
-        if(job.MenuChosen && client.TerritoryType==inn.Stop.Room)
+        // A fast dialogue handler can select the entry before we see its
+        // menu. The planned room is the receipt, regardless of who clicked.
+        if(client.TerritoryType==inn.Stop.Room)
         {
-            if(BlockingReason()!=""){job.ArrivedAt=0;return;}
+            job.InnLoading=true;
+            if(BlockingReason()!="" || UnsafeWindow() || BellOpen() || Visible("Request") || Visible("JournalResult"))
+            {job.ArrivedAt=0;return;}
             if(job.ArrivedAt==0){job.ArrivedAt=now;return;}
             if(now-job.ArrivedAt<1000)return;
+            log.Information($"CrossSort 入住完成 · {inn.Stop.City} → {inn.Stop.Room} · 本插件选择入住 {job.MenuChosen} · 继续寻找收藏柜");
             job.ArrivedAt=0;job.Zone=inn.Stop.Room;job.Actor=0;job.Inn=null;
+            job.InnLoading=false;job.Arrival.Reset();
             job.Enter(GearStep.Locate,"已抵达客房，寻找收藏柜",120);
             return;
         }
-        if(client.TerritoryType!=inn.Stop.City || UnsafeWindow() ||
+        if(client.TerritoryType!=inn.Stop.City)
+        {EndGear($"当前地图 {client.TerritoryType} 与预定客房 {inn.Stop.Room} 不符。");return;}
+        // The loading flag can clear before the territory ID updates.
+        if(job.InnLoading)return;
+        if(UnsafeWindow() ||
            Visible("Request") || Visible("JournalResult") || BellOpen())
             throw new InvalidOperationException("旅馆地图或交互状态异常。");
         var menu=Ready("SelectString");
@@ -96,7 +106,7 @@ public sealed partial class Plugin
             if(job.MenuChosen)return;
             int index=NamedEntry(menu,inn.Stop.Entry);
             if(index<0)throw new InvalidOperationException("未找到唯一的「"+inn.Stop.Entry+"」选项，请核对旅馆解锁状态。");
-            job.MenuChosen=true;job.Zone=0;job.Message="等待进入"+ZoneLabel(inn.Stop.Room);
+            job.MenuChosen=true;job.Message="等待进入"+ZoneLabel(inn.Stop.Room);
             SelectEntry(menu,index);job.Next=now+700;
         }
         else if(++job.TalkCount<=8)AdvanceGreeting(talk);

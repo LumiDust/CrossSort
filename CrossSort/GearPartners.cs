@@ -15,105 +15,102 @@ public sealed partial class Plugin
         {settings.GearPath=(GearNavigation)id;SavePreferences();}
     }
 
-    private GearNavigation AvailablePath()
+    // Navex can jump on a ground path. Keep the same plan and deadline,
+    // but do not check arrival, interact or open a coffer while airborne.
+    private bool WaitForRouteLanding(NavigationRun job,bool jumpOnly,long now)
     {
-        if(settings.GearPath==GearNavigation.Manual)return GearNavigation.Manual;
-        bool nx=PartnerFlag("Navex.Nav.IsGroundReady")==true &&
-            pi.GetIpcSubscriber<Vector3,int,float,ulong>("Navex.Move.To").HasFunction &&
-            pi.GetIpcSubscriber<ulong>("Navex.Move.CurrentPlanID").HasFunction &&
-            pi.GetIpcSubscriber<object>("Navex.Move.Stop").HasAction;
-        bool vn=PartnerFlag("vnavmesh.Nav.IsReady")==true &&
-            pi.GetIpcSubscriber<Vector3,bool,float,bool>("vnavmesh.SimpleMove.PathfindAndMoveCloseTo").HasFunction &&
-            pi.GetIpcSubscriber<object>("vnavmesh.Path.Stop").HasAction;
-        return GearOrder.Choose(settings.GearPath,nx,vn);
-    }
-
-    private ulong CurrentNavex()=>pi.GetIpcSubscriber<ulong>("Navex.Move.CurrentPlanID").InvokeFunc();
-    private bool VnavBusy()=>PartnerFlag("vnavmesh.Path.IsRunning")==true ||
-        PartnerFlag("vnavmesh.SimpleMove.PathfindInProgress")==true;
-
-    private class NavigationRun
-    {
-        public GearNavigation Walking=GearNavigation.Manual;
-        public ulong Plan;
-        public long WalkStarted;
-        public string Message="准备核对交纳条件";
-        public readonly InteractionApproach Arrival=new();
-        public readonly PathEndpoint Endpoint=new();
-        public bool Following=>Walking!=GearNavigation.Manual && !Endpoint.Stopped;
-        public bool NativeRange;
+        if(!jumpOnly)
+        {
+            job.JumpStarted=null;
+            return false;
+        }
+        if(job.JumpStarted is {} start)return job.Following || now-start<5000;
+        job.JumpStarted=now;
+        job.Arrival.Reset();
+        log.Information("CrossSort 寻路中跳跃 · 落地后再检查交互");
+        return true;
     }
 
     private void ApproachGear(NavigationRun job,Vector3 position,string target,bool realTarget=false)
     {
         if(job.Endpoint.Waiting)return;
+        // Travel to an aethernet shard can share this job before we enter
+        // the inn's territory. Only the actual clerk leg uses desk positions.
+        var desk=job is GearJob {Step:GearStep.Locate,Repair:null,Inn:{} visit} gear &&
+            visit.Stop.City==client.TerritoryType?gear:null;
+        if(desk!=null && desk.Desk.Paused(objects.LocalPlayer!.Position))return;
         float radius=realTarget && job==bellWalk?BellStance.ApproachRadius:InteractionApproach.StopRadius;
-        var path=job.Walking;
-        if(path!=GearNavigation.Manual)
+        long now=Environment.TickCount64;
+        if(WaitForRoute(job,now,objects.LocalPlayer!.Position))return;
+        var path=AvailablePath();
+        if(job.Endpoint.Stopped)
         {
-            long now=Environment.TickCount64;
-            if(path==GearNavigation.Navex)
+            float distance=Vector3.Distance(objects.LocalPlayer.Position,position);
+            var action=job.Endpoint.Observe(now,distance,realTarget);
+            if(desk!=null && action!=EndpointAction.Recheck)
             {
-                ulong active=CurrentNavex();
-                if(active==job.Plan){job.Endpoint.Moving();return;}
-                if(active!=0)throw new InvalidOperationException("其他寻路任务已接管移动，本次已停止。");
+                // The provider has no active plan and the live interaction
+                // check is still false. Try another spot, never a new hop.
+                job.Endpoint.Reset();
             }
-            else if(VnavBusy() || now-job.WalkStarted<2000){job.Endpoint.Moving();return;}
-            float distance=Vector3.Distance(objects.LocalPlayer!.Position,position);
-            if(!job.Endpoint.Stopped)
-                log.Information($"CrossSort {path} 路线结束 · {target} {distance:F2} 米 · 游戏范围 {(realTarget?job.NativeRange.ToString():"无目标")}");
-            switch(job.Endpoint.Observe(now,distance,realTarget))
+            else switch(action)
             {
                 case EndpointAction.Recheck:
-                    job.Message=$"已停止移动，复核{target}距离 {distance:F2} 米";return;
+                    job.Message=desk!=null?$"正在核对{target}的寻路结果 · 剩余 {distance:F1} 米":
+                        $"已停止移动，复核{target}距离 {distance:F2} 米";return;
                 case EndpointAction.WaitNearby:
-                    job.Walking=GearNavigation.Manual;
                     job.Message=$"已靠近{target}，游戏尚未允许交互。请稍靠近，进入范围后自动继续。";
                     log.Warning($"CrossSort {target} 距离 {distance:F2} 米 · 游戏范围 {job.NativeRange} · 等待靠近");
                     return;
                 case EndpointAction.StepCloser:
-                    job.Walking=GearNavigation.Manual;
                     radius=PathEndpoint.CloseRadius;
+                    break;
+                case EndpointAction.Replan:
+                    log.Information($"CrossSort 寻路返回失败 · 重新规划到{target}的步行路线一次 · 距离 {distance:F2} 米");
                     break;
                 default:
                     throw new InvalidOperationException($"{path} 寻路已结束，距离{target}还有 {distance:F2} 米，未能核实交互距离。");
             }
         }
-        else path=AvailablePath();
         if(path==GearNavigation.Manual)
         {
             job.Message=(settings.GearPath==GearNavigation.Manual?"":"所选寻路暂不可用，")+"请靠近"+target+"。";
             return;
         }
+        if(desk!=null)
+        {
+            WalkToDesk(desk,path,position,target,realTarget);
+            return;
+        }
         StartGearPath(job,path,position,target,radius);
     }
 
-    private void StartGearPath(NavigationRun job,GearNavigation path,Vector3 position,string target,float radius)
+    private void WalkToDesk(GearJob job,GearNavigation path,Vector3 position,string target,bool live)
     {
-        if(VnavBusy() || pi.GetIpcSubscriber<ulong>("Navex.Move.CurrentPlanID").HasFunction && CurrentNavex()!=0)
-            throw new InvalidOperationException("已有寻路任务，未接管移动。");
+        Vector3 playerPosition=objects.LocalPlayer!.Position;
+        Func<Vector3,Vector3?>? project=null;
+        Func<Vector3,Vector3,bool>? connected=null;
         if(path==GearNavigation.Navex)
         {
-            job.Plan=pi.GetIpcSubscriber<Vector3,int,float,ulong>("Navex.Move.To").InvokeFunc(position,1,radius);
-            if(job.Plan==0)throw new InvalidOperationException("Navex 未接受寻路。");
+            var nearest=pi.GetIpcSubscriber<Vector3,Vector3,Vector3?>("Navex.Query.Ground.NearestPoint");
+            var link=pi.GetIpcSubscriber<Vector3,Vector3,bool>("Navex.Query.Ground.IsConnected");
+            if(nearest.HasFunction)project=p=>nearest.InvokeFunc(p,new Vector3(0.6f,0.8f,0.6f));
+            if(link.HasFunction)connected=(from,to)=>link.InvokeFunc(from,to);
         }
-        else if(!pi.GetIpcSubscriber<Vector3,bool,float,bool>("vnavmesh.SimpleMove.PathfindAndMoveCloseTo")
-                    .InvokeFunc(position,false,radius))
-            throw new InvalidOperationException("vnavmesh 未接受寻路。");
-        job.Walking=path;job.WalkStarted=Environment.TickCount64;
-        job.Message=GearNavNames[(int)path]+(radius==PathEndpoint.CloseRadius?" 尝试再靠近":" 正在前往")+target;
-        log.Information($"CrossSort {job.Message} · 距离 {Vector3.Distance(objects.LocalPlayer!.Position,position):F2} 米");
-    }
-
-    private void StopGearPath(NavigationRun job)
-    {
-        var path=job.Walking;
-        job.Walking=GearNavigation.Manual;
-        job.Endpoint.Reset();
-        if(path==GearNavigation.Navex && job.Plan!=0 && CurrentNavex()==job.Plan)
-            pi.GetIpcSubscriber<object>("Navex.Move.Stop").InvokeAction();
-        if(path==GearNavigation.Vnavmesh && VnavBusy())
-            pi.GetIpcSubscriber<object>("vnavmesh.Path.Stop").InvokeAction();
+        else
+        {
+            var nearest=pi.GetIpcSubscriber<Vector3,float,float,Vector3?>("vnavmesh.Query.Mesh.NearestPoint");
+            if(nearest.HasFunction)project=p=>nearest.InvokeFunc(p,0.6f,0.8f);
+        }
+        if(job.Desk.Pick(job.Inn!.Stop,playerPosition,position,live,project,connected) is not {} spot)
+        {
+            job.Message=$"未找到通往{target}的可用路线，请手动靠近接待人，进入交互范围后继续。";
+            log.Warning($"CrossSort {path} 旅馆寻路受阻 · {target} · 已尝试 {job.Desk.Attempts} 个站位 · 等待靠近");
+            return;
+        }
+        StartGearPath(job,path,spot,target,InnApproach.Radius);
+        job.Message=$"{path} 正在前往{target} · 站位 {job.Desk.Attempts}/{InnApproach.Limit}";
+        log.Information($"CrossSort {path} 旅馆站位 {job.Desk.Attempts} · {spot} · NPC 已加载 {live} · 连通性检查 {connected!=null}");
     }
 
     private bool? DeliveryEnabled(string module)

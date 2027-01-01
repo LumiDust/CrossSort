@@ -17,6 +17,8 @@ internal static class QuickStorage
         Dictionary<string,Stack?[]> state,List<Transfer> moves,HashSet<Cell> held,
         Dictionary<uint,List<Formula>>? recipes,Func<uint,ItemFacts>? facts,QuickGoal? goal=null)
     {
+        if(goal is {OnlySpace:true} && (goal.Arrange || goal.Refill || goal.Returns!=null || held.Count!=0 || moves.Count!=0 || rules.TransitOnly))
+            throw new InvalidOperationException("腾空背包不能同时执行其他整理操作。");
         var notes=new List<string>();
         var bag=state["bag"];
         var supplies=rules.Targets.Count==0?new SupplyTree():
@@ -166,6 +168,7 @@ internal static class QuickStorage
             .ThenBy(i=>amounts[i]<bag[i]!.Count).ToArray();
         var routing=new DestinationOrder(rules,scope.ToDictionary(s=>s.Key,s=>s.Slots),state,facts);
         foreach(int i in ordered)routing.Request(bag[i]!,amounts[i]);
+        ShelfLayout? layout=null;
         bool freeing=goal is {FreeSlots:>0};
         // When several destinations are equally suitable, favour a single
         // visit that can cover other eligible stacks as well.
@@ -217,6 +220,11 @@ internal static class QuickStorage
             {
                 notes.Add($"{name(item.Id)} 指定仓库未参与，留在背包。");return;
             }
+            // Reuse the full sort's class order throughout this deposit. An
+            // exact stack elsewhere is only a fallback once the primary cannot
+            // take more. Legacy merge-only requests still require a matching stack.
+            if(targets.Count==0 && rules.StorageMode==StorageMode.Smart)
+                targets.AddRange((layout??=new ShelfLayout(rules,scope)).AutomaticOrder(item.Group));
             bool Same(Stack? x)=>x is {Locked:false,Unique:false} && Transfer.SameKind(item,x);
             var candidates=scope.Where(s=>s.Key!="bag" && rules.Accepts(item,s.Key,facts?.Invoke(item.Id)) &&
                     (!item.Unique || !state[s.Key].Any(x=>x?.Id==item.Id)))

@@ -16,6 +16,7 @@ Test(CabinetDurability.NeedsRepair(10000) && CabinetDurability.NeedsRepair(29999
 Test(CabinetDurability.Percent(29999)==99 && CabinetDurability.Percent(30000)==100 && CabinetDurability.Percent(45600)==152,
     "cabinet durability display never rounds a worn item up to full");
 ApproachTests.Run(Test);
+NavigationTests.Run(Test);
 CompanyExchangeTests.Run();
 CompanyTaskTests.Run(Test);
 CompanyProfileTests.Run(Test);
@@ -38,6 +39,8 @@ SupplyTests.Run(Test);
 KitTests.Run(Test);
 TripTests.Run(Test);
 MarketTests.Run(Test);
+MarketListingTests.Run(Test);
+ListingPlanTests.Run(Test);
 JournalTests.Run(Test);
 DresserTests.Run(Test);
 DresserTransferTests.Run(Test);
@@ -51,6 +54,7 @@ CollectionSpaceTests.Run(Test);
 StockAdviceTests.Run(Test);
 CapacityTests.Run(Test);
 StockIpcTests.Run(Test);
+StorageRequestTests.Run(Test);
 BridgeStockTests.Run(Test);
 AdvisorTests.Run(Test);
 CacheTests.Run(Test);
@@ -387,6 +391,7 @@ if(args.Length==1)
     var items=sheets.GetExcelSheet<Lumina.Excel.Sheets.Item>()!;
     GearUpgradeTests.Rows(Test,items);
     DutyGearCatalogTests.Rows(Test,sheets);
+    DutyCollectionIpcTests.Rows(Test,sheets);
     Test(LoopItemsRules.Housing(items.GetRow(6347)) && !LoopItemsRules.Candidate(items.GetRow(6347),false) &&
          !LoopItemsRules.Housing(items.GetRow(34815)) && !LoopItemsRules.Housing(items.GetRow(10146)) &&
          items.Any(x=>x.ItemUICategory.RowId==57 && LoopItemsRules.Housing(x)) &&
@@ -1232,9 +1237,16 @@ if(args.Length==1)
     Test(items.Any(item=>item.IsUnique && item.StackSize==1) && !items.GetRow(4552).IsUnique,
         "CN item sheet distinguishes unique items from stackable potions");
     var text=sheets.GetExcelSheet<Lumina.Excel.Sheets.Addon>()??throw new InvalidOperationException("Addon sheet unavailable");
-    foreach(uint row in new uint[]{2378,2379,2383})
+    foreach(uint row in new uint[]{2378,2379,2380,2381,2383})
         Console.WriteLine($"Addon {row}   {text.GetRow(row).Text}");
     string[] names=["金币管理　[现保管金币：100]","道具管理　[现使用栏位：139/175]","让雇员返回"];
     Test(RetainerTour.MenuIndex(names,text.GetRow(2378).Text.ToString())==1 &&
          RetainerTour.MenuIndex(names,text.GetRow(2383).Text.ToString())==2,"live CN sheet labels match simulated menus");
+    string sellLabel=text.GetRow(2380).Text.ToString();
+    string[] saleOptions=["出售（雇员所持物品）","出售（玩家所持物品）　[现使用栏位：1/20]","让雇员返回"];
+    Test(RetainerTour.MenuIndex(saleOptions,sellLabel)==1 &&
+         RetainerTour.MenuIndex(saleOptions,text.GetRow(2381).Text.ToString())==0 &&
+         RetainerTour.MenuIndex([saleOptions[0]],sellLabel)==-1 &&
+         RetainerTour.MenuIndex([..saleOptions,saleOptions[1]],sellLabel)==-1,
+         "Market listing distinguishes CN player and retainer sale options and rejects ambiguous labels");
 }

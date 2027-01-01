@@ -8,6 +8,16 @@ internal static class LoopMateriaTests
         {
             if(!ok)throw new InvalidOperationException("精炼魔晶石 · "+name);
         }
+        var timer=new MateriaTiming(100);
+        for(int now=100;now<12100;now+=150)
+        {
+            Check(timer.Step==MateriaStep.Preparing && !timer.Expired(now),"准备期轮询");
+            timer.Next=now+150;
+        }
+        Check(!timer.Expired(12099) && timer.Expired(12100),"队列持续占用时轮询不能无限续期");
+        timer=new MateriaTiming(13000);
+        timer.Enter(MateriaStep.Opening,24000);
+        Check(!timer.Expired(25000) && timer.Expired(36000),"新任务与打开窗口各自独立计时");
         var gear=new LoopMateriaPiece(12,815,true,22,10000);
         Check(gear.Eligible && !(gear with { Bond=9999 }).Eligible && !(gear with { Bond=10001 }).Eligible &&
             !(gear with { Slot=5 }).Eligible && !(gear with { Slot=13 }).Eligible && !(gear with { Id=0 }).Eligible,

@@ -20,6 +20,9 @@ internal static class DistributionTests
             S("B",new Stack?[5]),S("C",new Stack?[5]),S("D",new Stack?[5])];
         var baseline=Planner.Build(fresh,o,i=>i.ToString());
         var cards=new ShelfAnalysis(o,baseline,fresh,true);
+        AutomaticHomes(test);
+        AutomaticExchanges(test);
+        FullCycles(test);
         BagFallback(test);
         test(baseline.Result["A"].Contains(gifts[0]) && baseline.Result["B"].Contains(gifts[1]) &&
             baseline.Result["C"].Contains(gifts[2]) && baseline.Result["D"].Contains(gifts[3]) &&
@@ -52,10 +55,45 @@ internal static class DistributionTests
         List<Store> roomy=[dedicated[0],S("A",x,z,null),dedicated[2]];
         var cleared=Planner.Build(roomy,edited,i=>i.ToString());
         var afterRemoval=new ShelfAnalysis(edited,cleared,roomy,true);
+        test(afterRemoval.Shelves.Single(s=>s.Key=="bird").Exclusions is [{Before:1,After:0,Status:"预计移出 1 格"}],
+            "shelf exclusion identifies stock leaving the bird when a destination is open");
         test(cleared.WarehouseSort && cleared.Result["A"].Contains(oldDye) && cleared.Result["bird"].All(i=>i==null)
             && !edited.Accepts(oldDye,"bird") && afterRemoval.Offers.All(r=>r.Group!=special || !r.Targets.Contains("bird")),
             "shelf removes the last bird assignment, bypasses original-stock retention and rejects future deposits");
         var noSpace=Planner.Build(dedicated,edited,i=>i.ToString());
+        var refused=new ShelfAnalysis(edited,noSpace,dedicated,true).Shelves.Single(s=>s.Key=="bird");
+        test(refused.Exclusions is [{Before:1,After:1,Status:"原仓暂留 1 格"} held] && held.Reason.Contains("预览未应用") &&
+            refused.Automatic.Length==0 && refused.Rows.Sum(r=>r.Slots)==refused.After && refused.After==1,
+            "shelf distinguishes an infeasible exclusion from automatic placement without hiding occupied slots");
+        var unread=new ShelfAnalysis(edited,cleared,roomy,false).Shelves.Single(s=>s.Key=="bird");
+        test(unread.Exclusions is [{After:1} stale] && stale.Reason.Contains("库存未读全") &&
+            unread.Automatic.Length==0,"shelf exclusion does not promise moves based on incomplete stock");
+        var exceptionsOnly=SortingPresets.Copy(edited);
+        test(new ShelfAnalysis.Exclusion(special,2,1,oldDye.Id,"").Status=="占用 2 → 1 格",
+            "shelf exclusion never labels a reduced stack count as a verified move");
+        exceptionsOnly.PreferItem(oldDye.Id,"bird");
+        var pinnedItem=Planner.Build(roomy,exceptionsOnly,i=>i.ToString());
+        var pinnedBird=new ShelfAnalysis(exceptionsOnly,pinnedItem,roomy,true).Shelves.Single(s=>s.Key=="bird");
+        test(pinnedItem.WarehouseSort && pinnedBird.Exclusions is [{After:1} pinned] && pinned.Reason.Contains("单品指定") &&
+            pinnedBird.Automatic.Length==0,"shelf distinguishes a single-item preference from an excluded class");
+        {
+            var blocked=SortingPresets.Copy(o);
+            blocked.Strict.Add("bird");
+            blocked.RemoveFromStore(12,"bird");
+            blocked.SetPrimary(1,"A");
+            var mergeable=new Stack(778,false,4,99,1);
+            List<Store> tight=[S("bag",mergeable,null,null),S("A",mergeable),S("bird",x,null)];
+            var partialPlan=Planner.Build(tight,blocked,i=>i.ToString());
+            var remaining=new ShelfAnalysis(blocked,partialPlan,tight,true).Shelves.Single(s=>s.Key=="bird");
+            test(partialPlan.PartialSort && remaining.Exclusions is [{Group:12,After:1,Sample:300} keptByCapacity] &&
+                keptByCapacity.Reason.Contains("仅合堆") && remaining.Automatic.Length==0 && remaining.After==1 &&
+                partialPlan.Result["A"].Single()?.Count==8,
+                "shelf exclusion shows inherited retained stock when full warehouses only allow merges");
+            var quickPlan=QuickStorage.Build(tight,blocked,i=>i.ToString(),tight.ToDictionary(s=>s.Key,s=>s.Slots.ToArray()),[],[],null,null);
+            var quickShelf=new ShelfAnalysis(blocked,quickPlan,tight,true).Shelves.Single(s=>s.Key=="bird");
+            test(quickShelf.Exclusions is [{After:1} unchanged] && unchanged.Reason.Contains("背包整理") &&
+                quickShelf.Automatic.Length==0,"shelf distinguishes a deposit-only preview from a complete redistribution");
+        }
         test(!noSpace.WarehouseSort && noSpace.Result["bird"].Contains(oldDye) &&
             new ShelfAnalysis(edited,noSpace,dedicated,true).Summary(aware).Contains("无法生成"),
             "shelf refuses an impossible exclusion without changing stock or claiming success");
@@ -87,6 +125,18 @@ internal static class DistributionTests
             "shelf removal detaches a child without losing backups or changing parent");
         limits.FollowRoute(box);
         test(!limits.Avoids(box,"A") && limits.Assigned(box,"A"),"shelf returning to parent clears the child exception");
+        var recommended=SortingPresets.Copy(o);
+        recommended.AssignDepot(12,"A");
+        recommended.RecommendedRoutes[12]=true;
+        recommended.RemoveFromStore(box,"bird");
+        test(recommended.Recommended(box) && recommended.PrimaryOf(box)=="A" && recommended.Avoids(box,"bird") &&
+            !recommended.Avoids(12,"bird"),"shelf exclusion does not pin another warehouse or change its parent");
+        recommended.ClearRecommendations();
+        test(recommended.PrimaryOf(box)=="auto" && recommended.Avoids(box,"bird") &&
+            !recommended.Accepts(x,"bird"),"shelf exclusion survives clearing inherited recommendations");
+        recommended.AllowStore(box,"bird");
+        test(!recommended.Avoids(box,"bird") && recommended.PrimaryOf(box)=="auto" && recommended.Accepts(x,"bird"),
+            "shelf restoring acceptance leaves placement automatic");
         var flex=SortingPresets.Copy(o);
         flex.RemoveFromStore(box,"A");
         foreach(var mode in Enum.GetValues<StorageMode>())
@@ -433,6 +483,229 @@ internal static class DistributionTests
             "proposal checkbox cannot commit an infeasible selection");
     }
 
+    private static void AutomaticHomes(Action<bool,string> test)
+    {
+        var rules=SortingPresets.Automatic();rules.Normalize();
+        static Store S(string key,params Stack?[] slots)=>new(key,key,slots,default);
+        static Stack X(uint id,int group)=>new(id,false,1,1,group);
+        static ItemFacts Facts(uint id)=>new(id,id.ToString(),1,1,false,(int)(id%100),1,1,false,1,false,0,0,0);
+        var wood=X(1057,257);var desk=X(1064,264);var lamp=X(1072,272);var rug=X(1095,295);
+        List<Store> stores=[S("bag",new Stack?[8]),S("A",wood,null),S("B",desk,lamp,null),S("C",null,null)];
+        Plan Sort()=>Planner.Build(stores,rules,id=>id.ToString(),Facts);
+        int Used(Plan plan,string key)=>plan.Result[key].OfType<Stack>().Count(x=>ShelfLayout.Section(rules,x.Group)==8);
+        var fit=Sort();
+        test(fit.AutoHomes?[8]=="B" && Used(fit,"B")==3 && Used(fit,"A")==0 &&
+            rules.PrimaryOf(8)=="auto","automatic home unifies different furniture leaf categories in one store without saving a route");
+        stores[0].Slots[0]=rug;
+        rules.SetNoBag(rug.Id,true);
+        var spill=Sort();
+        var report=new ShelfAnalysis(rules,spill,stores,true,Facts);
+        test(spill.AutoHomes?[8]=="B" && Used(spill,"B")==3 && Used(spill,"A")+Used(spill,"C")==1 &&
+            report.Shelves.SelectMany(s=>s.Automatic).Count(r=>r.Group==8 && r.Home=="B")==1 &&
+            report.Shelves.SelectMany(s=>s.Overflow).Single(r=>r.Group==8) is {Home:"B",Slots:1},
+            "automatic home fills the primary before splitting only excess stock across no-bag and ordinary passes");
+        var path=TransferPlanner.Build(stores,spill);
+        var replay=Schedule.Copy(path.Before);
+        foreach(var move in path.Visits.SelectMany(v=>v.Moves))move.Apply(replay);
+        stores=stores.Select(s=>s with {Slots=replay[s.Key]}).ToList();
+        test(spill.Result.All(p=>p.Value.SequenceEqual(replay[p.Key])) && TransferPlanner.Build(stores,Sort()).Count==0,
+            "automatic home matches the transfer schedule and stays settled on the next sort");
+
+        rules.SetNoBag(rug.Id,false);
+        rules.RemoveFromStore(8,"A");rules.Strict.Add("C");rules.PreferItem(wood.Id,"A");
+        stores=[S("bag",rug,null,null),S("A",wood,desk,null,null),S("B",lamp,null,null),S("C",new Stack?[8])];
+        var exceptions=Sort();
+        var detail=new ShelfAnalysis(rules,exceptions,stores,true,Facts);
+        test(exceptions.AutoHomes?[8]=="B" && Used(exceptions,"A")==1 && exceptions.Result["A"].Contains(wood) &&
+            Used(exceptions,"B")==3 && Used(exceptions,"C")==0 && detail.Shelves.All(s=>s.Overflow.All(r=>r.Group!=8)),
+            "automatic home respects a single item exception without declaring the excluded or dedicated store a backup");
+
+        rules=SortingPresets.Automatic();rules.Normalize();
+        stores=[S("bag",new Stack?[8]),S("A",wood,desk,lamp,X(11,22),X(12,22)),
+            S("B",rug,X(2057,257),X(13,22),X(14,22),null),S("C",null,null)];
+        var chained=Sort();
+        test(chained.AutoHomes?[8]=="A" && Used(chained,"A")==5 && Used(chained,"B")==0 &&
+            chained.Result["B"].Count(x=>x?.Group==22)==4 && chained.AutoHomes[22]=="B",
+            $"automatic home reuses slots released by a later category and keeps sibling purposes independent ({Used(chained,"A")}/{Used(chained,"B")})");
+
+        var merge=new Stack(401,false,4,99,1);
+        rules.Strict.Add("bird");rules.RemoveFromStore(8,"bird");
+        stores=[S("bag",merge,null,null),S("A",merge,X(11,22)),S("bird",wood,null)];
+        var partial=Sort();
+        var fallback=new ShelfAnalysis(rules,partial,stores,true,Facts);
+        test(partial.PartialSort && fallback.Shelves.All(s=>s.Automatic.Length+s.Overflow.Length==0) &&
+            fallback.Shelves.Single(s=>s.Key=="A").Occupancy.Any(r=>r.Group==22 && r.Slots==1),
+            "automatic home distinguishes original holdings from a new route during merge-only fallback");
+    }
+
+    private static void AutomaticExchanges(Action<bool,string> test)
+    {
+        static IEnumerable<Stack> Rows(int start,int count,int group)=>
+            Enumerable.Range(start,count).Select(i=>new Stack((uint)i,false,1,1,group));
+        var single=new Stack(901,false,1,1,22);
+        var locked=new Stack(902,false,1,1,22,Locked:true);
+        // Both retainers are full. Only the 14 automatic occupants of A can
+        // trade places with the 14 remaining pieces of furniture in B.
+        List<Store> scope=[
+            new("bag","bag",new Stack?[32],default),
+            new("A","A",[..Rows(1,139,257),..Rows(300,14,14),..Rows(400,20,9),single,locked],default),
+            new("B","B",[..Rows(140,14,264),..Rows(500,161,17)],default),
+            new("C","C",new Stack?[175],default)];
+        static int Furniture(Plan p)=>p.Result["A"].Count(x=>x?.Group is 257 or 264);
+        foreach(bool recommended in new[]{false,true})
+        {
+            var rules=SortingPresets.Automatic();rules.Normalize();
+            rules.AssignDepot(9,"A");rules.AssignDepot(17,"B");
+            rules.PreferItem(single.Id,"A");rules.Strict.Add("C");
+            if(recommended){rules.AssignDepot(14,"A");rules.RecommendedRoutes[14]=false;}
+            Plan Sort()=>Planner.Build(scope,rules,id=>id.ToString());
+            var saved=JsonConvert.SerializeObject(rules);
+            var plan=Sort();
+            test(plan.WarehouseSort && !plan.PartialSort && Furniture(plan)==153 &&
+                plan.Result["B"].Count(x=>x?.Group==14)==14 && plan.Result["A"].Count(x=>x?.Group==9)==20 &&
+                plan.Result["B"].Count(x=>x?.Group==17)==161 && plan.Result["A"].Contains(single) &&
+                plan.Result["A"][174]==locked && plan.Result["C"].All(x=>x==null) &&
+                plan.Result["bag"].All(x=>x==null) && JsonConvert.SerializeObject(rules)==saved,
+                $"automatic home frees 14 slots without moving manual, locked or dedicated stock, recommended={recommended}");
+            var path=TransferPlanner.Build(scope,plan);
+            var replay=Schedule.Copy(path.Before);
+            foreach(var step in path.Visits.SelectMany(v=>v.Moves))step.Apply(replay);
+            var next=scope.Select(s=>s with{Slots=replay[s.Key]}).ToList();
+            var repeat=Planner.Build(next,rules,id=>id.ToString());
+            test(plan.Result.All(p=>p.Value.SequenceEqual(replay[p.Key])) && repeat.WarehouseSort &&
+                !repeat.PartialSort && TransferPlanner.Build(next,repeat).Count==0,
+                $"automatic home full retainer exchange replays once and stays settled, recommended={recommended}");
+            if(recommended)
+            {
+                var board=new DepotTree(rules,plan.AutoHomes);
+                var view=new ShelfAnalysis(rules,plan,scope,true);
+                test(!board.Here(14,"A") && board.Here(14,"B") && rules.PrimaryOf(14)=="A" &&
+                    view.Shelves.Single(s=>s.Key=="B").Rows.Single(r=>r.Group==14) is {Assigned:true,Slots:14},
+                    "automatic home shows the new retainer while preserving the saved recommendation");
+            }
+            var tight=scope.Select(s=>s.Key=="bag"?s with{Slots=new Stack?[1]}:s).ToList();
+            var safe=Planner.Build(tight,rules,id=>id.ToString());
+            test(Furniture(safe)==139 && safe.Result["A"].Count(x=>x?.Group==14)==14,
+                $"automatic home avoids an extra full-store swap with only one free bag slot, recommended={recommended}");
+            rules.AllowExchanges=false;
+            var disabled=Sort();
+            test(disabled.WarehouseSort && Furniture(disabled)==139 && disabled.Result["A"].Count(x=>x?.Group==14)==14,
+                $"automatic home respects explicit exchange opt-out, recommended={recommended}");
+            rules.AllowExchanges=null;
+            if(recommended)rules.AssignDepot(14,"A");
+            else rules.RemoveFromStore(14,"B");
+            var blocked=Sort();
+            test(blocked.WarehouseSort && Furniture(blocked)==139 && blocked.Result["A"].Count(x=>x?.Group==14)==14 &&
+                blocked.Result["C"].All(x=>x==null),
+                $"automatic home refuses to displace a {(recommended?"manual route":"warehouse exclusion")} into a dedicated store");
+        }
+        // An earlier automatic suggestion must not spend the last slot of
+        // a manual destination even before the exchange pass gets to run.
+        var pressure=SortingPresets.Automatic();pressure.Normalize();
+        pressure.AssignDepot(8,"A");pressure.RecommendedRoutes[8]=false;
+        pressure.AssignDepot(17,"A");pressure.SetLocalRows("A",[8,17]);
+        List<Store> competing=[
+            new("bag","bag",new Stack?[6],default),
+            new("A","A",[..Rows(1,1,257),..Rows(2,1,17)],default),
+            new("B","B",[..Rows(3,1,257),null],default)];
+        var priority=Planner.Build(competing,pressure,id=>id.ToString());
+        test(priority.WarehouseSort && !priority.PartialSort && priority.Result["A"].Any(x=>x?.Group==17),
+            "automatic home cannot crowd an existing manual assignment out of its destination");
+        // A dye group of five needs more space than three outgoing furniture
+        // slots. Two unclassified items can use a third retainer's vacancies.
+        var soft=SortingPresets.Automatic();soft.Normalize();
+        soft.AssignDepot(8,"A");soft.RecommendedRoutes[8]=false;
+        soft.AssignDepot(255,"A");soft.RecommendedRoutes[255]=true;
+        soft.AssignDepot(17,"B");
+        List<Store> mixed=[
+            new("bag","bag",new Stack?[6],default),
+            new("A","A",[..Rows(1,7,257),..Rows(20,5,255)],default),
+            new("B","B",[..Rows(8,3,264),..Rows(25,2,0),..Rows(30,7,17)],default),
+            new("C","C",new Stack?[2],default)];
+        var together=Planner.Build(mixed,soft,id=>id.ToString());
+        var settled=mixed.Select(s=>s with{Slots=together.Result[s.Key]}).ToList();
+        var again=Planner.Build(settled,soft,id=>id.ToString());
+        test(Furniture(together)==10 && together.Result["B"].Count(x=>x?.Group==255)==5 &&
+            together.Result["B"].Count(x=>x?.Group==17)==7 && together.Result["C"].All(x=>x?.Group==0) &&
+            together.Result.All(p=>p.Value.SequenceEqual(again.Result[p.Key])),
+            "automatic home uses spare retainer slots to keep two recommended categories intact");
+    }
+
+    private static void FullCycles(Action<bool,string> test)
+    {
+        static Stack X(int id,int group)=>new((uint)id,false,1,1,group);
+        // Every retainer can send its odd item to the next one, but direct
+        // two-way trades are forbidden. Only the final placements matter.
+        int[] groups=[8,14,17,9,22,24,18,15,21,26];
+        foreach(int n in new[]{3,4,10})
+        {
+            var rules=SortingPresets.Automatic();rules.Normalize();
+            var stores=Enumerable.Range(0,n).Select(i=>new Store($"R{i}",$"R{i}",
+                [X(3*i+1,groups[i]),X(3*i+2,groups[i]),X(3*((i+1)%n)+3,groups[(i+1)%n])],default)).ToArray();
+            for(int i=0;i<n;i++)
+                for(int k=0;k<n;k++)
+                    if(k!=i && (k+1)%n!=i)rules.RemoveFromStore(groups[i],stores[k].Key);
+            var result=stores.ToDictionary(s=>s.Key,s=>s.Slots.ToArray());
+            var homes=stores.Select((s,i)=>(s.Key,i)).ToDictionary(p=>groups[p.i],p=>p.Key);
+            RetainerExchange.Consolidate(rules,result,stores,homes,[],null,_=>false);
+            test(stores.Select((s,i)=>result[s.Key].All(x=>x?.Group==groups[i])).All(v=>v),
+                $"full cycle of {n} retainers concentrates every group without using a forbidden shortcut");
+            var bag=new Store("bag","bag",new Stack?[2],default);
+            var automatic=Planner.Build([bag,..stores],rules,id=>id.ToString());
+            test(automatic.WarehouseSort && !automatic.PartialSort && stores.Select((s,i)=>
+                automatic.Result[s.Key].All(x=>x?.Group==groups[i])).All(v=>v),
+                $"full cycle of {n} retainers via the normal preview keeps the largest original share");
+            var path=TransferPlanner.Build([bag,..stores],automatic);
+            var replay=Schedule.Copy(path.Before);
+            foreach(var step in path.Visits.SelectMany(v=>v.Moves))step.Apply(replay);
+            test(automatic.Result.All(p=>p.Value.SequenceEqual(replay[p.Key])) && path.Count==2*n && path.RetainerVisits==n+1,
+                $"full cycle of {n} retainers replays with two free bag slots in {path.Count} steps, {path.RetainerVisits} visits");
+            var next=new[]{bag}.Concat(stores).Select(s=>s with{Slots=replay[s.Key]}).ToList();
+            var repeat=Planner.Build(next,rules,id=>id.ToString());
+            test(repeat.WarehouseSort && !repeat.PartialSort && TransferPlanner.Build(next,repeat).Count==0,
+                $"full cycle of {n} retainers stays settled after the first sort");
+            if(n==3)
+            {
+                // All six permutations of the three whole groups are legal.
+                // Choosing the wrong one would rewrite up to nine stacks.
+                var free=SortingPresets.Automatic();free.Normalize();
+                var choice=Planner.Build([bag,..stores],free,id=>id.ToString());
+                test(choice.WarehouseSort && !choice.PartialSort && stores.Select((s,i)=>
+                    choice.Result[s.Key].All(x=>x?.Group==groups[i])).All(v=>v) &&
+                    TransferPlanner.Build([bag,..stores],choice).Count==6,
+                    "full cycle chooses the three-stack solution when other concentrated layouts cost more");
+            }
+        }
+        foreach(int first in new[]{14,17})
+        {
+            var ranked=SortingPresets.Automatic();ranked.Normalize();
+            ranked.AssignDepot(14,"A");ranked.RecommendedRoutes[14]=false;
+            ranked.AssignDepot(17,"A");ranked.RecommendedRoutes[17]=false;
+            ranked.SetLocalRows("A",[first,31-first]);
+            Store[] pair=[new("A","A",[X(1,8),X(2,8),X(3,14),X(4,17)],default),
+                new("B","B",[X(5,8),X(6,9),X(7,9),X(8,9)],default)];
+            var rows=pair.ToDictionary(s=>s.Key,s=>s.Slots.ToArray());
+            RetainerExchange.Consolidate(ranked,rows,pair,new(){{8,"A"},{9,"B"}},[],null,_=>false);
+            test(rows["A"].Count(x=>x?.Group==8)==3 && rows["A"].Any(x=>x?.Group==first),
+                $"full cycle preserves higher local priority {first} when two exchanges cost the same");
+        }
+        var policy=SortingPresets.Automatic();policy.Normalize();
+        policy.AssignDepot(17,"A");
+        policy.AssignDepot(8,"A");policy.RecommendedRoutes[8]=false;
+        policy.SetNoBag(3,true);
+        List<Store> conflict=[new("bag","bag",new Stack?[3],default),
+            new("A","A",[X(1,17),X(2,17)],default),new("B","B",[X(3,8),X(4,8)],default)];
+        var kept=Planner.Build(conflict,policy,id=>id.ToString());
+        test(kept.WarehouseSort && !kept.PartialSort && kept.Result["A"].All(x=>x?.Group==17)
+            && kept.Result["B"].All(x=>x?.Group==8),"full cycle gives manual groups precedence over no-bag recommendations");
+        var handy=SortingPresets.Automatic();handy.Normalize();
+        handy.AssignDepot(17,"A");handy.SetHandy(1,true);
+        var protectedPlan=Planner.Build([new("bag","bag",new Stack?[3],default),
+            new("A","A",[X(1,17)],default),new("bird","bird",[X(2,8)],default)],handy,id=>id.ToString());
+        test(protectedPlan.WarehouseSort && !protectedPlan.PartialSort && protectedPlan.Result["A"][0]?.Id==1,
+            "full cycle honors manual retainer groups before the keep-near preference");
+    }
+
     private static void BagFallback(Action<bool,string> test)
     {
         static Store S(string key,params Stack?[] slots)=>new(key,key,slots,default);
@@ -522,7 +795,51 @@ internal static class DistributionTests
             test(plan.WarehouseSort && plan.Warnings.All(x=>!x.StartsWith("预览未应用")),
                 $"local profile builds with {rules.Targets.Count} recipe targets");
             var d=new Distribution(rules,plan,true,scope);
-            var shelves=new ShelfAnalysis(rules,plan,scope,true);
+            var shelves=new ShelfAnalysis(rules,plan,scope,true,facts);
+            if(plan.AutoHomes!=null && rules.ExchangeAutomaticGroups && !plan.PartialSort)
+            {
+                var schedule=TransferPlanner.Forecast(scope,plan);
+                var parts=plan.Result.Where(p=>p.Key is not ("bag" or "bird"))
+                    .SelectMany(p=>p.Value.OfType<Stack>().Where(x=>!x.Locked)
+                        .GroupBy(x=>ShelfLayout.Section(rules,x.Group)).Where(g=>g.Key>0)
+                        .Select(g=>(Group:g.Key,Slots:g.Count()))).GroupBy(p=>p.Group).ToArray();
+                Console.WriteLine($"Room profile {parts.Length} categories, {parts.Count(g=>g.Count()>1)} split, " +
+                    $"{parts.Sum(g=>g.Sum(p=>p.Slots)-g.Max(p=>p.Slots))} overflow slots, " +
+                    $"{schedule.Visits.SelectMany(b=>b.Moves).Count(m=>m.From.Key!=m.To.Key)} cross-store moves");
+                var replay=Schedule.Copy(schedule.Before);
+                foreach(var step in schedule.Visits.SelectMany(v=>v.Moves))step.Apply(replay);
+                var settled=scope.Select(s=>s with{Slots=replay[s.Key]}).ToList();
+                var next=Planner.Build(settled,rules,id=>id.ToString(),facts,recipes:recipes);
+                test(plan.Result.All(p=>replay[p.Key].SequenceEqual(p.Value)),
+                    $"Room profile saved exchange replay {schedule.Count} moves, {schedule.RetainerVisits} retainer visits, " +
+                    $"unchanged on second sort={plan.Result.All(p=>next.Result[p.Key].SequenceEqual(p.Value))}");
+            }
+            if(plan.AutoHomes!=null)
+            {
+                var automatic=shelves.Shelves.SelectMany(s=>s.Automatic.Where(r=>!r.Starter)).ToArray();
+                var other=shelves.Shelves.SelectMany(s=>s.Overflow.Where(r=>rules.PrimaryOf(r.Group)=="auto")).ToArray();
+                var furniture=shelves.Shelves.Select(s=>s.Rows.FirstOrDefault(r=>r.Group==8)?.Slots??0).Where(n=>n>0);
+                test(automatic.Select(r=>r.Group).Distinct().Count()==automatic.Length &&
+                    other.All(r=>r.Home!=null && plan.Result[r.Home].All(x=>x!=null)),
+                    $"local profile automatic homes {automatic.Length}, overflow {other.Length}, furniture slots {string.Join("/",furniture)}");
+                if(plan.AutoHomes.TryGetValue(8,out var home))
+                {
+                    var nextScope=scope.Select(s=>s with{Slots=plan.Result[s.Key]}).ToList();
+                    var nextPlan=Planner.Build(nextScope,rules,id=>id.ToString(),facts,recipes:recipes);
+                    int Furniture(Stack?[] slots)=>slots.OfType<Stack>().Count(x=>ShelfLayout.Section(rules,x.Group)==8);
+                    string initial=string.Join("/",scope.Select(s=>Furniture(s.Slots)).Where(n=>n>0));
+                    Console.WriteLine($"Shelf profile furniture from {initial}, primary {Furniture(plan.Result[home])} used {plan.Result[home].Count(x=>x!=null)}/{plan.Result[home].Length}, second preview {string.Join("/",scope.Select(s=>Furniture(nextPlan.Result[s.Key])).Where(n=>n>0))}, same primary {nextPlan.AutoHomes?.GetValueOrDefault(8)==home}");
+                }
+            }
+            foreach(var shelf in shelves.Shelves.Where(s=>s.Key!="bag" && s.Exclusions.Length>0))
+            {
+                bool Blocked(Stack item)=>rules.Avoids(item.Group,shelf.Key);
+                int original=scope.Single(s=>s.Key==shelf.Key).Slots.OfType<Stack>().Count(Blocked);
+                int result=plan.Result[shelf.Key].OfType<Stack>().Count(Blocked);
+                test(shelf.Exclusions.Sum(e=>e.Before)==original && shelf.Exclusions.Sum(e=>e.After)==result &&
+                    shelf.Automatic.All(r=>!rules.Avoids(r.Group,shelf.Key)) && shelf.Exclusions.All(e=>e.After==0 || e.Reason.Length>0),
+                    $"Shelf profile exclusions {(shelf.Key=="bird"?"bird":"retainer")} {original} -> {result}, partial={plan.PartialSort}");
+            }
             var proposal=new ShelfProposal();
             proposal.Analyze(rules,scope,opts=>Planner.Build(scope,opts,id=>id.ToString(),facts,recipes:recipes),facts);
             test(proposal.CanApply && Totals(proposal.Report.Source.Result.Values).SequenceEqual(Totals(scope.Select(s=>s.Slots))),
@@ -555,10 +872,13 @@ internal static class DistributionTests
                 alternate.RemoveFromStore(birdGroup.Group,"bird");
                 var other=Planner.Build(scope,alternate,i=>i.ToString(),facts,recipes:recipes);
                 int remains=other.Result["bird"].Count(item=>item!=null && alternate.Avoids(item.Group,"bird"));
+                var birdReview=new ShelfAnalysis(alternate,other,scope,true,facts).Shelves.Single(s=>s.Key=="bird");
                 test(Totals(other.Result.Values).SequenceEqual(Totals(scope.Select(s=>s.Slots))) &&
+                    birdReview.Automatic.All(r=>!alternate.Avoids(r.Group,"bird")) &&
+                    birdReview.Exclusions.Sum(e=>e.After)==remains && birdReview.Exclusions.All(e=>e.After==0 || e.Reason.Length>0) &&
                     (other.WarehouseSort || other.Warnings.Any(w=>w.StartsWith("预览未应用"))) &&
                     (other.WarehouseSort || scope.All(s=>s.Slots.SequenceEqual(other.Result[s.Key]))),
-                    $"local profile shelf removal #{birdGroup.Group}, original {birdGroup.Slots}, remaining {remains}, feasible={other.WarehouseSort}");
+                    $"local profile shelf removal #{birdGroup.Group}, original {birdGroup.Slots}, remaining {remains}, partial={other.PartialSort}");
             }
             foreach(var pick in shelves.Offers.Take(3))
             {

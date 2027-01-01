@@ -157,6 +157,8 @@ public sealed partial class Plugin
         {
             bool connected=t.Artisan?t.Entry==artisanEntry && CommandAvailable("/artisan"):
                 t.Entry==vulcanEntry && CommandAvailable("/vulcan");
+            if(connected && t.Gathering==null && Running && bellTransit!=null && character==t.Owner &&
+               !demo && error=="" && LoadingTransfer(player.ContentId,now))return;
             if(!connected || !client.IsLoggedIn || player.ContentId!=t.Owner || t.Owner!=character ||
                demo || error!="" || condition[ConditionFlag.LoggingOut])
             {StopNative("角色或插件已改变。");return;}

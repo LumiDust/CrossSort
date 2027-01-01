@@ -70,6 +70,11 @@ public sealed partial class Plugin
             RegisterLoop("Inventory.V2",LoopChannel.Desynth);
             Call<string,string>("Gear.V1.Recommend",RecommendGear);
             Call<string,string>("Collection.V1.Duty",QueryDutyCollection);
+            Call<string,string>("Collection.V2.Duty",QueryDutyCollectionV2);
+            Call<string,string>("Storage.V1.Preview",raw=>RequestSpace(raw,true));
+            Call<string,string>("Storage.V1.Begin",raw=>RequestSpace(raw,false));
+            Call<string,string>("Storage.V1.Poll",id=>PollSpace(id,false));
+            Call<string,string>("Storage.V1.Cancel",id=>PollSpace(id,true));
             Call<string,string>("Duty.V1.Check",raw=>BeginCompanyTask(raw,false));
             Call<string,string>("Duty.V1.Begin",raw=>BeginCompanyTask(raw,true));
             Call<string,string>("Duty.V1.Poll",id=>PollCompanyTask(id,false));
@@ -109,6 +114,8 @@ public sealed partial class Plugin
     }
     private void UnregisterStockIpc()
     {
+        if(spaceRequest is {Active:true})EndTour("插件卸载，已停止腾空。");
+        spaceRequest=null;
         ipcRequest=null;
         while(stockProviders.TryPop(out var unregister))
         {

@@ -116,7 +116,7 @@ internal sealed partial class TransferPlanner
         if(selected.Slot<0)
         {
             int landing=Landing(stop.Key,selected.Target);
-            selected.Slot=landing>=0?landing:Empty(stop.Slots);
+            selected.Slot=landing>=0?landing:StagingSlot(stop.Key,selected.Target);
             stop.Holes--;
         }
         if(bag[from]!.Count>selected.Need)

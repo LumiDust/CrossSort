@@ -5,8 +5,11 @@ namespace CrossSort;
 
 public sealed partial class Plugin
 {
-    private readonly DutyObservation dutyObservation=new();
+    private readonly DutyObservations dutyObservation=new();
     private readonly Dictionary<uint,DutySet> dutySets=[];
+    private sealed record DutyRole(uint Id,string Name,uint[] Items);
+    private sealed record DutyDetails(DutyGear[] Gear,DutyRole[] Roles);
+    private readonly Dictionary<uint,DutyDetails> dutyDetails=[];
 
     // 在国服实际数据中核对整个列表。缺少任一行时不缩小分母。
     private DutySet? GetDutySet(uint id)
@@ -21,6 +24,32 @@ public sealed partial class Plugin
         return dutySets[id]=new(id,content.Name.ToString(),content.ContentType.RowId,content.ClassJobLevelRequired,items);
     }
 
+    // 使用物品表自身的可装备职业分组，保留剑盾、首饰等独立部件。仅缓存静态资料。
+    private DutyDetails DetailsFor(DutySet duty)
+    {
+        if(dutyDetails.TryGetValue(duty.Id,out var details))return details;
+        var sheet=data.GetExcelSheet<Item>();
+        var gear=duty.Items.Select(sheet.GetRow).Select(DutyGear.From).ToArray();
+        var groups=gear.GroupBy(i=>i.Group).Select(g=>new DutyRole(g.Key,
+            string.IsNullOrWhiteSpace(g.First().GroupName)?"其他":g.First().GroupName,
+            g.OrderBy(i=>i.Slot).ThenBy(i=>i.Id).Select(i=>i.Id).ToArray())).ToArray();
+        return dutyDetails[duty.Id]=new(gear,groups);
+    }
+
+    private string QueryDutyCollectionV2(string request)
+    {
+        if(!framework.IsInFrameworkUpdateThread)return DutyCollectionIpc.Unknown;
+        var owner=character;
+        if(!IpcReady || !DutyCollectionIpc.TryParse(request,owner,out var id))return DutyCollectionIpc.Unknown;
+        try
+        {
+            if(TryDutyCollection(id,out _,out _) && IpcReady && owner==character && GetDutySet(id) is {} duty)
+                return DutyCollectionIpc.Details(owner,duty,DetailsFor(duty).Gear,collectionBook);
+        }
+        catch(Exception ex){log.Warning(ex,"无法核实副本装备收藏明细");}
+        return DutyCollectionIpc.Unknown;
+    }
+
     // 物品变更事件和仓库日志可能晚于退本。两次读取角色实物并核对，供调用方区分未就绪和未收齐。
     private bool TryDutyCollection(uint conditionId,out int collected,out int total)
     {
@@ -28,16 +57,17 @@ public sealed partial class Plugin
         try
         {
             if(!framework.IsInFrameworkUpdateThread || !GalleryReady || Running ||
-               collectionBook is not {} book || book.Owner!=character ||
-               GetDutySet(conditionId) is not {} duty)
+               collectionBook is not {} book || book.Owner!=character)
             {
                 dutyObservation.Reset();
                 return false;
             }
+            if(GetDutySet(conditionId) is not {} duty)return false;
+            var probe=dutyObservation.For(conditionId);
             long stamp=Interlocked.Read(ref lastInventoryChange);
             uint zone=client.TerritoryType;
             long now=Environment.TickCount64;
-            bool? cached=dutyObservation.Cached(character,zone,conditionId,stamp,now,book);
+            bool? cached=probe.Cached(character,zone,conditionId,stamp,now,book);
             if(cached==false)return false;
             if(!cached.HasValue)
             {
@@ -45,11 +75,11 @@ public sealed partial class Plugin
                    !GalleryReady || character!=book.Owner || zone!=client.TerritoryType ||
                    stamp!=Interlocked.Read(ref lastInventoryChange))
                 {
-                    dutyObservation.Unavailable();
+                    probe.Unavailable();
                     return false;
                 }
                 int count=book.Count;
-                if(!dutyObservation.Accept(character,zone,conditionId,stamp,now,found,book))return false;
+                if(!probe.Accept(character,zone,conditionId,stamp,now,found,book))return false;
                 RecordKnownGear();
                 if(book.Count!=count)galleryMatches=null;
             }

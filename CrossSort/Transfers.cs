@@ -202,6 +202,27 @@ internal sealed partial class TransferPlanner
         return -1;
     }
 
+    // If the final slot is busy, follow its occupant to its own target and
+    // close that chain at a vacancy. Using an unrelated hole instead joins
+    // two local permutations and costs an extra swap during Arrange.
+    private int StagingSlot(string key,Stack incoming)
+    {
+        var slots=state[key];
+        var target=goal[key];
+        Span<bool> seen=stackalloc bool[slots.Length];
+        seen.Clear();
+        for(int hops=0;hops<slots.Length;hops++)
+        {
+            int i=Array.IndexOf(target,incoming);
+            while(i>=0 && (seen[i] || slots[i]==incoming))i=Array.IndexOf(target,incoming,i+1);
+            if(i<0)break;
+            if(slots[i] is not {} occupant)return i;
+            seen[i]=true;
+            incoming=occupant;
+        }
+        return Empty(slots);
+    }
+
     // An existing partial stack may already be at its destination. Top it up
     // with a whole surplus stack instead of withdrawing, merging and returning it.
     private bool TopUp(Work w,Dictionary<(uint,bool),int> counts,Dictionary<(uint,bool),int> keep)
@@ -229,7 +250,7 @@ internal sealed partial class TransferPlanner
         return false;
     }
 
-    private void Rehearse()
+    private void Rehearse(bool joinSwaps=false)
     {
         var work=state.Keys.Where(k=>k!=Bag).Select(k=>new Work(k,state[k],goal[k])).ToList();
         // Vary only the tie-break order. The same safety and capacity
@@ -271,7 +292,7 @@ internal sealed partial class TransferPlanner
                 int slot=MakeStack(wanted);
                 if(slot<0)throw new TransitSpaceException();
                 int dest=direct?Landing(current,wanted):Array.FindIndex(goal[current],x=>x==wanted);
-                if(dest<0 || state[current][dest]!=null)dest=Empty(state[current]);
+                if(dest<0 || state[current][dest]!=null)dest=joinSwaps?StagingSlot(current,wanted):Empty(state[current]);
                 Move(new(Bag,slot),new(current,dest));target.In.Remove(wanted);
             }
             else
@@ -435,6 +456,19 @@ internal sealed partial class TransferPlanner
         }
         int previousRetainers=best?.VisitCost().Retainers??0;
         int previousSteps=bestSteps;
+        // Keep the previous rehearsal if linking landings saves no steps or
+        // would consume extra bag space. Try just the winning start order.
+        if(best!=null && best.visits.SelectMany(v=>v.Moves).Any(m=>m.From.Key==Bag && m.To.Key!=Bag &&
+            m.Other==null && m.Item!=plan.Result[m.To.Key][m.To.Slot]))
+        {
+            var linked=new TransferPlanner(original,plan.Result){direct=true,preferred=best.preferred};
+            try
+            {
+                linked.Rehearse(joinSwaps:true);
+                if(linked.minFree>=best.minFree && linked.VisitCost().CompareTo(best.VisitCost())<0)best=linked;
+            }
+            catch(InvalidOperationException){ /* The previous schedule is already verified. */ }
+        }
         if(best!=null)best=PreferFewerVisits(original,plan.Result,best);
         if(plan.WarehouseSort || plan.Transit!=null)
         {
