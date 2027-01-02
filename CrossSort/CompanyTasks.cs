@@ -65,7 +65,14 @@ public sealed partial class Plugin
             log.Warning(e,"CrossSort 副本维护已停止");
             result="failed:无法核验交互窗口或库存。";
         }
-        if(result!="running")EndCompanyTask(result=="succeeded"?task.CompletionNotice(companyDelivery?.Count??0):result);
+        if(result=="succeeded")
+        {
+            var skipped=companyDelivery?.CapacityBlocked==true;
+            var message=task.CompletionNotice(companyDelivery?.Count??0,skipped);
+            if(skipped && task.IsGeneral)log.Information($"CrossSort {message}");
+            EndCompanyTask(message);
+        }
+        else if(result!="running")EndCompanyTask(result);
         return result;
     }
 

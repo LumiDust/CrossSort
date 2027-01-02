@@ -36,6 +36,7 @@ internal static class CompanyTaskTests
     {
         SettingsIpc(test);
         GeneralCompanyIpc(test);
+        DeliveryCleanup(test);
         var prefix=Guid.NewGuid().ToString("N")+"|9001|2|";
         var turn=CompanyTask.Parse(prefix+"0|0|50000|99|70000|10")!;
         var buy=CompanyTask.Parse(prefix+"1|21072|50000|99|70000|10")!;
@@ -102,6 +103,20 @@ internal static class CompanyTaskTests
         test(!turn.Allowed(access,9001,2) && !Safe(124),"交装上限超出主背包容量时拒绝请求");
     }
 
+    private static void DeliveryCleanup(Action<bool,string> test)
+    {
+        static DeliveryExit Exit(bool supply=false,bool reward=false,bool menu=false,
+            bool ready=false,bool leaving=false,bool idle=true)=>
+            CompanyTask.ExitDelivery(supply,reward,menu,ready,leaving,idle);
+        test(Exit(supply:true)==DeliveryExit.Wait && Exit(menu:true)==DeliveryExit.Wait &&
+            Exit(menu:true,ready:true)==DeliveryExit.CloseMenu && Exit(menu:true,ready:true,leaving:true)==DeliveryExit.Wait,
+            "筹备列表和人事对话依次关闭，等待菜单就绪且不重复发送退出");
+        test(Exit(reward:true)==DeliveryExit.UnexpectedReward && Exit(reward:true,leaving:true)==DeliveryExit.UnexpectedReward &&
+            Exit(idle:false)==DeliveryExit.Wait && Exit(leaving:true,idle:false)==DeliveryExit.Wait &&
+            Exit()==DeliveryExit.Done && Exit(leaving:true)==DeliveryExit.Done,
+            "意外报酬页不能视为交装结束，仅窗口关闭且角色空闲后完成");
+    }
+
     private static void GeneralCompanyIpc(Action<bool,string> test)
     {
         const string prefix="fedcba9876543210fedcba9876543210|9001|2|";
@@ -139,14 +154,28 @@ internal static class CompanyTaskTests
         test(!CompanyTask.Eligible(rules,34815,548,1,2,1,false,false) &&
             !CompanyTask.Eligible(rules,34818,547,1,2,1,false,false) &&
             !CompanyTask.Eligible(rules,34818,548,1,2,1,true,false) &&
-            turn.CanFinishDelivery(0,true,false) && turn.CompletionNotice(0).Contains("0 件"),
+            turn.CanFinishDelivery(0,true) && turn.CompletionNotice(0).Contains("0 件"),
             "合法扫描后仅有黑名单、品级不符或受保护装备时关闭交装并如实报告 0 件");
+        var between=CompanyTask.ParseGeneral(prefix+"0|0|0|1|0|51|140|1|9999|")!;
+        test(between.NeedsDelivery(null,0,38) && !CompanyTask.RewardFits(1582,89869,90000) &&
+            !CompanyTask.RewardFits(1809,89869,90000) && between.CanFinishDelivery(0,true),
+            "剩余 131 军票容量且没有能交的装备时，通用交装允许关窗收尾");
+        test(!CompanyTask.RewardFits(1809,90000,90000) && !CompanyTask.RewardFits(1809,87287,90000) &&
+            CompanyTask.RewardFits(1809,87286,90000) && CompanyTask.RewardFits(248,89000,90000),
+            "军票已满或不够加成时跳过该件，仍可选择容得下的低报酬装备");
+        test(CompanyTask.ValidSeals(90000,90000) && !CompanyTask.ValidSeals(90001,90000) &&
+            !CompanyTask.ValidSeals(0,0) && !CompanyTask.ValidSeals(-1,90000) && !CompanyTask.ValidSeals(0,100001) &&
+            CompanyTask.ValidReward(1582) && !CompanyTask.ValidReward(0) && !CompanyTask.ValidReward(10001),
+            "合法满额可以收尾，超上限余额、未知容量和异常筹备报酬必须拒绝");
+        test(between.CompletionNotice(0,true).Contains("军票容量不足") &&
+            between.CompletionNotice(0,true).Contains("0 件") && between.CanFinishDelivery(4,true) &&
+            between.CompletionNotice(4,true).Contains("4 件") && between.CompletionNotice(4,true).Contains("军票容量不足"),
+            "军票容量不足时保留实交件数，与没有符合条件的装备区分");
         test(CompanyTask.Eligible(rules,34818,548,1,2,1,false,false) &&
-            !CompanyTask.RewardFits(1809,89000,90000) && !turn.CanFinishDelivery(0,true,true) &&
-            !turn.CanFinishDelivery(0,false,false) && !oldDelivery.CanFinishDelivery(0,true,false) &&
-            !buy.CanFinishDelivery(0,true,false) && oldDelivery.CanFinishDelivery(1,true,false) &&
-            turn.CanFinishDelivery(1,false,false) && turn.CompletionNotice(1).Contains("1 件"),
-            "容量不足、未完成扫描、旧协议首次无候选或兑换请求均不能作为空交装成功");
+            !CompanyTask.RewardFits(1809,89000,90000) && !turn.CanFinishDelivery(0,false) &&
+            !oldDelivery.CanFinishDelivery(0,true) && !buy.CanFinishDelivery(0,true) &&
+            oldDelivery.CanFinishDelivery(1,true) && turn.CanFinishDelivery(1,false) && turn.CompletionNotice(1).Contains("1 件"),
+            "未完成扫描、旧协议首次无候选或兑换请求均不能作为空交装成功");
         test(!old.IsGeneral && old.ExchangeTerms(legacy)==(60000,1) && !old.Allowed(null,9001,2) &&
             CompanyTask.Parse(purchase)==null && CompanyTask.ParseGeneral(prefix+"0|0|0|1|0|10")==null,
             "新旧军团协议不可混用，旧版兑换仍取更严格限制");

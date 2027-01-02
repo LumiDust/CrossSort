@@ -18,6 +18,7 @@ public sealed partial class Plugin
         internal ushort Window;
         internal DeliveryItem? Selected;
         internal int Count;
+        internal bool CapacityBlocked;
         internal long Deadline;
         internal void Wait(DeliveryStep next)
         {
@@ -41,7 +42,7 @@ public sealed partial class Plugin
         if(rows<0 || rows>140 || rows>agent->NumItems)throw new InvalidOperationException("筹备列表长度异常。");
         int balance=checked((int)inv->GetCompanySeals(gc)),cap=checked((int)inv->GetMaxCompanySeals(gc));
         int free=checked((int)inv->GetEmptySlotsInBag());
-        if(!access.RequireWhitelist && (!access.Valid || free is <0 or >140 || cap is <=0 or >100000 || balance>=cap))
+        if(!access.RequireWhitelist && (!access.Valid || free is <0 or >140 || !CompanyTask.ValidSeals(balance,cap)))
             throw new InvalidOperationException("无法核实装备限制、背包或军票容量。");
         var registered=RegisteredGear();
         int row=0;
@@ -77,6 +78,8 @@ public sealed partial class Plugin
             if(!CompanyTask.Eligible(access,entry.ItemId,info.LevelItem.RowId,(int)entry.Inventory,entry.Slot,slot->Quantity,
                ReservedGear(entry.ItemId) || ArmoryLayout.Registered(entry.ItemId,registered),
                slot->Flags!=0 || slot->SpiritbondOrCollectability!=0))continue;
+            if(!CompanyTask.ValidReward(entry.SealReward))
+                throw new InvalidOperationException("筹备报酬无效，已停止交装。");
             if(!CompanyTask.RewardFits(entry.SealReward,balance,cap))
             {
                 capacityBlocked=true;
@@ -162,20 +165,19 @@ public sealed partial class Plugin
             CompanyTab(&list->AtkUnitBase,13);
             return "running";
         }
-        if(run.Step==DeliveryStep.Close)
+        if(run.Step is DeliveryStep.Close or DeliveryStep.Leave)
         {
-            if(Visible(supply))return "running";
             var choices=Ready(menu);
-            if(choices!=null)
-            {
-                if(NamedEntry(choices,"筹备任务")<0)return "failed:人事负责人对话已切换。";
-                run.Wait(DeliveryStep.Leave);
-                SelectEntry(choices,-1);
-            }
-            else if(BlockingReason()=="" && ActionIdle())return "succeeded";
+            var exit=CompanyTask.ExitDelivery(Visible(supply),Visible(reward),Visible(menu),
+                choices!=null,run.Step==DeliveryStep.Leave,BlockingReason()=="" && ActionIdle());
+            if(exit==DeliveryExit.UnexpectedReward)return "failed:退出筹备时出现意外的报酬窗口。";
+            if(exit==DeliveryExit.Done)return "succeeded";
+            if(exit!=DeliveryExit.CloseMenu || choices==null)return "running";
+            if(NamedEntry(choices,"筹备任务")<0)return "failed:人事负责人对话已切换。";
+            run.Wait(DeliveryStep.Leave);
+            SelectEntry(choices,-1);
             return "running";
         }
-        if(run.Step==DeliveryStep.Leave)return !Visible(menu) && BlockingReason()=="" && ActionIdle()?"succeeded":"running";
         // 国服交纳后会重建列表并分配新 ID。先核实到账，再重新绑定，不能复用上一行。
         if(run.Step==DeliveryStep.Reopen)
         {
@@ -196,9 +198,10 @@ public sealed partial class Plugin
             bool capacityBlocked=false;
             if(!scan || DeliveryCandidate(list,access,task.Company,out capacityBlocked) is not {} next)
             {
-                if(!task.CanFinishDelivery(run.Count,scan,capacityBlocked))return task.IsGeneral
+                if(!task.CanFinishDelivery(run.Count,scan))return task.IsGeneral
                     ? "failed:请核对背包空格、筹备报酬和军票容量。"
                     : "failed:没有可交装备。请核对白名单、排除清单、品级和军票容量。";
+                run.CapacityBlocked=capacityBlocked;
                 run.Wait(DeliveryStep.Close);
                 SelectEntry(&list->AtkUnitBase,-1);
                 return "running";

@@ -33,6 +33,8 @@ internal readonly record struct DeliveryRules(int Limit,int Min,int Max,IReadOnl
     internal bool Target(uint item,uint level)=>Valid && Listed(item) && level>=Min && level<=Max;
 }
 
+internal enum DeliveryExit { Wait,CloseMenu,Done,UnexpectedReward }
+
 internal sealed record CompanyTask(string Id,ulong Owner,byte Company,bool Purchase,uint Product,
     int Reserve,int Quantity,int Threshold,int Slots)
 {
@@ -97,13 +99,25 @@ internal sealed record CompanyTask(string Id,ulong Owner,byte Company,bool Purch
         return !Purchase && rules.Valid && completed>=0 && completed<rules.Limit && free>=0 && free<Slots;
     }
 
-    // 首次空扫描必须能确定没有匹配项，不能把容量不足或根本没读到列表当作正常结束。
-    internal bool CanFinishDelivery(int completed,bool scanned,bool capacityBlocked)=>
-        !Purchase && (completed>0 || completed==0 && IsGeneral && scanned && !capacityBlocked);
+    // 完成有效扫描后，通用交装可在未交任何装备时收尾，包括军票容量不足。
+    internal bool CanFinishDelivery(int completed,bool scanned)=>
+        !Purchase && (completed>0 || completed==0 && IsGeneral && scanned);
 
-    internal string CompletionNotice(int completed)=>IsGeneral && !Purchase
-        ? completed==0 ? "本次交装 0 件，没有符合条件的装备。" : $"本次已交装 {completed} 件。"
-        : "本次军团维护已完成。";
+    internal static DeliveryExit ExitDelivery(bool supplyVisible,bool rewardVisible,bool menuVisible,
+        bool menuReady,bool leaving,bool idle)
+    {
+        if(rewardVisible)return DeliveryExit.UnexpectedReward;
+        if(supplyVisible)return DeliveryExit.Wait;
+        if(menuVisible)return menuReady && !leaving?DeliveryExit.CloseMenu:DeliveryExit.Wait;
+        return idle?DeliveryExit.Done:DeliveryExit.Wait;
+    }
+
+    internal string CompletionNotice(int completed,bool capacityBlocked=false)
+    {
+        if(!IsGeneral || Purchase)return "本次军团维护已完成。";
+        if(capacityBlocked)return $"军票容量不足，已跳过剩余装备。本次交装 {completed} 件。";
+        return completed==0 ? "本次交装 0 件，没有符合条件的装备。" : $"本次已交装 {completed} 件。";
+    }
 
     // 只有已核实一笔且正等待结算刷新时才可重新绑定新列表，且必须仍为背包稀有品页。
     internal static bool CanResumeDelivery(int completed,int tab,int filter,bool rewardVisible)=>
@@ -120,8 +134,10 @@ internal sealed record CompanyTask(string Id,ulong Owner,byte Company,bool Purch
         rules.Target(item,level) && bag is >=0 and <4 &&
         slot is >=0 and <35 && quantity==1 && !protectedItem && !modified;
 
+    internal static bool ValidSeals(int balance,int cap)=>cap is >0 and <=100000 && balance>=0 && balance<=cap;
+    internal static bool ValidReward(int reward)=>reward is >0 and <=10000;
     internal static bool RewardFits(int reward,int balance,int cap)=>
-        reward is >0 and <=10000 && balance>=0 && cap>balance && cap<=100000 &&
+        ValidReward(reward) && ValidSeals(balance,cap) &&
         // 留出军票加成空间，绝不自动确认溢出警告。
         cap-balance>=(reward*3+1)/2;
 
