@@ -4,7 +4,7 @@
   "InternalName": "CrossSort",
   "Punchline": "整理背包、雇员、鸟包和兵装库，按清单补货，查看库存估值与制作成本。",
   "Description": "输入 /crosssort 打开，/crosssort stop 停止。支持背包整理、跨仓分配、按需腾空、快捷取货和批量上架。上架需配置 Daily Routines，按整格出售。兵装库需单独确认，默认只排内部顺序。可在收藏图鉴查看武器进度、投影台与收藏柜记录，统一确认后从投影台批量转存。可查看库存估值、制作备料和装备箱用途，按清单补货。基础整理无需额外插件，库存与规则按角色保存在本机。请在执行前核对物品、目标仓库和费用。已执行的操作不会自动撤回。",
-  "AssemblyVersion": "1.9.1.0",
+  "AssemblyVersion": "1.9.2.0",
   "ApplicableVersion": "any",
   "DalamudApiLevel": 15,
   "Tags": [
@@ -14,7 +14,7 @@
   ],
   "RepoUrl": "https://github.com/LumiDust/CrossSort",
   "IconUrl": "https://raw.githubusercontent.com/LumiDust/CrossSort/main/CrossSort/images/icon.png?v=4",
-  "Changelog": "1.9.1\n• 批量上架市场。按 Ctrl 跨仓多选，自动分配出售栏。请先在 DR 开启自动指定出售价格和自动确认上架。按整格出售，停止后不会撤回。\n• 整理预览新增「腾空格」，按目标先合堆再存入。全面整理优先手动指定，支持多名雇员相互腾位。\n• 副本套装可自选装备并单独查看缺件。兼容插件可直接请求腾空，请核对调用方设置。\n• 改善寻路跳跃和过图处理，优化库存核对、精炼和清单补货。",
+  "Changelog": "1.9.2\n• 修复军票接近上限时自动交装中断、卡在筹备窗口的问题。\n• 军票容量不足时跳过报酬可能溢出的装备，继续交纳其他符合条件的装备。结束后自动关闭筹备窗口和人事对话，显示实际交装件数。\n• 保留原有装备保护和军票到账核验。",
   "IsHide": false,
   "IsTestingExclusive": false
 }

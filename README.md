@@ -8,6 +8,12 @@
 
 [安装与更新](#安装与更新) · [第一次使用](#第一次使用) · [装备与装备箱](#装备与装备箱) · [设置](#设置) · [反馈与建议](https://github.com/LumiDust/CrossSort/issues/new/choose) · [参与开发](CONTRIBUTING.md)
 
+## 1.9.2 正式版
+
+修复军票接近上限时自动交装中断、卡在筹备窗口的问题。CrossSort 会跳过报酬可能溢出的装备，继续交纳其他符合条件的装备。结束后自动关闭筹备窗口和人事对话，并显示实际交装件数。装备保护和军票到账核验保持不变。
+
+[完整更新说明](docs/releases/v1.9.2.md) · [下载安装包](https://github.com/LumiDust/CrossSort/releases/tag/v1.9.2) · [安装与更新](#安装与更新)
+
 ## 1.9.1 正式版
 
 | 想做什么 | 使用入口 |
